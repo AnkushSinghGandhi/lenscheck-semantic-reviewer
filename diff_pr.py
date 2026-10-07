@@ -336,16 +336,31 @@ def diff(base_eps, head_eps):
             new = items(h, edge) - items(b, edge)
             if not new:
                 continue
+            if label == "db":
+                # Split writes from reads so the risky half is named on its own (a reviewer should
+                # not have to scan a mixed list to find what this PR now WRITES). Drop unresolved
+                # receiver placeholders ("<instance>") from the named list — they're already flagged
+                # by the ⚠ unknowns lens, so a literal "<instance>" here is just noise.
+                concrete = {t for t in new if not t.rsplit(":", 1)[0].startswith("<")}
+                locs += locs_for(h, edge, concrete)
+                raw_writes = [t for t in new if ":write" in t]
+                writes = sorted(t.rsplit(":", 1)[0] for t in concrete if ":write" in t)
+                reads = sorted(t.rsplit(":", 1)[0] for t in concrete if ":write" not in t)
+                parts = []
+                if writes:
+                    parts.append(f"new DB write: {', '.join(writes)}")
+                if reads:
+                    parts.append(f"new DB read: {', '.join(reads)}")
+                if not parts:                       # only an unresolved-receiver op changed
+                    parts.append("new DB access (receiver unresolved)")
+                sub.append((CRIT if (raw_writes and is_open(h)) else MED, "; ".join(parts)))
+                continue
             locs += locs_for(h, edge, new)
             if label == "pii":
                 sub.append((CRIT, f"new PII signal: {', '.join(sorted(new))}"))
             elif label == "external":
                 money = any(k in route for k in ("payment", "order", "recharge"))
                 sub.append((HIGH if money else MED, f"new external call: {', '.join(sorted(new))}"))
-            elif label == "db":
-                writes = [t for t in new if ":write" in t]
-                sub.append((MED if not (writes and is_open(h)) else CRIT,
-                            f"new DB {'write' if writes else 'access'}: {', '.join(sorted(new))}"))
             elif label == "cache":
                 invalidates = any(t.startswith("write") for t in new)
                 sub.append((LOW, f"new cache {'invalidation/write' if invalidates else 'read'}: "
