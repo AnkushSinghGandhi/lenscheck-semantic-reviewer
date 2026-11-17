@@ -282,3 +282,18 @@ window.lcGlossaryOpen = function () {
   q.focus();
 };
 })();
+
+// Inside the VS Code webview: adopt the editor's actual theme colors. The wrapper reads its --vscode-*
+// variables and posts them here; we map them onto the page's own CSS custom properties.
+(function () {
+  try {
+    if (new URLSearchParams(location.search).get("embed") !== "1") return;
+    window.addEventListener("message", function (e) {
+      var d = e.data;
+      if (!d || d.lenscheck !== "theme" || !d.vars) return;
+      var root = document.documentElement.style;
+      for (var k in d.vars) { if (d.vars[k]) root.setProperty(k, d.vars[k]); }
+    });
+    if (window.parent) window.parent.postMessage({ lenscheck: "themeRequest" }, "*");
+  } catch (e) { /* not embedded / no parent */ }
+})();
