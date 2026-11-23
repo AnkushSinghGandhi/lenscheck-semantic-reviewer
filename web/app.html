@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lenscheck — Semantic PR Review</title>
-<script>try{document.documentElement.setAttribute("data-theme",localStorage.getItem("lenscheck.theme")||"dark")}catch(e){}</script>
+<script>try{var t=new URLSearchParams(location.search).get("theme")||localStorage.getItem("lenscheck.theme")||"dark";document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
   :root{--bg:#0a0d13;--panel:#141922;--sidebar:#0d1119;--card:#11151d;--line:#232a36;
     --fg:#e6edf3;--mut:#8b93a3;--faint:#5b6473;
@@ -478,6 +478,7 @@ function applyStoredFilters(){
 // path-relative base so it works at "/" or under a sub-path like "/lenscheck"; token from URL
 const BASE=location.pathname.endsWith("/")?location.pathname:location.pathname+"/";
 const TOKEN=new URLSearchParams(location.search).get("token")||"";
+const EMBED=new URLSearchParams(location.search).get("embed")==="1";   // inside the VS Code webview
 function apiURL(p,params){params=Object.assign({},params||{});if(TOKEN)params.token=TOKEN;
   const q=qs(params);return BASE+p+(q?"?"+q:"");}
 
@@ -1006,6 +1007,8 @@ function renderTab(c){
 // fetch and show the source lines behind a clicked flow-graph block (reveals real cache keys, etc.)
 async function showSource(loc){
   const i=loc.lastIndexOf(":"), path=i>0?loc.slice(0,i):loc, line=i>0?(+loc.slice(i+1)||1):1;
+  // inside VS Code: also open the real file in the editor (the extension relays this message)
+  if(EMBED){ try{ window.parent.postMessage({lenscheck:"openSource", path, line}, "*"); }catch(e){} }
   const box=document.getElementById("snippet"); if(!box) return;
   const repo=val("repo").trim(), ref=(DATA&&DATA.head)||"";
   box.innerHTML=`<div class="snhead mono">${esc(path)}:${line} <span class="mut">loading…</span></div>`;
