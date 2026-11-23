@@ -99,6 +99,15 @@ def test_crossrepo_schema_must_be_json_inside_the_allowlist(layout):
             assert _get(addr, f"/api/crossrepo?repos={repos}&schema={quote(bad)}")[0] == 403, bad
 
 
+def test_review_runtime_must_be_json_inside_the_allowlist(layout):
+    repo = quote(layout["repo"])
+    with _serve(repo=layout["repo"], allowed=[layout["allowed"]]) as addr:
+        for bad in (layout["secret"],                               # outside the allowlist, not .json
+                    os.path.join(layout["allowed"], "r.txt"),       # inside, but not .json
+                    "/etc/passwd.json"):                            # .json, but outside the allowlist
+            assert _get(addr, f"/api/review?repo={repo}&runtime={quote(bad)}")[0] == 403, bad
+
+
 def test_git_clone_never_parses_the_repo_as_an_option(monkeypatch, tmp_path):
     seen = []
 

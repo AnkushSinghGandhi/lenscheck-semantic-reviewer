@@ -240,11 +240,14 @@ def make_handler(cfg):
                     if not self._repo_ok(repo):
                         return self._json(403, {"error": "repo not in allowlist"})
                     inv = g("invariants") or cfg["invariants"] or None
-                    key = (repo, g("merge"), g("base"), g("head"), g("pr"), g("commit"), inv)
+                    runtime = g("runtime")           # server-side path: .json only + same allowlist as repos
+                    if runtime and not (runtime.endswith(".json") and self._repo_ok(runtime)):
+                        return self._json(403, {"error": "runtime must be a .json file inside an allowed path"})
+                    key = (repo, g("merge"), g("base"), g("head"), g("pr"), g("commit"), inv, runtime)
                     if key not in CACHE:
                         res = diff_pr.run_review(repo, base=g("base"), head=g("head"),
                                                  merge=g("merge"), pr=g("pr"), commit=g("commit"),
-                                                 invariants_path=inv)
+                                                 invariants_path=inv, runtime=runtime or None)
                         CACHE[key] = res["review"]
                     return self._json(200, CACHE[key])
                 if path == "/api/map":

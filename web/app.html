@@ -345,6 +345,11 @@
       <div id="filters"></div>
     </div>
 
+    <div class="side-sec">
+      <label class="side-lbl">Runtime evidence</label>
+      <input id="runtime" placeholder="/abs/path/inside/repo/runtime-evidence.json" style="width:100%;box-sizing:border-box">
+    </div>
+
     <!-- hidden refs: canonical review state, also settable via `serve --commit/--base/--head/--pr` -->
     <input type="hidden" id="prnum"><input type="hidden" id="commit">
     <input type="hidden" id="base"><input type="hidden" id="head">
@@ -519,6 +524,7 @@ fetch(apiURL("api/config")).then(r=>r.json()).then(c=>{
   if(p.commit) document.getElementById("commit").value=p.commit;
   if(p.base) document.getElementById("base").value=p.base;
   if(p.head) document.getElementById("head").value=p.head;
+  if(p.runtime) document.getElementById("runtime").value=p.runtime;
   if(p.merge) document.getElementById("pr").value="merge:"+p.merge;
   if(p.commit||(p.base&&p.head)) setMode(p.commit?"commit":"branch");
   if(p.pr||p.commit||p.merge||(p.base&&p.head)) review();
@@ -729,7 +735,8 @@ async function review(){
   if(!repo||(!merge&&!pr&&!commit&&!(base&&head))){status("Need a repo and (a PR, PR #, commit sha, or base+head).");return;}
   status(pr?`Fetching GitHub PR #${pr} and analyzing…`:commit?`Reviewing commit ${commit}…`:"Analyzing snapshots… (a few seconds)");
   try{
-    const d=await getJSON(apiURL("api/review",{repo,merge,pr,commit,base,head}));
+    const runtime=document.getElementById("runtime").value.trim();
+    const d=await getJSON(apiURL("api/review",{repo,merge,pr,commit,base,head,runtime}));
     DATA=d; sel=null; render();
     status(`${DATA.base} → ${DATA.head} · ${DATA.shortstat||""}`);
   }catch(e){status("Error: "+e);}
@@ -784,7 +791,18 @@ function render(){
       bg.shared?`🧨 Blast radius — ${bg.shared} resource${bg.shared>1?'s':''} shared across ${bg.endpoints} changed endpoints`
                :`🧨 Blast radius — ${bg.endpoints} changed endpoints, none shared`,
       drawBlast(bg)):"";
-  document.getElementById("invwrap").innerHTML = contraHtml + depsHtml + invHtml + blastHtml + egressHtml;
+  const rt=DATA.runtime;
+  const RT_EDGE={e3_db_tables:"DB",e4_external:"external call",e5_async:"async dispatch",e6_pii:"PII egress"};
+  const rtHtml=(rt&&rt.evidence&&rt.evidence.length)?
+    panel("runtime","info",true,`🔬 Runtime evidence — ${rt.observations} observation(s); runtime only ever confirms or adds an edge, never removes one`,
+      rt.evidence.map(e=>{
+        const w=RT_EDGE[e.edge]||e.edge;
+        const body=(e.runtime_only&&e.runtime_only.length)
+          ? `${w} seen only at runtime: `+e.runtime_only.map(i=>esc(i.split(" @ ")[0])).join(", ")
+          : `${w} ${esc(e.before)} → ${esc(e.after)} confirmed by runtime`;
+        return `<div class="row"><div><b>${esc(e.route)}</b> <span style="color:var(--faint)">${esc(e.handler)}</span> — ${body}</div></div>`;
+      }).join("")):"";
+  document.getElementById("invwrap").innerHTML = contraHtml + depsHtml + invHtml + blastHtml + egressHtml + rtHtml;
   renderDemoHeader(counts);
   renderFilters();
   // deep links: ?f=<route> or ?open=N selects a change; ?invariants=1 opens the panel

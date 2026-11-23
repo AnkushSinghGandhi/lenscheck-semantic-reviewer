@@ -28,5 +28,5 @@ lenscheck = "cli:main"
 
 [tool.setuptools]
 py-modules = ["cli", "diff_pr", "serve", "gitutil", "enforce", "invariants", "deps", "digest", "map_repo", "provenance", "crossrepo", "schema_dump", "runtime_merge", "xrepo_graph", "factindex"]
-packages = ["web", "extractor", "ci"]
+packages = ["web", "extractor", "ci", "runtime_capture"]
 package-data = { "web" = ["*.html", "*.js"] }
