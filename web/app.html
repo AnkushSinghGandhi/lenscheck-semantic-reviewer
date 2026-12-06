@@ -520,7 +520,8 @@ fetch(apiURL("api/config")).then(r=>r.json()).then(c=>{
   if(p.commit) document.getElementById("commit").value=p.commit;
   if(p.base) document.getElementById("base").value=p.base;
   if(p.head) document.getElementById("head").value=p.head;
-  if(p.merge) document.getElementById("pr").value="merge:"+p.merge;
+  // #pr is a <select>: a value with no matching <option> is silently dropped, so add one first
+  if(p.merge){ const s=document.getElementById("pr"); s.add(new Option("merge "+p.merge,"merge:"+p.merge)); s.value="merge:"+p.merge; }
   if(p.commit||(p.base&&p.head)) setMode(p.commit?"commit":"branch");
   if(p.pr||p.commit||p.merge||(p.base&&p.head)) review();
   else if(c.repo) loadRepo();   // no preload: fill the PR / branch / commit pickers for this repo
