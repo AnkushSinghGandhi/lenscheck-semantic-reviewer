@@ -106,17 +106,23 @@ def test_journey_is_one_flow_with_a_phase_per_step_in_order(tmp_path):
 
 
 def test_load_journey_yaml_json_and_errors(tmp_path):
-    y = tmp_path / "a.yaml"
-    y.write_text("title: A\nsteps:\n  - name: one\n    entries: [X.post]\n")
-    j = flow.load_journey(str(y))
-    assert j["name"] == "a" and j["steps"][0]["entries"] == ["X.post"]
     js = tmp_path / "b.json"
     js.write_text(json.dumps(SPEC))
     assert flow.load_journey(str(js))["name"] == "campaign-setup"
-    bad = tmp_path / "c.yaml"
-    bad.write_text("title: C\nsteps:\n  - name: one\n")
-    with pytest.raises(ValueError, match="c.yaml: step 1 needs `entries`"):
+    bad = tmp_path / "c.json"
+    bad.write_text(json.dumps({"title": "C", "steps": [{"name": "one"}]}))
+    with pytest.raises(ValueError, match="c.json: step 1 needs `entries`"):
         flow.load_journey(str(bad))
+    y = tmp_path / "a.yaml"
+    y.write_text("title: A\nsteps:\n  - name: one\n    entries: [X.post]\n")
+    try:
+        import yaml  # noqa: F401
+    except ImportError:                          # PyYAML is optional (no deps): the loader must say so
+        with pytest.raises(ValueError, match="a.yaml: reading YAML needs PyYAML"):
+            flow.load_journey(str(y))
+        return
+    j = flow.load_journey(str(y))
+    assert j["name"] == "a" and j["steps"][0]["entries"] == ["X.post"]
 
 
 def test_catalog_groups_summarises_and_lists_journeys(tmp_path):
