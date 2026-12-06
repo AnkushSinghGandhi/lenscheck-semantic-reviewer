@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+from collections import namedtuple
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
@@ -55,6 +56,9 @@ NON_ORM_RECEIVERS = {"cache", "caches", "session", "storage", "default_storage",
 # class-name suffixes that are NOT ORM tables (a `serializer.save()` writes to its Meta.model, not a
 # table named "FooSerializer"). We resolve these to Meta.model when known, else fall back to unknown.
 NON_MODEL_SUFFIXES = ("Serializer", "Form")
+
+# shortcut: explicit list of non-ORM classes, widen when a new library shows up as a table
+_NON_ORM_CLASSES = {"Workbook", "Document", "Presentation", "Image", "ZipFile", "BytesIO", "StringIO", "DataFrame", "Path"}
 
 # Django cache ops — surfaced as the E7 cache lens (read vs mutate/invalidate), not DB writes.
 CACHE_READ = {"get", "get_many", "has_key", "keys", "ttl"}
@@ -125,8 +129,10 @@ class RepoIndex:
         self.model_tables: dict[str, str] = {}     # Model -> explicit Meta.db_table (SQL table name)
         self.model_managers: dict[str, str] = {}   # Model -> its custom Manager class (from `objects = X()`)
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
+        self.import_aliases: dict[str, dict] = {}  # file -> {asname: name} from `from x import Name as Alias`
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
+        self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
         self._build()
 
     def _iter_py(self):
@@ -167,10 +173,15 @@ class RepoIndex:
                 if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
                         and _ctor_name(n.value):
                     self.instance_consts.setdefault(n.targets[0].id, []).append((n.value, path))
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
+                        and isinstance(n.value, ast.Dict) \
+                        and all(isinstance(v, ast.Name) for v in n.value.values):
+                    self.model_maps.setdefault(n.targets[0].id, []).append(
+                        (tuple(v.id for v in n.value.values), path))
             # collect relative module imports: `from . import rows` / `from .rows import fn`
             # so `rows.fn()` typed calls can be resolved as module-level functions in rows.py
             file_dir = os.path.dirname(path)
-            mod_imports = {}
+            mod_imports, aliases = {}, {}
             # `ast.walk`, not `iter_child_nodes`: the import can be *function-local* (a view that does
             # `from . import interactions` inside its `get()` to dodge a cycle), and that method-body
             # import is exactly the one whose `interactions.build_response(...)` we need to follow.
@@ -181,6 +192,8 @@ class RepoIndex:
                     continue
                 if not isinstance(node, ast.ImportFrom):
                     continue
+                # `from .views import KeyedAPIView as APIView` — a base named `APIView` is really the repo class
+                aliases.update({a.asname: a.name for a in node.names if a.asname})
                 if not node.level:
                     # `from pkg.sub import mod` — a repo module imported absolutely; `mod.fn()` follows like a
                     # relative one. shortcut: resolved against the repo root only (not a src/ layout or sys.path)
@@ -198,6 +211,8 @@ class RepoIndex:
                 # we don't need to handle that: it imports names, not the module itself
             if mod_imports:
                 self.module_imports[path] = mod_imports
+            if aliases:
+                self.import_aliases[path] = aliases
         self.global_consts = {n: v for n, v in seen.items() if n not in ambiguous}
         self.perm_consts = {n: v for n, v in pseen.items() if n not in pamb}
 
@@ -327,6 +342,29 @@ class RepoIndex:
             cache[model] = out
         return cache[model]
 
+    def column_map(self, model):
+        """{field: column} for the model's declared fields: an explicit `db_column`, `{fk}_id` for a
+        ForeignKey/OneToOneField, else the field name."""
+        cache = self.__dict__.setdefault("_col_maps", {})
+        if model not in cache:
+            out = {}
+            for node, _path in (self.classes.get(model) or [])[:1]:
+                for st in getattr(node, "body", []):
+                    if not (isinstance(st, ast.Assign) and len(st.targets) == 1
+                            and isinstance(st.targets[0], ast.Name) and isinstance(st.value, ast.Call)):
+                        continue
+                    fname = _dotted(st.value.func).split(".")[-1]
+                    if not (fname.endswith("Field") or fname in ("ForeignKey", "OneToOneField")):
+                        continue
+                    name = st.targets[0].id
+                    col = next((k.value.value for k in st.value.keywords if k.arg == "db_column"
+                                and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)), None)
+                    if col is None:
+                        col = f"{name}_id" if fname in ("ForeignKey", "OneToOneField") else name
+                    out[name] = col
+            cache[model] = out
+        return cache[model]
+
     def _scan_drf(self, tree):
         for n in ast.walk(tree):
             if isinstance(n, ast.Assign) and any(
@@ -363,6 +401,15 @@ class RepoIndex:
         if id(call) not in memo:
             memo[id(call)] = _ctor_binding(self, call)
         return memo[id(call)]
+
+    def model_map(self, name: str, near: str = ""):
+        """The repo models a module-level `NAME = {…}` config maps to, sorted; () when none."""
+        memo = self.__dict__.setdefault("_model_map_memo", {})
+        key = (name, near)
+        if key not in memo:
+            names, _ = _pick(self.model_maps.get(name), near)
+            memo[key] = tuple(sorted({n for n in names if _is_model(self, n)})) if names else ()
+        return memo[key]
 
 
 def _pick(candidates, near: str):
@@ -602,6 +649,8 @@ class FactCollector(ast.NodeVisitor):
         self.self_type = self_type               # enclosing class, so `self.objects.x()` names its table
         self.manager_model = manager_model       # set when walking a Manager method: `self.create()` → this model
         self.db = []           # (model, kind, file, line)
+        self.maybe_db = []     # (models_tuple, kind, file, line) — a runtime-chosen model (one of)
+        self.var_unions = {}   # local var name -> tuple of models it may hold
         self.write_cols = {}   # (model, file, line) -> set of column names, or None = written, cols unknown
         self.where_only = set()  # ids of filter()/exclude() Call nodes that are only an UPDATE/DELETE
                                  # WHERE clause (no SELECT) — their read must not be recorded
@@ -786,7 +835,15 @@ class FactCollector(ast.NodeVisitor):
             model, method = self._reverse_manager(f)
         if not model:
             model, method = self._property_manager(f)
+        if not model and self.index is not None:
+            sub, meth = _subscript_objects(f)
+            if sub and isinstance(sub.value, ast.Name) and meth in ORM_READ | ORM_WRITE:
+                models = self.index.model_map(sub.value.id,
+                                              near=os.path.join(self.index.root, self.file))
+                if models:
+                    self.maybe_db.append((models, "write" if meth in ORM_WRITE else "read", fl, ln))
         if model and method:
+            union = ()
             if model in ("self", "cls"):                 # `self.objects.x()` in a model method →
                 model = self.self_type or "<instance>"   # the enclosing class, not a table named "self"
             elif "." in model:                           # `self.model.objects` / `spec.model.objects` /
@@ -797,7 +854,10 @@ class FactCollector(ast.NodeVisitor):
                 # PascalCase. Resolve it to the concrete model if we tracked its binding (e.g.
                 # `link_model = SynonymLink`), else record an honest `<instance>` rather than
                 # inventing a table literally named `model`/`link_model`/`target_model`.
+                var = model
                 model = self.var_types.get(model) or "<instance>"
+                if model == "<instance>":
+                    union = self.var_unions.get(var, ())
             if method in {"annotate", "aggregate"} and self.index is not None and model[:1].isupper():
                 for arg in list(node.args) + [k.value for k in node.keywords]:    # `Count("checks")` joins checks
                     if isinstance(arg, ast.Call) and _dotted(arg.func).split(".")[-1] in _AGG_FUNCS \
@@ -830,6 +890,8 @@ class FactCollector(ast.NodeVisitor):
                         cur = cur.func.value
                 if not (kind == "read" and id(node) in self.where_only):
                     self.db.append((model, kind, fl, ln))
+                    if union:
+                        self.maybe_db.append((union, kind, fl, ln))
                 if kind == "write":
                     self._note_write_cols(model, method, node, fl, ln)
             # Django FK traversal in filter/exclude/get kwargs: `fk_field__col__gte=val`
@@ -860,7 +922,8 @@ class FactCollector(ast.NodeVisitor):
         # instance .save()/.delete() — resolve `var.save()` to its model when we know the type,
         # but skip non-ORM receivers (cache/session/storage) so they aren't mislabeled DB writes.
         if isinstance(f, ast.Attribute) and f.attr in {"save", "delete"} and not model \
-                and not _is_non_orm_receiver(f.value):
+                and not _is_non_orm_receiver(f.value) \
+                and self.instance_types.get(_root_name(f.value) or "") not in _NON_ORM_CLASSES:  # wb = Workbook(); wb.save()
             who = self._value_model(f.value)                 # a typed var, or `self.get_object(pk).save()`
             who = self.class_models.get(who, who)            # FooSerializer.save() → its Meta.model
             if who and who.endswith(NON_MODEL_SUFFIXES):     # a serializer/form we couldn't map → unknown
@@ -1003,6 +1066,14 @@ class FactCollector(ast.NodeVisitor):
         if not model and isinstance(node.value, ast.Name) and node.value.id in self.known_models:
             model = node.value.id                                      # `link_model = SynonymLink`
             # a bare class alias: a later `link_model.objects.filter()` now resolves to the real model
+        if not model and self.index is not None and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            union = _class_union(self.index, node.value, os.path.join(self.index.root, self.file))
+            if not union and isinstance(node.value, ast.Call):
+                fn, ffile, _ = self._resolve_callee(node.value.func)
+                union = _return_classes(self.index, fn, ffile) if fn is not None else ()
+            if union:
+                self.var_unions[node.targets[0].id] = union
         # `h = Helper(...)` / `h = module.Helper(...)` where Helper is a repo class → remember the type
         # so `h.method()` can be followed into Helper.method (where controllers hide the real DB writes).
         if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Call):
@@ -1061,7 +1132,7 @@ class FactCollector(ast.NodeVisitor):
         self._fn_depth -= 1
     visit_AsyncFunctionDef = visit_FunctionDef
 
-    def visit_For(self, node: ast.For):
+    def _bind_loop_var(self, node: ast.For):
         # `for order in Order.objects.filter(...)` → loop var is an Order (resolves `order.save()`). Not when
         # iterating `.values()`/`.values_list()` directly: those rows are dicts/tuples, not instances.
         if isinstance(node.target, ast.Name):
@@ -1073,6 +1144,9 @@ class FactCollector(ast.NodeVisitor):
             labels = self._taint_labels(node.iter)           # iterating a tainted collection
             if labels:
                 self.tainted[node.target.id] = set(labels)
+
+    def visit_For(self, node: ast.For):
+        self._bind_loop_var(node)
         self.generic_visit(node)
 
     def visit_Return(self, node: ast.Return):
@@ -1247,7 +1321,7 @@ class FactCollector(ast.NodeVisitor):
         if not isinstance(value, ast.Call):
             return None
         f = value.func
-        if isinstance(f, ast.Name) and f.id[:1].isupper():          # Model(...)
+        if isinstance(f, ast.Name) and f.id[:1].isupper() and f.id not in _NON_ORM_CLASSES:          # Model(...)
             return f.id
         m, _ = _orm_model_method(f)                                 # Model.objects.<method>(...)
         if m and m[:1].isupper():
@@ -1277,6 +1351,19 @@ def _orm_model_method(f, dotted=False):
     if dotted and isinstance(cur, ast.Attribute) and cur.attr == "objects" \
             and isinstance(cur.value, ast.Attribute) and _root_name(cur.value) is not None:
         return _dotted(cur.value), method          # a pure name chain only (not `x().model.objects`)
+    return None, None
+
+
+def _subscript_objects(f):
+    """`MAP[k].objects.<method>` → (the subscript, method); else (None, None). Like
+    `_orm_model_method`, walking down through chained calls to the `.objects` receiver."""
+    if not isinstance(f, ast.Attribute):
+        return None, None
+    cur = f.value
+    while isinstance(cur, ast.Call):
+        cur = cur.func.value if isinstance(cur.func, ast.Attribute) else None
+    if isinstance(cur, ast.Attribute) and cur.attr == "objects" and isinstance(cur.value, ast.Subscript):
+        return cur.value, f.attr
     return None, None
 
 
@@ -1469,6 +1556,42 @@ def _own_returns(fn):
             yield n
         if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             stack.extend(ast.iter_child_nodes(n))
+
+
+def _class_union(index, expr, file):
+    """Sorted tuple of repo models `expr` evaluates to *as a class* — `A`, `A if x else B`, or a
+    dict-of-models subscript; `()` when it isn't one of those or either branch is unknown."""
+    if isinstance(expr, ast.Name) and _is_model(index, expr.id):
+        return (expr.id,)
+    if isinstance(expr, ast.IfExp):
+        a = _class_union(index, expr.body, file)
+        b = _class_union(index, expr.orelse, file)
+        if not a or not b:
+            return ()
+        return tuple(sorted(set(a) | set(b)))
+    if isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Name):
+        return index.model_map(expr.value.id, near=file)
+    return ()
+
+
+def _return_classes(index, fn, ffile):
+    """Sorted tuple of repo models `fn` returns as classes across every return; `()` if any return
+    isn't a class union (so a mixed helper stays unknown). Memoized, with recursion guard."""
+    memo = index.__dict__.setdefault("_ret_cls_memo", {})
+    if id(fn) in memo:
+        return memo[id(fn)]
+    memo[id(fn)] = ()
+    out = set()
+    for r in _own_returns(fn):
+        if r.value is None:
+            continue
+        u = _class_union(index, r.value, ffile)
+        if not u:
+            memo[id(fn)] = ()
+            return ()
+        out.update(u)
+    memo[id(fn)] = tuple(sorted(out))
+    return memo[id(fn)]
 
 
 def _return_model(index, fn, ffile, owner, depth):
@@ -1948,10 +2071,61 @@ def _is_threading_thread(f):
            (isinstance(f, ast.Name) and f.id == "Thread")
 
 
-def _auth_of(cls: ast.ClassDef, index=None, _seen=None):
+# Django view-auth decorators and CBV mixins (name-based; a custom wrapper falls through to the default)
+DJANGO_AUTH_DECORATORS = {"login_required", "permission_required", "user_passes_test",
+                          "staff_member_required", "superuser_required"}
+DJANGO_AUTH_MIXINS = {"LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin"}
+_DENY = re.compile(r"PermissionDenied|Forbidden|Unauthori[sz]ed|NotAuthenticated|redirect_to_login")
+
+
+def _is_auth_gate(fn):
+    """A repo-defined decorator that reads the requesting user AND has a deny path (`raise
+    PermissionDenied`, `HttpResponseForbidden`, `redirect_to_login`, or wraps a Django auth decorator).
+    Both are required: calling an open view authed would hide a real hole.
+    shortcut: one level deep, a custom decorator that only delegates to another custom one reads open."""
+    user = deny = False
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Attribute) and (n.attr.endswith("user") or n.attr in ("is_authenticated", "has_perm")):
+            user = True
+        nm = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
+        if nm and (_DENY.search(nm) or nm in DJANGO_AUTH_DECORATORS):
+            deny = True
+    return user and deny
+
+
+def _deco_auth(decos, index=None):
+    """Auth from view decorators: `@login_required(...)`, `@method_decorator(login_required, …)` or
+    `([…])`, DRF's function-view `@permission_classes([...])`, and repo-defined auth gates."""
+    out = []
+    for d in decos:
+        call = d if isinstance(d, ast.Call) else None
+        name = _dotted(call.func if call else d).split(".")[-1]
+        if name == "method_decorator" and call and call.args:
+            a = call.args[0]
+            out += _deco_auth(a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a], index)
+        elif name == "permission_classes" and call and call.args:
+            lst = _perm_list_of(call.args[0])
+            if lst is not None:
+                out.append(f"permission_classes={lst}")
+        elif name in DJANGO_AUTH_DECORATORS:
+            out.append(f"@{name}")
+        elif name and index is not None:
+            fn, _ = index.find_func(name, toplevel_only=True)
+            if fn is not None and _is_auth_gate(fn):
+                out.append(f"@{name} (custom)")
+    return out
+
+
+def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
+    # Django CBV: `@method_decorator(login_required, name='dispatch')` on the class, a decorated
+    # `dispatch`, or an auth mixin base
+    hits = _deco_auth(cls.decorator_list, index) + [
+        b for b in map(_dotted, cls.bases) if b.split(".")[-1] in DJANGO_AUTH_MIXINS]
     for n in cls.body:
+        if isinstance(n, ast.FunctionDef) and n.name == "dispatch":
+            hits += _deco_auth(n.decorator_list, index)
         if isinstance(n, ast.Assign):
             for t in n.targets:
                 if isinstance(t, ast.Name) and t.id in {"permission_classes", "authentication_classes"}:
@@ -1963,18 +2137,21 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None):
                     else:                                              # a constant/expr we can't read
                         ref = n.value.id if isinstance(n.value, ast.Name) else "?"
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
+    if hits:
+        found = (found or []) + hits
     if found is not None or index is None:
         return found
     # walk base classes defined in the repo (custom base views may set permissions)
     _seen = _seen or set()
     for base in cls.bases:
         bname = base.id if isinstance(base, ast.Name) else getattr(base, "attr", None)
+        bname = index.import_aliases.get(file, {}).get(bname, bname)
         if not bname or bname in _seen:
             continue
         _seen.add(bname)
-        bcls, _ = index.find_class(bname)
+        bcls, bfile = index.find_class(bname)
         if bcls is not None:
-            inherited = _auth_of(bcls, index, _seen)
+            inherited = _auth_of(bcls, index, _seen, bfile)
             if inherited is not None:
                 return [f"{x} (inherited from {bname})" for x in inherited]
     return None
@@ -1996,13 +2173,13 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
             return ep
         ep.file, ep.line, ep.methods = _rel(index, ffile), fn.lineno, ["<func>"]
         methods = [fn]
-        auth = None
+        auth = _deco_auth(fn.decorator_list, index) or None
         owner_file = ffile
     else:
         ep.file, ep.line = _rel(index, cfile), cls.lineno
         methods = [m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name in HTTP_METHODS]
         ep.methods = [m.name.upper() for m in methods]
-        auth = _auth_of(cls, index)
+        auth = _auth_of(cls, index, file=cfile)
         owner_file = cfile
 
     ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"])
@@ -2042,6 +2219,8 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     function bodies, following 1–2 levels into helpers. Framework-agnostic — Django resolves a
     class/func handler upstream and passes its methods here; Flask/FastAPI pass the single
     decorated function. The FactCollector + scorers below are pure Python analysis."""
+    ep.lc_walk = {"method_nodes": method_nodes, "owner_file": owner_file, "self_type": self_type,
+                  "class_methods": class_methods or {}, "bindings": bindings}
     agg = FactCollector(_rel(index, owner_file), known_models=set(index.classes))
     followed = set()
     seen = set()                                    # every fact key found ANYWHERE in this endpoint
@@ -2129,6 +2308,125 @@ def _arg_bindings(fn, sets):
     return out or [{}]
 
 
+_Target = namedtuple("_Target", "key fn file classmethods self_type seed_types bindings manager_model")
+
+
+def _frame_collector(index, owner_file, self_type=None, seed_types=None, bindings=None,
+                     manager_model=None, cls=None):
+    """Build a fact collector for one followed frame, seeded exactly as `_walk_follow` always did."""
+    owner_rel = _rel(index, owner_file)
+    local = (cls or FactCollector)(owner_rel, consts=index.consts_for(owner_file),
+                                   class_models=index.class_models, self_type=self_type,
+                                   known_models=set(index.classes), manager_model=manager_model, index=index)
+    if seed_types:
+        local.var_types.update(seed_types)     # bind params to the models passed at the call site
+    for k, b in (bindings or {}).items():      # injected models: class attrs / a config object's fields
+        if isinstance(b, str):
+            local.var_types[k] = b
+        else:
+            local.inst_fields[k] = b
+            if "." not in k:
+                local.instance_types[k] = b[0]
+    return local
+
+
+def _callee_targets(local, index, owner_file, classmethods, bindings, only=None):
+    """Yield every resolvable callee of `local` in follow order. `only` filters to a set of call keys:
+    ("self", mname), ("func", fname), ("typed", cname, mname) or ("manager", cname, mname)."""
+    def wanted(*key):
+        return only is None or key in only
+
+    owner_rel = _rel(index, owner_file)
+    self_b = {k: v for k, v in (bindings or {}).items() if k.startswith(("self.", "cls."))}
+    for mname in sorted(set(local.self_calls)):
+        if not wanted("self", mname):
+            continue
+        meth = classmethods.get(mname)
+        if meth is None:
+            continue
+        for arg_b in _arg_bindings(meth, local.call_arg_insts.get(f"self.{mname}")):
+            sub = {**self_b, **arg_b}            # same instance → its bindings carry to siblings
+            key = f"self:{owner_rel}:{mname}" + _bind_sig(sub)
+            yield _Target(key, meth, getattr(meth, "lc_file", owner_file), classmethods,
+                          self_type=local.self_type,
+                          seed_types=_seed_from_args(meth, local.call_arg_models.get(f"self.{mname}")),
+                          bindings=sub, manager_model=None)
+
+    for fname in sorted(set(local.func_calls) - local.local_names):
+        if not wanted("func", fname):
+            continue
+        node, ffile = index.find_func(fname, near=owner_file, toplevel_only=True)
+        if node is None:
+            continue
+        for arg_b in _arg_bindings(node, local.call_arg_insts.get(fname)):
+            key = f"func:{fname}" + _bind_sig(arg_b)
+            yield _Target(key, node, ffile, {}, self_type=None,
+                          seed_types=_seed_from_args(node, local.call_arg_models.get(fname)),
+                          bindings=arg_b, manager_model=None)
+
+    mod_imports = index.imports_for(owner_file)
+    for cname, mname in sorted(set(local.typed_calls)):
+        if not wanted("typed", cname, mname):
+            continue
+        # resolve an instance variable to the class it holds: `profile_helper.validate()` where
+        # `profile_helper = cus_api_helper.UpdateProfileFlow(req)` → follow UpdateProfileFlow.validate.
+        target_cls = local.instance_types.get(cname) or local.var_types.get(cname) or cname
+        key = f"{target_cls}.{mname}"
+        cls, cfile = index.find_class(target_cls, near=owner_file)
+        if cls is not None:
+            method = next((m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == mname), None)
+            if method is None:
+                if mname in _VALIDATION_ENTRY:           # `form.is_valid()` runs clean() / clean_<field>()
+                    inh = _inherited_methods(index, target_cls)
+                    for vname, vm in sorted(inh.items()):
+                        if vname not in _VALIDATORS and not vname.startswith(_VALIDATOR_PREFIXES):
+                            continue
+                        vkey = f"{target_cls}.{vname}"
+                        yield _Target(vkey, vm, getattr(vm, "lc_file", cfile), inh,
+                                      self_type=target_cls, seed_types=None, bindings=None,
+                                      manager_model=None)
+                continue
+            # the receiver's bindings: its class attrs, under the fields of the config object it holds
+            inst = local.inst_fields.get(cname)
+            recv_b = {**_class_bindings(index, cls, cfile),
+                      **({f"self.{k}": v for k, v in inst[1].items()} if inst else {})}
+            cls_methods = {m.name: m for m in cls.body if isinstance(m, ast.FunctionDef)}
+            for arg_b in _arg_bindings(method, local.call_arg_insts.get(f"{cname}.{mname}")):
+                sub = {**recv_b, **arg_b}
+                bkey = key + _bind_sig(sub)
+                yield _Target(bkey, method, cfile, cls_methods, self_type=target_cls,
+                              seed_types=_seed_from_args(method, local.call_arg_models.get(f"{cname}.{mname}")),
+                              bindings=sub, manager_model=None)
+        elif cname in mod_imports:
+            # `cname` is a repo module (`from . import cname` / `from pkg import cname`); a module-level call
+            mod_file = mod_imports[cname]
+            node, ffile = index.find_func(mname, near=mod_file, toplevel_only=True)
+            if node is None:
+                continue
+            for arg_b in _arg_bindings(node, local.call_arg_insts.get(key)):
+                bkey = key + _bind_sig(arg_b)
+                yield _Target(bkey, node, ffile, {}, self_type=None,
+                              seed_types=_seed_from_args(node, local.call_arg_models.get(key)),
+                              bindings=arg_b, manager_model=None)
+
+    for cname, mname in sorted(set(local.manager_calls)):
+        if not wanted("manager", cname, mname):
+            continue
+        key = f"manager:{cname}.{mname}"
+        mgr = index.model_managers.get(cname)
+        if not mgr:
+            continue
+        mcls, mfile = index.find_class(mgr, near=owner_file)
+        if mcls is None:
+            continue
+        method = next((m for m in mcls.body if isinstance(m, ast.FunctionDef) and m.name == mname), None)
+        if method is None:
+            continue
+        mcls_methods = {m.name: m for m in mcls.body if isinstance(m, ast.FunctionDef)}
+        yield _Target(key, method, mfile, mcls_methods, self_type=mgr, seed_types=None,
+                      bindings=None, manager_model=cname)
+
+
 def _walk_follow(fn, agg, index, owner_file, classmethods, followed, depth, self_type=None,
                  seen=None, dry_streak=0, stop=None, seed_types=None, manager_model=None, bindings=None):
     """Collect facts in `fn`; recurse into the functions it calls with an ADAPTIVE, findings-driven
@@ -2148,19 +2446,7 @@ def _walk_follow(fn, agg, index, owner_file, classmethods, followed, depth, self
         seen = set()
     if stop is None:
         stop = {"reason": "dried_out", "depth": 0, "first_fact": None}
-    owner_rel = _rel(index, owner_file)
-    local = FactCollector(owner_rel, consts=index.consts_for(owner_file),
-                          class_models=index.class_models, self_type=self_type,
-                          known_models=set(index.classes), manager_model=manager_model, index=index)
-    if seed_types:
-        local.var_types.update(seed_types)     # bind params to the models passed at the call site
-    for k, b in (bindings or {}).items():      # injected models: class attrs / a config object's fields
-        if isinstance(b, str):
-            local.var_types[k] = b
-        else:
-            local.inst_fields[k] = b
-            if "." not in k:
-                local.instance_types[k] = b[0]
+    local = _frame_collector(index, owner_file, self_type, seed_types, bindings, manager_model)
     local.visit(fn)
     # A custom-manager call (`Order.objects.import_batch()`) records NO fact at the call site — the
     # Manager is followed below and its body supplies the real reads/writes. If the Manager can't be
@@ -2224,134 +2510,13 @@ def _walk_follow(fn, agg, index, owner_file, classmethods, followed, depth, self
             return True
         return False
 
-    # self.method(...) — resolve against the current class's own methods (same self_type).
-    # NOTE: all three follow loops iterate `sorted(set(...))`, not a bare `set(...)`: under the
-    # shared FOLLOW_BUDGET cap, which calls get followed first decides the result, and a set's
-    # iteration order depends on PYTHONHASHSEED — sorting makes the extraction deterministic.
-    # A follow key carries the binding set (`_bind_sig`), so a helper reached with two different config
-    # objects is analyzed once per object; with no bindings the key is exactly what it always was.
-    self_b = {k: v for k, v in (bindings or {}).items() if k.startswith(("self.", "cls."))}
-    for mname in sorted(set(local.self_calls)):
-        meth = classmethods.get(mname)
-        if meth is None:
-            continue
-        for arg_b in _arg_bindings(meth, local.call_arg_insts.get(f"self.{mname}")):
-            sub = {**self_b, **arg_b}                # same instance → its bindings carry to siblings
-            key = f"self:{owner_rel}:{mname}" + _bind_sig(sub)
-            if key in followed:
-                continue
-            if _capped():
-                return
-            followed.add(key)
-            _walk_follow(meth, agg, index, getattr(meth, "lc_file", owner_file), classmethods, followed,
-                         child_depth, self_type=self_type,
-                         seen=child_seen, dry_streak=child_streak, stop=stop,
-                         seed_types=_seed_from_args(meth, local.call_arg_models.get(f"self.{mname}")),
-                         bindings=sub)
-
-    # module-level func(...) defined in the repo (no `self`). Names bound locally — nested
-    # closures, params — are excluded: a call to a local `resolve()` must not bind to a same-named
-    # module function in another app.
-    for fname in sorted(set(local.func_calls) - local.local_names):
-        node, ffile = index.find_func(fname, near=owner_file, toplevel_only=True)
-        if node is None:
-            continue
-        for arg_b in _arg_bindings(node, local.call_arg_insts.get(fname)):
-            key = f"func:{fname}" + _bind_sig(arg_b)
-            if key in followed:
-                continue
-            if _capped():
-                return
-            followed.add(key)
-            _walk_follow(node, agg, index, ffile, {}, followed, child_depth,
-                         seen=child_seen, dry_streak=child_streak, stop=stop,
-                         seed_types=_seed_from_args(node, local.call_arg_models.get(fname)), bindings=arg_b)
-
-    # Model.classmethod(...) / Service().method(...) — recurse with THAT class's methods,
-    # so a `self.x()` inside the service resolves correctly at the next level down.
-    # Fallback: if `cname` is not a class but IS a relative module import (`from . import rows`),
-    # treat `rows.fn()` as a bare module-level call into that sibling module.
-    mod_imports = index.imports_for(owner_file)
-    for cname, mname in sorted(set(local.typed_calls)):
-        # resolve an instance variable to the class it holds: `profile_helper.validate()` where
-        # `profile_helper = cus_api_helper.UpdateProfileFlow(req)` → follow UpdateProfileFlow.validate.
-        target_cls = local.instance_types.get(cname) or local.var_types.get(cname) or cname
-        key = f"{target_cls}.{mname}"
-        cls, cfile = index.find_class(target_cls, near=owner_file)
-        if cls is not None:
-            method = next((m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == mname), None)
-            if method is None:
-                if mname in _VALIDATION_ENTRY:           # `form.is_valid()` runs clean() / clean_<field>()
-                    inh = _inherited_methods(index, target_cls)
-                    for vname, vm in sorted(inh.items()):
-                        if vname not in _VALIDATORS and not vname.startswith(_VALIDATOR_PREFIXES):
-                            continue
-                        vkey = f"{target_cls}.{vname}"
-                        if vkey in followed:
-                            continue
-                        if _capped():
-                            return
-                        followed.add(vkey)
-                        _walk_follow(vm, agg, index, getattr(vm, "lc_file", cfile), inh, followed, child_depth,
-                                     self_type=target_cls, seen=child_seen, dry_streak=child_streak, stop=stop)
-                continue
-            # the receiver's bindings: its class attrs, under the fields of the config object it holds
-            inst = local.inst_fields.get(cname)
-            recv_b = {**_class_bindings(index, cls, cfile),
-                      **({f"self.{k}": v for k, v in inst[1].items()} if inst else {})}
-            cls_methods = {m.name: m for m in cls.body if isinstance(m, ast.FunctionDef)}
-            for arg_b in _arg_bindings(method, local.call_arg_insts.get(f"{cname}.{mname}")):
-                sub = {**recv_b, **arg_b}
-                bkey = key + _bind_sig(sub)
-                if bkey in followed:
-                    continue
-                if _capped():
-                    return
-                followed.add(bkey)
-                _walk_follow(method, agg, index, cfile, cls_methods, followed, child_depth, self_type=target_cls,
-                             seen=child_seen, dry_streak=child_streak, stop=stop,
-                             seed_types=_seed_from_args(method, local.call_arg_models.get(f"{cname}.{mname}")),
-                             bindings=sub)
-        elif cname in mod_imports:
-            # `cname` is a repo module (`from . import cname` / `from pkg import cname`); a module-level call
-            mod_file = mod_imports[cname]
-            node, ffile = index.find_func(mname, near=mod_file, toplevel_only=True)
-            if node is None:
-                continue
-            for arg_b in _arg_bindings(node, local.call_arg_insts.get(key)):
-                bkey = key + _bind_sig(arg_b)
-                if bkey in followed:
-                    continue
-                if _capped():
-                    return
-                followed.add(bkey)
-                _walk_follow(node, agg, index, ffile, {}, followed, child_depth,
-                             seen=child_seen, dry_streak=child_streak, stop=stop,
-                             seed_types=_seed_from_args(node, local.call_arg_models.get(key)), bindings=arg_b)
-
-    # Model.objects.<custom>() — a custom Manager method. Resolve the model's Manager class and follow
-    # its body with `manager_model` set to the managed Model, so `self.create()` inside surfaces as a
-    # real write to that model's table (not the fallback read the call site would otherwise guess).
-    for cname, mname in sorted(set(local.manager_calls)):
-        key = f"manager:{cname}.{mname}"
-        if key in followed:
-            continue
-        mgr = index.model_managers.get(cname)
-        if not mgr:
-            continue
-        mcls, mfile = index.find_class(mgr, near=owner_file)
-        if mcls is None:
-            continue
-        method = next((m for m in mcls.body if isinstance(m, ast.FunctionDef) and m.name == mname), None)
-        if method is None:
-            continue
-        if _capped():
-            return
-        followed.add(key)
-        mcls_methods = {m.name: m for m in mcls.body if isinstance(m, ast.FunctionDef)}
-        _walk_follow(method, agg, index, mfile, mcls_methods, followed, child_depth, self_type=mgr,
-                     seen=child_seen, dry_streak=child_streak, stop=stop,
-                     manager_model=cname)     # cname is the managed Model — `self.create()` writes it
+    for t in _callee_targets(local, index, owner_file, classmethods, bindings):
+        if t.key in followed: continue
+        if _capped(): return
+        followed.add(t.key)
+        _walk_follow(t.fn, agg, index, t.file, t.classmethods, followed, child_depth, self_type=t.self_type,
+                     seen=child_seen, dry_streak=child_streak, stop=stop, seed_types=t.seed_types,
+                     bindings=t.bindings, manager_model=t.manager_model)
 
 
 def _merge_write_cols(agg, sub):
@@ -2558,13 +2723,15 @@ def _inherited_methods(index, cls_name, _stack=()):
     return out
 
 
-def job_entrypoints(index):
+def job_entrypoints(index, only=None):
     """Celery tasks, management-command handle() methods and signal receivers (`@receiver` and
     `post_save.connect(h, sender=M)`), each analyzed like an endpoint. Best-effort: one bad def never
     sinks the run. `methods` carries the trigger (celery / manage.py / post_save:Order)."""
     out, seen = [], {}
 
     def add(kind, route, name, nodes, path, trigger, **kw):
+        if only is not None and route != only:
+            return
         if (route, path) in seen:                  # one receiver wired to several senders (or decorated AND
             ep = seen[(route, path)]               # connected) → one entrypoint that lists every trigger
             if trigger not in ep.methods:

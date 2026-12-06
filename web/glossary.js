@@ -172,7 +172,30 @@ const G = window.LC_GLOSSARY = {
   "nav-map": {t: "🗺 Repo Map", d: "Every entrypoint in one repo, grouped by app, worst-first."},
   "nav-crossrepo": {t: "🔀 Cross-repo", d: "Tables several repos read or write — finds cross-service multi-writers."},
   "nav-theme": {t: "Theme", d: "Switch between light and dark."},
-  "nav-glossary": {t: "📖 Glossary", d: "Every term this tool uses, A–Z, with search."}
+  "nav-glossary": {t: "📖 Glossary", d: "Every term this tool uses, A–Z, with search."},
+  "nav-flow": {t: "🧭 Flow", d: "Pick an entrypoint or a saved journey and see its whole flow: stages, tables, conditions, other repos, and the code behind each line."},
+
+  // ---- flow ----
+  "fl-story": {t: "Story", d: "The flow as repo lanes and phase cards, in the order the code runs. Each card is a phase of the trace; arrows name what hands control to the next one."},
+  "fl-lane": {t: "Repo lane", d: "One column per repo the flow touches, in first-appearance order. A card sits in the lane of the repo that runs it."},
+  "fl-timeline": {t: "Table timeline", d: "Every DB read and write grouped by table, in execution order across repos, so you see who writes first and who reads later."},
+  "fl-steps": {t: "Steps", d: "The full step tree per phase, collapsible. Click any step to see its source; the search box filters by text, table or file."},
+  "fl-guard": {t: "Guard", d: "The if/for/try condition that must hold for the steps below it to run. Shown when it changes between sibling steps."},
+  "fl-hop-table": {t: "Table hop", d: "The flow wrote a table another repo reads, so the flow continues in that repo's reader. The ★ marks the expansion the ranking chose."},
+  "fl-hop-http": {t: "HTTP / celery hop", d: "The flow called a route or dispatched a task defined in another repo, so the flow continues into that endpoint or task."},
+  "fl-cut": {t: "Cut", d: "A call the tracer stopped following at its depth or budget cap. The gap is always shown, never silently pruned."},
+  "fl-alt": {t: "⑂ Alternative", d: "Only one of these phases runs for a given call: they sit on opposite sides of the same condition."},
+  "fl-maybe": {t: "Maybe (one of)", d: "The table is picked at runtime from a known list, so this touch hits one of the candidate tables."},
+  "fl-overview": {t: "Overview", d: "The whole flow as business stages per system. Click any line to open the steps and code it is based on."},
+  "fl-source": {t: "Who wrote this overview", d: "Facts only: built from the static trace. Explained by Claude: Claude rewrote the trace in plain language and every line cites the steps it is based on."},
+  "fl-unverified": {t: "⚠ Unverified", d: "Claude wrote this line but cited no step that exists in the trace, so treat it as a guess and check the code."},
+  "fl-branch": {t: "Branch", d: "Parallel or alternative paths inside one stage, side by side."},
+  "fl-notes": {t: "Important notes", d: "Behaviour that is easy to forget: fail-open on errors, early returns, retries, dedupe and skip rules."},
+  "fl-catalog": {t: "Flow catalog", d: "Every entrypoint of the repo (APIs, commands, tasks), grouped by app, with what it does and which tables it writes."},
+  "fl-journey": {t: "Journey", d: "Several API calls a user makes in order (e.g. a 5-step wizard), traced together as one flow. Defined in a small YAML file."},
+  "fl-details": {t: "Details", d: "The technical views: repo lanes, every table touch in order, and the full step tree with code."},
+  "fl-ref": {t: "See also", d: "This call was already expanded earlier in the trace. Click it to jump to that earlier step."},
+  "fl-when": {t: "When", d: "The guards in effect when this phase starts — the path that had to be taken to reach it."}
 };
 
 // ---- styles (the pages' own CSS vars, so light + dark both work) ----
