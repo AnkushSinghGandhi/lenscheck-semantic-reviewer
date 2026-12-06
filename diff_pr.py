@@ -2,7 +2,7 @@
 """
 Milestone 2 — semantic diff of a PR.
 
-    python diff_pr.py <repo> --merge <mergecommit>       # base=^1 head=^2
+    python diff_pr.py <repo> --merge <mergecommit>       # base=^1 head=the merge itself
     python diff_pr.py <repo> --base <ref> --head <ref>
 
 Snapshots both refs with `git archive` (working tree untouched), runs the Milestone 1
@@ -1063,7 +1063,9 @@ def resolve_github_pr(url, local, n):
 def resolve_refs(repo, merge=None, base=None, head=None):
     if merge:
         b = sh("git", "-C", repo, "rev-parse", "--short", f"{merge}^1", check=True)
-        h = sh("git", "-C", repo, "rev-parse", "--short", f"{merge}^2", check=True)
+        # the merge itself, not ^2: a stale branch tip lacks what the base gained since it forked,
+        # so ^1..^2 shows those base changes reversed (phantom added/removed endpoints)
+        h = sh("git", "-C", repo, "rev-parse", "--short", merge, check=True)
         title = sh("git", "-C", repo, "log", "-1", "--pretty=%s", merge, check=True)
     else:
         b = sh("git", "-C", repo, "rev-parse", "--short", base, check=True)
@@ -1252,7 +1254,7 @@ def main():
     ap.add_argument("repo", nargs="?",
                     help="local path OR git URL (default: the git repo of the current directory; "
                          "with no target flags, reviews the current branch vs. the default branch)")
-    ap.add_argument("--merge", help="review a merge commit (base=^1, head=^2)")
+    ap.add_argument("--merge", help="review a merge commit (base=^1, head=the merge)")
     ap.add_argument("--base")
     ap.add_argument("--head")
     ap.add_argument("--pr", help="review a GitHub PR by number (needs a GitHub URL repo)")

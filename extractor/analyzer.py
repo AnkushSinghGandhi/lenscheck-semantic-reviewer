@@ -129,6 +129,7 @@ class RepoIndex:
         self.model_tables: dict[str, str] = {}     # Model -> explicit Meta.db_table (SQL table name)
         self.model_managers: dict[str, str] = {}   # Model -> its custom Manager class (from `objects = X()`)
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
+        self.import_aliases: dict[str, dict] = {}  # file -> {asname: name} from `from x import Name as Alias`
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
@@ -180,7 +181,7 @@ class RepoIndex:
             # collect relative module imports: `from . import rows` / `from .rows import fn`
             # so `rows.fn()` typed calls can be resolved as module-level functions in rows.py
             file_dir = os.path.dirname(path)
-            mod_imports = {}
+            mod_imports, aliases = {}, {}
             # `ast.walk`, not `iter_child_nodes`: the import can be *function-local* (a view that does
             # `from . import interactions` inside its `get()` to dodge a cycle), and that method-body
             # import is exactly the one whose `interactions.build_response(...)` we need to follow.
@@ -191,6 +192,8 @@ class RepoIndex:
                     continue
                 if not isinstance(node, ast.ImportFrom):
                     continue
+                # `from .views import KeyedAPIView as APIView` — a base named `APIView` is really the repo class
+                aliases.update({a.asname: a.name for a in node.names if a.asname})
                 if not node.level:
                     # `from pkg.sub import mod` — a repo module imported absolutely; `mod.fn()` follows like a
                     # relative one. shortcut: resolved against the repo root only (not a src/ layout or sys.path)
@@ -208,6 +211,8 @@ class RepoIndex:
                 # we don't need to handle that: it imports names, not the module itself
             if mod_imports:
                 self.module_imports[path] = mod_imports
+            if aliases:
+                self.import_aliases[path] = aliases
         self.global_consts = {n: v for n, v in seen.items() if n not in ambiguous}
         self.perm_consts = {n: v for n, v in pseen.items() if n not in pamb}
 
@@ -2066,10 +2071,61 @@ def _is_threading_thread(f):
            (isinstance(f, ast.Name) and f.id == "Thread")
 
 
-def _auth_of(cls: ast.ClassDef, index=None, _seen=None):
+# Django view-auth decorators and CBV mixins (name-based; a custom wrapper falls through to the default)
+DJANGO_AUTH_DECORATORS = {"login_required", "permission_required", "user_passes_test",
+                          "staff_member_required", "superuser_required"}
+DJANGO_AUTH_MIXINS = {"LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin"}
+_DENY = re.compile(r"PermissionDenied|Forbidden|Unauthori[sz]ed|NotAuthenticated|redirect_to_login")
+
+
+def _is_auth_gate(fn):
+    """A repo-defined decorator that reads the requesting user AND has a deny path (`raise
+    PermissionDenied`, `HttpResponseForbidden`, `redirect_to_login`, or wraps a Django auth decorator).
+    Both are required: calling an open view authed would hide a real hole.
+    shortcut: one level deep, a custom decorator that only delegates to another custom one reads open."""
+    user = deny = False
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Attribute) and (n.attr.endswith("user") or n.attr in ("is_authenticated", "has_perm")):
+            user = True
+        nm = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
+        if nm and (_DENY.search(nm) or nm in DJANGO_AUTH_DECORATORS):
+            deny = True
+    return user and deny
+
+
+def _deco_auth(decos, index=None):
+    """Auth from view decorators: `@login_required(...)`, `@method_decorator(login_required, …)` or
+    `([…])`, DRF's function-view `@permission_classes([...])`, and repo-defined auth gates."""
+    out = []
+    for d in decos:
+        call = d if isinstance(d, ast.Call) else None
+        name = _dotted(call.func if call else d).split(".")[-1]
+        if name == "method_decorator" and call and call.args:
+            a = call.args[0]
+            out += _deco_auth(a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a], index)
+        elif name == "permission_classes" and call and call.args:
+            lst = _perm_list_of(call.args[0])
+            if lst is not None:
+                out.append(f"permission_classes={lst}")
+        elif name in DJANGO_AUTH_DECORATORS:
+            out.append(f"@{name}")
+        elif name and index is not None:
+            fn, _ = index.find_func(name, toplevel_only=True)
+            if fn is not None and _is_auth_gate(fn):
+                out.append(f"@{name} (custom)")
+    return out
+
+
+def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
+    # Django CBV: `@method_decorator(login_required, name='dispatch')` on the class, a decorated
+    # `dispatch`, or an auth mixin base
+    hits = _deco_auth(cls.decorator_list, index) + [
+        b for b in map(_dotted, cls.bases) if b.split(".")[-1] in DJANGO_AUTH_MIXINS]
     for n in cls.body:
+        if isinstance(n, ast.FunctionDef) and n.name == "dispatch":
+            hits += _deco_auth(n.decorator_list, index)
         if isinstance(n, ast.Assign):
             for t in n.targets:
                 if isinstance(t, ast.Name) and t.id in {"permission_classes", "authentication_classes"}:
@@ -2081,18 +2137,21 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None):
                     else:                                              # a constant/expr we can't read
                         ref = n.value.id if isinstance(n.value, ast.Name) else "?"
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
+    if hits:
+        found = (found or []) + hits
     if found is not None or index is None:
         return found
     # walk base classes defined in the repo (custom base views may set permissions)
     _seen = _seen or set()
     for base in cls.bases:
         bname = base.id if isinstance(base, ast.Name) else getattr(base, "attr", None)
+        bname = index.import_aliases.get(file, {}).get(bname, bname)
         if not bname or bname in _seen:
             continue
         _seen.add(bname)
-        bcls, _ = index.find_class(bname)
+        bcls, bfile = index.find_class(bname)
         if bcls is not None:
-            inherited = _auth_of(bcls, index, _seen)
+            inherited = _auth_of(bcls, index, _seen, bfile)
             if inherited is not None:
                 return [f"{x} (inherited from {bname})" for x in inherited]
     return None
@@ -2114,13 +2173,13 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
             return ep
         ep.file, ep.line, ep.methods = _rel(index, ffile), fn.lineno, ["<func>"]
         methods = [fn]
-        auth = None
+        auth = _deco_auth(fn.decorator_list, index) or None
         owner_file = ffile
     else:
         ep.file, ep.line = _rel(index, cfile), cls.lineno
         methods = [m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name in HTTP_METHODS]
         ep.methods = [m.name.upper() for m in methods]
-        auth = _auth_of(cls, index)
+        auth = _auth_of(cls, index, file=cfile)
         owner_file = cfile
 
     ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"])
