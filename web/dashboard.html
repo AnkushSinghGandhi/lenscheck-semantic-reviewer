@@ -89,6 +89,7 @@
 
   /* ---- figures ---- */
   .tiles{display:grid;grid-template-columns:minmax(230px,1.4fr) repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
+  .tiles.t6{grid-template-columns:minmax(190px,1.2fr) repeat(5,minmax(0,1fr))}  /* + the PR tile */
   .tile .label{font-size:12.5px;color:var(--mut)}
   .tile .val{font-size:26px;font-weight:650;margin-top:2px;line-height:1.15}
   .tile .delta{font-size:12.5px;margin-top:4px;color:var(--mut)}
@@ -178,13 +179,19 @@
   .feed .ft{font-weight:600;overflow-wrap:anywhere}
   .feed .fm{color:var(--mut);font-size:12px}
   .feed .fa{flex:none}
+  .slack{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--card);display:flex;gap:12px}
+  .slack .av{width:36px;height:36px;border-radius:8px;flex:none;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--acc),var(--purple));color:#fff;font-size:18px}
+  .slack .hd{font-size:13px} .slack .hd b{margin-right:6px} .slack .hd .app{font-size:10.5px;border:1px solid var(--line);
+    border-radius:4px;padding:0 4px;color:var(--mut);margin-right:6px}
+  .slack .bd{margin-top:4px;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
   .det{overflow-wrap:anywhere;max-width:340px}
   #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);
     border-radius:10px;padding:10px 14px;box-shadow:var(--shadow);font-size:13px;opacity:0;pointer-events:none;
     transition:opacity .15s;z-index:70;max-width:calc(100vw - 32px)}
 
   @media (max-width:1180px){
-    .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles .hero{grid-column:1/-1}
+    .tiles,.tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles .hero{grid-column:1/-1}
     .g32{grid-template-columns:1fr}
   }
   @media (max-width:860px){
@@ -228,6 +235,7 @@
   <nav class="side" aria-label="Sections">
     <div class="grp">Overview</div>
     <button class="nav-item" data-s="overview"><span class="ico">📊</span><span class="lbl">Overview</span></button>
+    <button class="nav-item" data-s="prs"><span class="ico">☑</span><span class="lbl">PR feed</span></button>
     <div class="grp">Code</div>
     <button class="nav-item" data-s="repos"><span class="ico">🗺</span><span class="lbl" id="entNavLbl">Repositories</span></button>
     <button class="nav-item" data-s="shared"><span class="ico">🔀</span><span class="lbl">Shared tables</span></button>
@@ -235,6 +243,7 @@
     <button class="nav-item" data-s="inv"><span class="ico">📏</span><span class="lbl">Invariants</span></button>
     <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
     <div class="grp">Admin</div>
+    <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
     <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">About this data</span></button>
   </nav>
 
@@ -291,10 +300,51 @@
         <p class="note" id="barNote" hidden>Comparison hidden while one entity is selected. Pick “All” to compare.</p>
       </figure>
 
+      <div id="prActivity"></div>
+
       <div class="card">
         <div class="ch"><div><h2>Scoreboard</h2><p class="sub">Default branch state · sorted by 🔴 then 🟠</p></div></div>
         <div class="tw"><table class="t" id="scoreboard"></table></div>
       </div>
+    </section>
+
+    <!-- ================= PR FEED ================= -->
+    <section class="sec" id="s-prs" hidden aria-labelledby="h-prs">
+      <div class="head"><div>
+        <h1 id="h-prs">PR feed</h1>
+        <p>Recent pull requests with Lenscheck's verdict: the severity label it applied and whether its gate blocked the merge.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="PR filters">
+        <div id="prRepoWrap" style="display:flex;align-items:center;gap:10px">
+          <span class="fl" id="prRepoLbl">Repository</span>
+          <select id="prRepo" aria-label="Repository"></select>
+        </div>
+        <span class="fl">Severity</span>
+        <div class="seg" id="prSev">
+          <button type="button" data-v="all" aria-pressed="true">All</button>
+          <button type="button" data-v="crit" aria-pressed="false">🔴</button>
+          <button type="button" data-v="high" aria-pressed="false">🟠</button>
+          <button type="button" data-v="med" aria-pressed="false">🟡</button>
+          <button type="button" data-v="low" aria-pressed="false">🟢</button>
+        </div>
+        <span class="fl">Check</span>
+        <select id="prCheck" aria-label="Check">
+          <option value="all">All</option>
+          <option value="blocked">⛔ Blocked</option>
+          <option value="pass">✅ Passed</option>
+          <option value="running">⏳ Running</option>
+          <option value="none">— No check</option>
+        </select>
+        <div id="prStateWrap" style="display:flex;align-items:center;gap:10px">
+          <span class="fl">State</span>
+          <div class="seg" id="prState">
+            <button type="button" data-v="open" aria-pressed="true">Open</button>
+            <button type="button" data-v="all" aria-pressed="false">All</button>
+          </div>
+        </div>
+        <input class="inp" id="prQ" type="search" placeholder="Search title or author">
+      </div>
+      <div id="prBody"></div>
     </section>
 
     <!-- ================= REPOS / APPS ================= -->
@@ -383,6 +433,25 @@
           <ul class="feed" id="journeys"></ul>
         </div>
       </div>
+    </section>
+
+    <!-- ================= DIGEST & ALERTS ================= -->
+    <section class="sec" id="s-alerts" hidden aria-labelledby="h-alerts">
+      <div class="head"><div>
+        <h1 id="h-alerts">Digest &amp; alerts</h1>
+        <p>What the Slack channel receives: a weekly digest, and an alert whenever a refresh finds a new 🔴 endpoint or invariant violation.</p>
+      </div></div>
+      <div class="grid g2">
+        <div class="card">
+          <div class="ch"><div><h2>Weekly digest preview</h2><p class="sub">Exactly what <code>lenscheck dashboard digest</code> posts</p></div></div>
+          <div id="digestBody"></div>
+        </div>
+        <div class="card">
+          <div class="ch"><div><h2>Recent alerts</h2></div></div>
+          <ul class="feed" id="alertsFeed"></ul>
+        </div>
+      </div>
+      <div class="card" id="howSent"></div>
     </section>
 
     <!-- ================= ABOUT ================= -->
@@ -526,6 +595,7 @@ let UNIT="app", NAME="dashboard", TOTALS={}, ENT=[], DATES=[], OK_REPOS=[], TABL
 const state={range:30,repo:"all",section:"overview"};
 let mxKind="all", piiFilter="all";
 let flowKind="all", flowEnt="all", flowQ="";
+let prRepo="all", prSev="all", prCheck="all", prState="open", prQ="";
 const TV={};
 
 const unitLabel=()=>UNIT==="repo"?"Repositories":"Apps";
@@ -644,6 +714,7 @@ function renderOverview(){
   const scope=state.repo!=="all"?state.repo:("across "+ENT.length+" "+unitPlural());
 
   const tiles=$("#tiles");tiles.textContent="";
+  tiles.classList.toggle("t6",Array.isArray(D.prs)&&D.prs.length>0);
   tiles.append(
     el("div",{class:"card tile hero"},
       el("div",{class:"label"},"Endpoints"),
@@ -664,7 +735,11 @@ function renderOverview(){
     el("div",{class:"card tile"},
       el("div",{class:"label"},"PII endpoints"),
       el("div",{class:"val"},String(TOTALS.pii||0)),
-      el("div",{class:"delta"},"🔒 personal data")));
+      el("div",{class:"delta"},"🔒 personal data")),
+    Array.isArray(D.prs)&&D.prs.length?el("div",{class:"card tile"},
+      el("div",{class:"label"},"PRs blocked (7 days)"),
+      el("div",{class:"val"},String(prBlocked7())),
+      el("div",{class:"delta"},"⛔ gate said no")):null);
 
   const note=$("#trendNote"),grid=$("#trendGrid");
   if((D.trend||[]).length<2){
@@ -718,6 +793,144 @@ function renderOverview(){
   });
   if(!ENT.length)tb.append(el("tr",null,el("td",{colspan:String(head.length),class:"note"},"none found")));
   sb.append(tb);
+  renderPRActivity();
+}
+
+/* ---------------- PR feed ---------------- */
+function prBadge(check){
+  if(check==="blocked")return el("span",{class:"st new"},"⛔ Blocked");
+  if(check==="pass")return el("span",{class:"st ok"},"✅ Passed");
+  if(check==="running")return el("span",{class:"st gf"},"⏳ Running");
+  return el("span",{class:"rmeta"},"—");
+}
+function prSevCell(sev){return sev?sevBadge(sev):el("span",{class:"rmeta"},"—")}
+function prBlocked7(){
+  const list=D&&Array.isArray(D.prs)?D.prs:[];
+  if(!list.length)return 0;
+  const now=Date.parse(D.generated_at);if(!now)return 0;
+  const cut=now-7*86400000;
+  return list.filter(p=>{const t=Date.parse(p.updated_at);return p.check==="blocked"&&t&&t>=cut&&t<=now}).length;
+}
+function renderPRs(){
+  const body=$("#prBody");if(!body)return;
+  body.textContent="";
+  const list=D&&Array.isArray(D.prs)?D.prs:[];
+  const repoNames=[];
+  list.forEach(p=>{if(p.repo&&!repoNames.includes(p.repo))repoNames.push(p.repo)});
+  const sel=$("#prRepo"),wrap=$("#prRepoWrap");
+  if(sel){
+    sel.textContent="";
+    sel.append(el("option",{value:"all"},"All"));
+    repoNames.forEach(r=>sel.append(el("option",{value:r},r)));
+    if(prRepo!=="all"&&!repoNames.includes(prRepo))prRepo="all";
+    sel.value=prRepo;
+  }
+  if(wrap)wrap.style.display=repoNames.length<=1?"none":"flex";
+
+  const q=(prQ||"").trim().toLowerCase();
+  const rows=list.filter(p=>{
+    if(prState==="open"&&p.state!=="open")return false;
+    if(prSev!=="all"&&p.sev!==prSev)return false;
+    if(prCheck==="none"){if(p.check)return false}
+    else if(prCheck!=="all"&&p.check!==prCheck)return false;
+    if(prRepo!=="all"&&p.repo!==prRepo)return false;
+    if(q&&!(String(p.title||"").toLowerCase().includes(q)||String(p.author||"").toLowerCase().includes(q)))return false;
+    return true;
+  });
+
+  if(!list.length){
+    body.append(el("p",{class:"note"},"No recent PRs found."));
+  }else{
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,
+      el("th",{scope:"col"},"PR"),el("th",{scope:"col"},"Severity"),
+      el("th",{scope:"col"},"Check"),el("th",{class:"num",scope:"col"},"Updated"))));
+    const tb=el("tbody");
+    rows.forEach(p=>{
+      const name=String(p.repo||"")+" #"+p.number+" · "+String(p.title||"");
+      tb.append(el("tr",null,
+        el("td",null,
+          el("div",{class:"rname"},el("a",{href:p.url,target:"_blank",rel:"noopener"},name)),
+          el("div",{class:"rmeta"},String(p.author||"—")+" · "+String(p.state||""))),
+        el("td",null,prSevCell(p.sev)),
+        el("td",null,prBadge(p.check)),
+        el("td",{class:"num"},ago(p.updated_at))));
+    });
+    if(!rows.length)tb.append(el("tr",null,el("td",{colspan:"4",class:"note"},"No PRs match these filters.")));
+    t.append(tb);
+    body.append(el("div",{class:"card"},el("div",{class:"tw"},t)));
+  }
+  (D.repos||[]).filter(r=>r.prs_error).forEach(r=>{
+    body.append(el("p",{class:"note"},String(r.name)+": couldn't read PRs — "+String(r.prs_error)));
+  });
+}
+function renderPRActivity(){
+  const host=$("#prActivity");if(!host)return;
+  host.textContent="";
+  if(!D||!Array.isArray(D.prs)||!D.prs.length)return;
+  const rows=D.prs.filter(p=>UNIT!=="repo"||state.repo==="all"||p.repo===state.repo).slice(0,8);
+  const icon=c=>c==="blocked"?"⛔":c==="pass"?"✅":c==="running"?"⏳":"💬";
+  const card=el("div",{class:"card",style:"margin-bottom:14px"});
+  card.append(el("div",{class:"ch"},el("div",null,el("h2",null,"Recent PR activity"))));
+  const ul=el("ul",{class:"feed"});
+  rows.forEach(p=>{
+    ul.append(el("li",null,
+      el("span",{class:"fi"},icon(p.check)),
+      el("div",{class:"fb"},
+        el("div",{class:"ft"},el("a",{href:p.url,target:"_blank",rel:"noopener"},
+          String(p.repo||"")+" #"+p.number+" "+String(p.title||""))),
+        el("div",{class:"fm"},prSevCell(p.sev)," · ",String(p.state||"")," · ",ago(p.updated_at)))));
+  });
+  if(!rows.length)ul.append(el("li",null,el("span",{class:"note"},"No recent PRs.")));
+  card.append(ul);
+  host.append(card);
+}
+function renderDigestLines(text){
+  const bd=el("div",{class:"bd"});
+  String(text).split(/\r?\n/).forEach((ln,i)=>{
+    if(i)bd.append(el("br"));
+    const href=ln.match(/^<(https?:\/\/[^|>]+)\|([^>]+)>$/);
+    if(href){bd.append(el("a",{href:href[1],target:"_blank",rel:"noopener"},href[2]));return}
+    // Slack bolds *…* anywhere in a line: odd split parts are the bold ones
+    ln.split(/\*([^*]+)\*/).forEach((part,j)=>bd.append(j%2?el("b",null,part):document.createTextNode(part)));
+  });
+  return bd;
+}
+/* ---------------- digest & alerts ---------------- */
+function renderAlerts(){
+  const db=$("#digestBody");if(db)db.textContent="";
+  if(db){
+    if(D&&D.digest){
+      db.append(el("div",{class:"slack"},
+        el("div",{class:"av"},"🔍"),
+        el("div",null,
+          el("div",{class:"hd"},el("b",null,"Lenscheck"),el("span",{class:"app"},"APP")),
+          renderDigestLines(D.digest))));
+    }else{
+      db.append(el("p",{class:"note"},"Run lenscheck dashboard refresh to build the digest."));
+    }
+  }
+  const af=$("#alertsFeed");
+  if(af){
+    af.textContent="";
+    const list=(D&&Array.isArray(D.alerts))?D.alerts.slice(0,20):[];
+    list.forEach(a=>af.append(el("li",null,
+      el("span",{class:"fi"},"🚨"),
+      el("div",{class:"fb"},
+        el("div",{class:"ft"},String(a.text||"")),
+        el("div",{class:"fm"},ago(a.at))))));
+    if(!list.length)af.append(el("li",null,el("span",{class:"note"},"No alerts yet.")));
+  }
+  const how=$("#howSent");
+  if(how){
+    how.textContent="";
+    how.append(el("div",{class:"ch"},el("div",null,el("h2",null,"How it's sent"))));
+    [
+      ["lenscheck dashboard digest --slack $SLACK_WEBHOOK_URL","weekly (cron), posts the preview above"],
+      ["lenscheck dashboard refresh REPO… --alert-webhook $URL","every refresh, posts only what got worse"],
+      ["lenscheck dashboard poll REPO…","every few minutes: reviews new PR pushes, comments, labels and sets the lenscheck status (for repos without GitHub Actions)"]
+    ].forEach(([cmd,desc])=>how.append(el("p",null,el("code",null,cmd),el("span",{class:"note"}," — "+desc))));
+  }
 }
 
 /* ---------------- repos / apps ---------------- */
@@ -1017,11 +1230,16 @@ function renderAbout(){
 
   const t=el("table",{class:"t"});
   t.append(el("thead",null,el("tr",null,["Source","Commit","Dirty","Error"].map(h=>el("th",{scope:"col"},h)))));
-  t.append(el("tbody",null,(D.repos||[]).map(r=>el("tr",null,
-    el("td",{class:"mono"},r.name),
-    el("td",null,el("code",null,shortSha(r.commit))),
-    el("td",null,r.error?"—":(r.dirty?"dirty":"clean")),
-    el("td",{class:r.error?"bad":"rmeta"},r.error||(r.flows_error?"flows: "+r.flows_error:"—"))))));
+  t.append(el("tbody",null,(D.repos||[]).map(r=>{
+    const parts=[];
+    if(r.flows_error)parts.push("flows: "+r.flows_error);
+    if(r.prs_error)parts.push("PRs: "+r.prs_error);
+    return el("tr",null,
+      el("td",{class:"mono"},r.name),
+      el("td",null,el("code",null,shortSha(r.commit))),
+      el("td",null,r.error?"—":(r.dirty?"dirty":"clean")),
+      el("td",{class:r.error?"bad":"rmeta"},r.error||(parts.length?parts.join(" · "):"—")));
+  })));
   b.append(el("div",{class:"card",style:"margin-bottom:14px"},
     el("div",{class:"ch"},el("div",null,el("h2",null,"Sources"))),el("div",{class:"tw"},t)));
 
@@ -1046,7 +1264,9 @@ function render(){
   const rl=$("#repoFilterLbl");if(rl)rl.textContent=entityLabel();
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   populateEntitySelect();
-  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderAbout();
+  const prNav=$('.nav-item[data-s="prs"]');
+  if(prNav)prNav.hidden=(D&&D.prs===null);
+  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderAbout();
   go(location.hash.slice(1)||"overview");
 }
 
@@ -1063,6 +1283,11 @@ segWire("range",v=>{state.range=+v;renderOverview()});
 $("#repoSel").addEventListener("change",e=>{state.repo=e.target.value;renderOverview()});
 segWire("mxKind",v=>{mxKind=v;renderShared()});
 segWire("piiFilter",v=>{piiFilter=v;renderPII()});
+segWire("prSev",v=>{prSev=v;renderPRs()});
+segWire("prState",v=>{prState=v;renderPRs()});
+$("#prRepo").addEventListener("change",e=>{prRepo=e.target.value;renderPRs()});
+$("#prCheck").addEventListener("change",e=>{prCheck=e.target.value;renderPRs()});
+$("#prQ").addEventListener("input",e=>{prQ=e.target.value;renderPRs()});
 $("#flowQ").addEventListener("input",e=>{flowQ=e.target.value;renderFlow()});
 $("#flowEnt").addEventListener("change",e=>{flowEnt=e.target.value;renderFlow()});
 
@@ -1073,7 +1298,7 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const tv=$("#"+id+"-tv");tv.hidden=!on;$("#"+id).hidden=on;
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
-const SECTIONS=["overview","repos","shared","pii","inv","flow","settings"];
+const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","alerts","settings"];
 function go(s){if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
