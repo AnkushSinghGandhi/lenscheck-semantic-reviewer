@@ -170,6 +170,14 @@
   .kind{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mut)}
   .tbls{display:inline-flex;flex-wrap:wrap;gap:4px}
   .tbls code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11.5px}
+  .feed{list-style:none;margin:0;padding:0}
+  .feed li{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .feed li:last-child{border-bottom:0}
+  .feed .fi{flex:none;width:20px;text-align:center}
+  .feed .fb{flex:1;min-width:0}
+  .feed .ft{font-weight:600;overflow-wrap:anywhere}
+  .feed .fm{color:var(--mut);font-size:12px}
+  .feed .fa{flex:none}
   .det{overflow-wrap:anywhere;max-width:340px}
   #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);
     border-radius:10px;padding:10px 14px;box-shadow:var(--shadow);font-size:13px;opacity:0;pointer-events:none;
@@ -193,7 +201,18 @@
   @media (max-width:520px){
     .brand small{display:none}
     .tile.hero .val{font-size:44px}
+    /* stack each entrypoint into a mini card: 4 columns can't fit a phone */
+    #flowList thead{display:none}
+    #flowList tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+    #flowList td{display:block;border:0;padding:3px 0;width:auto}
   }
+  /* fixed columns: long routes wrap instead of pushing "Trace →" out of the card */
+  #flowList .t{table-layout:fixed;width:100%}
+  #flowList th:nth-child(1){width:84px}
+  #flowList th:nth-child(3){width:30%}
+  #flowList th:nth-child(4){width:96px}
+  #flowList code{word-break:break-all}
+  #flowQ{flex:1 1 240px;max-width:360px}
 </style>
 </head>
 <body>
@@ -214,6 +233,7 @@
     <button class="nav-item" data-s="shared"><span class="ico">🔀</span><span class="lbl">Shared tables</span></button>
     <button class="nav-item" data-s="pii"><span class="ico">🛡</span><span class="lbl">PII inventory</span></button>
     <button class="nav-item" data-s="inv"><span class="ico">📏</span><span class="lbl">Invariants</span></button>
+    <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">About this data</span></button>
   </nav>
@@ -342,6 +362,26 @@
         <div class="ch"><div><h2>Rule status by unit</h2><p class="sub">Default branch state</p></div></div>
         <div class="tw"><table class="t" id="invTable"></table></div>
         <p class="note" id="invNote" hidden>none found</p>
+      </div>
+    </section>
+
+    <!-- ================= FLOW CATALOG ================= -->
+    <section class="sec" id="s-flow" hidden aria-labelledby="h-flow">
+      <div class="head"><div>
+        <h1 id="h-flow">Flow catalog</h1>
+        <p>Every entrypoint (HTTP route, Celery task, management command, signal) grouped by <span id="flowUnit">repository</span>. Trace one to see its ordered steps, branches and tables. Useful for onboarding.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Flow filters">
+        <input class="inp" id="flowQ" type="search" placeholder="Search route, handler, summary or table" aria-label="Search entrypoints">
+        <div class="seg" id="flowKind"></div>
+        <select id="flowEnt" aria-label="Entity"></select>
+      </div>
+      <div class="grid g32">
+        <div class="card" id="flowList"></div>
+        <div class="card">
+          <div class="ch"><div><h2>Saved journeys</h2><p class="sub">Multi-step walkthroughs saved for this repository</p></div></div>
+          <ul class="feed" id="journeys"></ul>
+        </div>
       </div>
     </section>
 
@@ -485,6 +525,7 @@ let D=null;
 let UNIT="app", NAME="dashboard", TOTALS={}, ENT=[], DATES=[], OK_REPOS=[], TABLES=[], EGRESS=[], PII=[], LINKS=[], INVROWS=[], INVCOLS=[];
 const state={range:30,repo:"all",section:"overview"};
 let mxKind="all", piiFilter="all";
+let flowKind="all", flowEnt="all", flowQ="";
 const TV={};
 
 const unitLabel=()=>UNIT==="repo"?"Repositories":"Apps";
@@ -818,6 +859,134 @@ function renderInv(){
     INVCOLS.map(c=>el("td",null,invCell(c,stmt)))))));
 }
 
+/* ---------------- flow catalog ---------------- */
+function flowEntity(f){return UNIT==="repo"?f.repo:f.app}
+function flowKindLabel(k){
+  const known={http:"HTTP",task:"Task",command:"Command",signal:"Signal"};
+  if(known[k])return known[k];
+  const s=String(k||"");
+  return s?s.charAt(0).toUpperCase()+s.slice(1):"";
+}
+function flowSearchText(f){
+  return [f.route,f.full_route,f.handler,f.summary,f.writes,f.reads]
+    .map(v=>Array.isArray(v)?v.join(" "):(v==null?"":String(v))).join(" ").toLowerCase();
+}
+function flowPath(repoName){
+  const r=(D.repos||[]).find(x=>x.name===repoName);
+  return r?r.path:"";
+}
+function tokenSuffix(){return TOKEN?"&token="+encodeURIComponent(TOKEN):""}
+function flowMethods(m){
+  const verbs=(Array.isArray(m)?m:[]).filter(v=>typeof v==="string"&&v&&!v.startsWith("<")&&!v.endsWith(".py"));
+  return verbs.length?verbs.join("/")+" ":"";
+}
+function traceHref(f){
+  return "flow?repo="+encodeURIComponent(flowPath(f.repo))+"&q="+encodeURIComponent(f.full_route||f.route||"")+tokenSuffix();
+}
+function writesCell(f){
+  const w=f.writes||[],r=f.reads||[];
+  const td=el("td");
+  if(w.length){
+    const box=el("span",{class:"tbls"});
+    w.slice(0,3).forEach(t=>box.append(el("code",null,"✎ "+t)));
+    if(w.length>3)box.append(el("span",{class:"rmeta"},"+"+(w.length-3)));
+    td.append(box);
+  }else{
+    td.append(el("span",{class:"rmeta"},"read-only"));
+  }
+  if(r.length)td.append(el("span",{class:"rmeta"}," · reads "+r.length));
+  return td;
+}
+function renderJourneys(){
+  const ul=$("#journeys");if(!ul)return;
+  ul.textContent="";
+  const js=D.journeys||[];
+  if(!js.length){
+    ul.append(el("li",null,el("span",{class:"note"},
+      "No saved journeys yet — save one as JSON in .lenscheck/journeys/ to list it here.")));
+    return;
+  }
+  js.forEach(j=>{
+    const dir=String(j.file||"").replace(/[\\/][^\\/]*$/,"");
+    const href="flow?repo="+encodeURIComponent(flowPath(j.repo))+"&journeys="+encodeURIComponent(dir)+
+      "&journey="+encodeURIComponent(j.file||"")+tokenSuffix();
+    ul.append(el("li",null,
+      el("span",{class:"fi"},"🧭"),
+      el("div",{class:"fb"},
+        el("div",{class:"ft"},j.title||j.name||""),
+        j.error?el("div",{class:"fm"},j.error):el("div",{class:"fm"},(j.repo||"")+" · "+(j.steps||0)+" steps")),
+      el("a",{class:"btn fa",href:href},"Open")));
+  });
+}
+function renderFlow(){
+  const u=$("#flowUnit");if(u)u.textContent=UNIT==="repo"?"repository":"app";
+
+  const kindSeg=$("#flowKind");
+  if(kindSeg){
+    kindSeg.textContent="";
+    const kinds=[];
+    (D.flows||[]).forEach(f=>{const k=f.kind||"";if(k&&!kinds.includes(k))kinds.push(k)});
+    kinds.sort();
+    const mk=(v,l)=>el("button",{type:"button","data-v":v,"aria-pressed":String(flowKind===v)},l);
+    kindSeg.append(mk("all","All"));
+    kinds.forEach(k=>kindSeg.append(mk(k,flowKindLabel(k))));
+    $$("#flowKind button").forEach(b=>b.addEventListener("click",()=>{flowKind=b.dataset.v;renderFlow()}));
+  }
+
+  const sel=$("#flowEnt");
+  if(sel){
+    const names=[];
+    (D.flows||[]).forEach(f=>{const n=flowEntity(f);if(n&&!names.includes(n))names.push(n)});
+    names.sort();
+    sel.textContent="";
+    sel.append(el("option",{value:"all"},"All"));
+    names.forEach(n=>sel.append(el("option",{value:n},n)));
+    if(flowEnt!=="all"&&!names.includes(flowEnt))flowEnt="all";
+    sel.value=flowEnt;
+  }
+
+  const list=$("#flowList");if(!list)return;
+  list.textContent="";
+  const all=D.flows||[];
+  if(!all.length){list.append(el("p",{class:"note"},"No entrypoints found."));renderJourneys();return}
+
+  const q=(flowQ||"").trim().toLowerCase();
+  const rows=all.filter(f=>(flowKind==="all"||f.kind===flowKind)
+    &&(flowEnt==="all"||flowEntity(f)===flowEnt)
+    &&(!q||flowSearchText(f).includes(q)));
+  if(!rows.length){list.append(el("p",{class:"note"},"No entrypoints match."));renderJourneys();return}
+
+  const groups=new Map();
+  rows.forEach(f=>{const e=flowEntity(f);if(!groups.has(e))groups.set(e,[]);groups.get(e).push(f)});
+  const order=Array.from(groups.keys()).sort((a,b)=>groups.get(b).length-groups.get(a).length||
+    String(a).localeCompare(String(b)));
+
+  // cap per group, not overall: one big repo must not hide the others in the "All" view
+  const LIMIT=flowEnt==="all"?10:200;
+  order.forEach(name=>{
+    const items=groups.get(name),take=items.slice(0,LIMIT);
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,
+      el("th",{scope:"col"},"Kind"),el("th",{scope:"col"},"Entrypoint"),
+      el("th",{scope:"col"},"Tables"),el("th",{scope:"col"},""))));
+    const tb=el("tbody");
+    take.forEach(f=>{
+      const cell=el("td",null,el("code",null,flowMethods(f.methods)+(f.full_route||f.route||"")));
+      cell.append(el("div",{class:"rmeta"},(f.handler||"")+(f.summary?" — "+f.summary:"")));
+      tb.append(el("tr",null,
+        el("td",null,el("span",{class:"kind"},f.kind||"")),
+        cell,writesCell(f),
+        el("td",null,el("a",{class:"btn",href:traceHref(f)},"Trace →"))));
+    });
+    t.append(tb);
+    list.append(el("h3",null,name," ",el("span",{class:"rmeta"},String(items.length))));
+    list.append(el("div",{class:"tw"},t));
+    if(take.length<items.length)list.append(el("p",{class:"note"},
+      "+"+(items.length-take.length)+" more in "+name+" — pick it in the filter or search"));
+  });
+  renderJourneys();
+}
+
 /* ---------------- about ---------------- */
 function ago(iso){
   const t=Date.parse(iso);if(!t)return "unknown";
@@ -844,7 +1013,7 @@ function renderAbout(){
     el("td",{class:"mono"},r.name),
     el("td",null,el("code",null,shortSha(r.commit))),
     el("td",null,r.error?"—":(r.dirty?"dirty":"clean")),
-    el("td",{class:r.error?"bad":"rmeta"},r.error||"—")))));
+    el("td",{class:r.error?"bad":"rmeta"},r.error||(r.flows_error?"flows: "+r.flows_error:"—"))))));
   b.append(el("div",{class:"card",style:"margin-bottom:14px"},
     el("div",{class:"ch"},el("div",null,el("h2",null,"Sources"))),el("div",{class:"tw"},t)));
 
@@ -869,7 +1038,7 @@ function render(){
   const rl=$("#repoFilterLbl");if(rl)rl.textContent=entityLabel();
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   populateEntitySelect();
-  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderAbout();
+  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderAbout();
   go(location.hash.slice(1)||"overview");
 }
 
@@ -886,6 +1055,8 @@ segWire("range",v=>{state.range=+v;renderOverview()});
 $("#repoSel").addEventListener("change",e=>{state.repo=e.target.value;renderOverview()});
 segWire("mxKind",v=>{mxKind=v;renderShared()});
 segWire("piiFilter",v=>{piiFilter=v;renderPII()});
+$("#flowQ").addEventListener("input",e=>{flowQ=e.target.value;renderFlow()});
+$("#flowEnt").addEventListener("change",e=>{flowEnt=e.target.value;renderFlow()});
 
 $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const id=b.dataset.tv,on=b.getAttribute("aria-pressed")!=="true";
@@ -894,7 +1065,7 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const tv=$("#"+id+"-tv");tv.hidden=!on;$("#"+id).hidden=on;
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
-const SECTIONS=["overview","repos","shared","pii","inv","settings"];
+const SECTIONS=["overview","repos","shared","pii","inv","flow","settings"];
 function go(s){if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});

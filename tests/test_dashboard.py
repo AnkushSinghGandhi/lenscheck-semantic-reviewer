@@ -102,6 +102,20 @@ def test_a_broken_repo_is_reported_not_fatal(tmp_path):
     assert dashboard.main(["refresh", str(tmp_path / "missing"), "--out", str(tmp_path / "o2")]) == 1
 
 
+def test_flow_catalog_lists_every_entrypoint_and_saved_journeys(tmp_path):
+    shop = tmp_path / "shop"
+    _shop(shop)
+    _write(shop, ".lenscheck/journeys/checkout.json",
+           json.dumps({"title": "Checkout", "steps": [{"name": "buy", "entries": ["orders/"]}]}))
+    data = dashboard.refresh([str(shop)], str(tmp_path / "out"))
+
+    flows = {f["route"]: f for f in data["flows"]}
+    assert flows["orders/"]["kind"] == "http" and flows["orders/"]["writes"] == ["orders"]
+    assert flows["command:report"]["app"] == "reports" and flows["command:report"]["reads"] == ["orders"]
+    assert all(f["repo"] == "shop" for f in data["flows"])
+    assert [(j["repo"], j["name"], j["steps"]) for j in data["journeys"]] == [("shop", "checkout", 1)]
+
+
 def test_a_failed_rerun_keeps_todays_trend_point(tmp_path):
     shop, out = tmp_path / "shop", str(tmp_path / "out")
     _shop(shop)
