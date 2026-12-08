@@ -1,0 +1,200 @@
+"""Dashboard pieces that talk to GitHub / Slack: PR feed, weekly digest, alerts, and the PR bot.
+GitHub is faked here (an injected fetch); nothing touches the network."""
+
+import dashboard
+import digest
+from test_dashboard import _git, _shop, _write
+
+OPEN = {"number": 7, "title": "open write", "html_url": "https://github.com/acme/shop/pull/7",
+        "state": "open", "merged_at": None, "created_at": "2026-12-07T10:00:00Z",
+        "updated_at": "2026-12-08T10:00:00Z", "user": {"login": "dev"},
+        "labels": [{"name": "lenscheck:🔴security"}], "head": {"sha": "aaa"}}
+MERGED = {"number": 6, "title": "refactor", "html_url": "https://github.com/acme/shop/pull/6",
+          "state": "closed", "merged_at": "2026-12-05T10:00:00Z", "created_at": "2026-12-04T10:00:00Z",
+          "updated_at": "2026-12-05T10:00:00Z", "user": {"login": "dev"},
+          "labels": [{"name": "lenscheck:🟢safe-refactor"}], "head": {"sha": "bbb"}}
+
+
+def _fetch(status=None, runs=None):
+    def fetch(url):
+        if "/pulls?" in url:
+            return [OPEN, MERGED]
+        if url.endswith("/commits/aaa/status"):
+            return {"statuses": status or []}
+        if "/commits/aaa/check-runs" in url:
+            return {"check_runs": runs or []}
+        raise AssertionError(f"unexpected GitHub call: {url}")
+    return fetch
+
+
+def _gh_shop(tmp_path, remote="git@github.com:acme/shop.git"):
+    shop = tmp_path / "shop"
+    _shop(shop)
+    _git(shop, "init", "-q", "-b", "main")
+    _git(shop, "add", "-A")
+    _git(shop, "commit", "-qm", "base")
+    _git(shop, "remote", "add", "origin", remote)
+    return shop
+
+
+def test_github_slug_from_ssh_or_https_origin(tmp_path):
+    shop = _gh_shop(tmp_path)
+    assert dashboard.github_slug(str(shop)) == "acme/shop"
+    _git(shop, "remote", "set-url", "origin", "https://github.com/acme/shop")
+    assert dashboard.github_slug(str(shop)) == "acme/shop"
+    _git(shop, "remote", "set-url", "origin", "https://gitlab.com/acme/shop.git")
+    assert dashboard.github_slug(str(shop)) is None
+
+
+def test_pr_feed_reads_the_label_and_the_bot_status(tmp_path):
+    shop = _gh_shop(tmp_path)
+    fetch = _fetch(status=[{"context": "lenscheck", "state": "failure"}])
+    data = dashboard.refresh([str(shop)], str(tmp_path / "out"), prs=10, fetch=fetch)
+
+    got = [{k: p[k] for k in ("repo", "number", "state", "sev", "check", "url", "author")} for p in data["prs"]]
+    assert got == [
+        {"repo": "shop", "number": 7, "state": "open", "sev": "crit", "check": "blocked",
+         "url": OPEN["html_url"], "author": "dev"},
+        {"repo": "shop", "number": 6, "state": "merged", "sev": "low", "check": None,
+         "url": MERGED["html_url"], "author": "dev"}]
+
+
+def test_pr_gate_falls_back_to_the_actions_check_run(tmp_path):
+    shop = _gh_shop(tmp_path)
+    done = _fetch(runs=[{"name": "review / lenscheck", "status": "completed", "conclusion": "failure"}])
+    assert dashboard.refresh([str(shop)], str(tmp_path / "a"), prs=10, fetch=done)["prs"][0]["check"] == "blocked"
+    busy = _fetch(runs=[{"name": "Lenscheck", "status": "in_progress", "conclusion": None}])
+    assert dashboard.refresh([str(shop)], str(tmp_path / "b"), prs=10, fetch=busy)["prs"][0]["check"] == "running"
+
+
+def test_pr_feed_is_off_by_default_and_never_breaks_the_refresh(tmp_path):
+    shop = _gh_shop(tmp_path)
+    assert dashboard.refresh([str(shop)], str(tmp_path / "a"))["prs"] is None
+
+    def down(url):
+        raise OSError("github is down")
+    data = dashboard.refresh([str(shop)], str(tmp_path / "b"), prs=10, fetch=down)
+    assert data["prs"] == [] and "github is down" in data["repos"][0]["prs_error"]
+    assert data["totals"]["endpoints"] == 2
+
+
+DIGEST_DATA = {
+    "name": "acme", "unit": "repo", "generated_at": "2026-12-08T12:00:00Z",
+    "totals": {"repos": 2, "endpoints": 100, "crit": 5, "high": 2, "open_writes": 1, "pii": 3},
+    "repos": [{"name": "a", "counts": {"crit": 4}, "error": None,
+               "invariants": {"findings": [{"kind": "STILL-VIOLATING", "count": 2}, {"kind": "HELD", "count": 0}]}},
+              {"name": "b", "counts": {"crit": 1}, "error": None, "invariants": None}],
+    "trend": [{"date": "2026-12-01", "totals": {"crit": 3, "high": 2}},
+              {"date": "2026-12-08", "totals": {"crit": 5, "high": 2}}],
+    "prs": [{"state": "open", "check": "blocked", "updated_at": "2026-12-07T00:00:00Z"},
+            {"state": "merged", "check": None, "updated_at": "2026-11-01T00:00:00Z"}],
+}
+
+
+def test_digest_text_is_one_glanceable_message():
+    lines = dashboard.digest_text(DIGEST_DATA, url="https://lc.example/dashboard").splitlines()
+    assert lines == [
+        "*Lenscheck weekly — acme* · 2 repos · 100 endpoints",
+        "🔴 5 critical (▲2 vs last week) · 🟠 2 high (no change)",
+        "🔓 1 unauthenticated DB writes · 🛡 3 PII endpoints",
+        "📏 Invariant violations: a: 2",
+        "☑ PRs in the last 7 days: 1 reviewed · ⛔ 1 blocked",
+        "Worst: a 🔴4, b 🔴1",
+        "<https://lc.example/dashboard|Open the dashboard>"]
+
+
+def test_digest_text_without_history_prs_or_url():
+    d = dict(DIGEST_DATA, trend=DIGEST_DATA["trend"][-1:], prs=None)
+    text = dashboard.digest_text(d)
+    assert "🔴 5 critical (no history yet)" in text
+    assert "PRs" not in text and "Open the dashboard" not in text
+
+
+def _cur(routes, viol):
+    return {"repos": [{"name": "a", "error": None,
+                       "risky": [{"route": r, "sev": "crit"} for r in routes] + [{"route": "x/", "sev": "high"}],
+                       "invariants": {"findings": [{"kind": "STILL-VIOLATING", "count": viol}]}}]}
+
+
+def test_alerts_fire_only_on_what_got_worse():
+    assert dashboard.alerts(None, _cur(["a/"], 1)) == []
+    assert dashboard.alerts(_cur(["a/"], 1), _cur(["a/"], 1)) == []
+    assert dashboard.alerts(_cur(["a/"], 1), _cur(["a/", "b/"], 3)) == [
+        "🔴 a: 1 new critical endpoint: b/",
+        "📏 a: invariant violations 1 → 3"]
+
+
+def test_refresh_posts_alerts_and_keeps_them(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "post_slack", lambda hook, text: sent.append((hook, text)))
+    shop, out = tmp_path / "shop", str(tmp_path / "out")
+    _shop(shop, with_view=False)
+    dashboard.refresh([str(shop)], out, alert_webhook="https://hooks/x")
+    assert sent == []                               # first run = baseline, nothing to compare
+    _shop(shop)                                     # an open write appears
+    data = dashboard.refresh([str(shop)], out, alert_webhook="https://hooks/x")
+    assert sent and sent[0][0] == "https://hooks/x" and "orders/" in sent[0][1]
+    assert "orders/" in data["alerts"][0]["text"] and data["alerts"][0]["at"] == data["generated_at"]
+    assert data["digest"].startswith("*Lenscheck weekly — shop*")
+
+
+def test_digest_command(tmp_path, capsys):
+    shop, out = tmp_path / "shop", str(tmp_path / "out")
+    _shop(shop)
+    assert dashboard.main(["digest", "--out", str(tmp_path / "none")]) == 1
+    dashboard.refresh([str(shop)], out)
+    assert dashboard.main(["digest", "--out", out]) == 0
+    assert "*Lenscheck weekly — shop*" in capsys.readouterr().out
+
+
+def _bot(tmp_path, findings):
+    shop = _gh_shop(tmp_path)
+    _write(shop, ".lenscheck/invariants.json", "[]")
+    reviews, posts = [], []
+
+    def review(url, pr=None, invariants_path=None):
+        reviews.append((url, pr, invariants_path))
+        return {"report": "## review", "review": {"changes": []}, "findings": findings, "changes": []}
+
+    def post(slug, number, sha, res, blocked, dry):
+        posts.append((slug, number, sha, blocked, dry))
+    return shop, reviews, posts, review, post
+
+
+def test_poll_reviews_each_new_open_pr_head_once(tmp_path):
+    shop, reviews, posts, review, post = _bot(tmp_path, [{"kind": "NEW VIOLATION"}])
+    out = str(tmp_path / "out")
+    kw = dict(review=review, post=post, fetch=_fetch())
+
+    res = dashboard.poll([str(shop)], out, **kw)
+    assert reviews == [("https://github.com/acme/shop", 7, str(shop / ".lenscheck" / "invariants.json"))]
+    assert posts == [("acme/shop", 7, "aaa", True, False)]            # merged PR #6 is ignored
+    assert res == [{"repo": "shop", "number": 7, "sha": "aaa", "blocked": True}]
+
+    assert dashboard.poll([str(shop)], out, **kw) == [] and len(posts) == 1   # same head → skipped
+
+
+def test_poll_retries_a_head_whose_post_failed(tmp_path):
+    shop, reviews, posts, review, _ = _bot(tmp_path, [])
+    out = str(tmp_path / "out")
+
+    def flaky(*a):
+        posts.append(a)
+        if len(posts) == 1:
+            raise RuntimeError("gh api 502")
+    assert dashboard.poll([str(shop)], out, review=review, post=flaky, fetch=_fetch()) == []
+    assert len(dashboard.poll([str(shop)], out, review=review, post=flaky, fetch=_fetch())) == 1
+    assert len(posts) == 2
+
+
+def test_poll_dry_run_and_gates(tmp_path):
+    shop, reviews, posts, review, post = _bot(tmp_path, [])
+    out = str(tmp_path / "out")
+    dashboard.poll([str(shop)], out, dry=True, review=review, post=post, fetch=_fetch())
+    dashboard.poll([str(shop)], out, dry=True, review=review, post=post, fetch=_fetch())
+    assert [p[3:] for p in posts] == [(False, True), (False, True)]     # dry never records state
+
+    crit = {"report": "", "review": {}, "findings": [], "changes": [{"sev": "🔴"}]}
+    assert dashboard.gate(crit, "crit") is True and dashboard.gate(crit, "violation") is False
+    assert dashboard.gate({"findings": [{"kind": "WEAKENING"}], "changes": []}, "violation") is True
+    assert dashboard.gate({"findings": [{"kind": "NEW VIOLATION"}], "changes": []}, "none") is False
