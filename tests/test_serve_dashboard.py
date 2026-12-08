@@ -133,3 +133,10 @@ def test_pr_feed_and_digest_sections_exist():
         page = f.read()
     for s in ('id="s-prs"', 'data-s="prs"', 'id="s-alerts"', 'data-s="alerts"', ".slack{", 'id="prQ"'):
         assert s in page, s
+
+
+def test_slow_endpoints_section_exists():
+    with open(os.path.join(HERE, "web", "dashboard.html"), encoding="utf-8") as f:
+        page = f.read()
+    for s in ('id="s-perf"', 'data-s="perf"', ".bar{", "function flowFor", "function fmtMs"):
+        assert s in page, s
