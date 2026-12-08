@@ -5,13 +5,17 @@ Analyzes 1..N local repos with the same engine as the reviewer and writes one `d
 trend snapshots. One repo groups by Django app; 2+ repos group by repo.
 
     lenscheck dashboard refresh [REPO ...] [--repos-file F] [--out DIR] [--name NAME] [--backfill N]
+    lenscheck dashboard digest [--out DIR] [--slack URL] [--url URL]
+    lenscheck dashboard poll [REPO ...] [--repos-file F] [--out DIR] [--fail-on M] [--dry-run]
 """
 import argparse
 import datetime
 import glob
 import json
 import os
+import re
 import sys
+import tempfile
 from types import SimpleNamespace
 
 import crossrepo
@@ -22,6 +26,7 @@ import gitutil
 import invariants
 import map_repo
 import provenance
+from ci import post_review
 from diff_pr import CRIT, HIGH, MED, LOW
 from extractor import analyze_repo
 from map_repo import SEV_ORDER
@@ -197,8 +202,273 @@ def load_trend(out):
     return trend
 
 
+def github_slug(path):
+    """`owner/repo` from a repo's `origin` remote, or None when it isn't a GitHub remote."""
+    url = gitutil.sh("git", "-C", path, "remote", "get-url", "origin")
+    m = re.search(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$", url or "")
+    return m.group(1) if m else None
+
+
+def _gate(slug, sha, fetch):
+    """Lenscheck's gate state for one commit: status API first, else the Actions check-run."""
+    data = fetch(f"https://api.github.com/repos/{slug}/commits/{sha}/status")
+    for st in data.get("statuses") or []:
+        if st.get("context") == "lenscheck":
+            state = st.get("state")
+            if state == "pending":
+                return "running"
+            return "pass" if state == "success" else "blocked"
+    runs = fetch(f"https://api.github.com/repos/{slug}/commits/{sha}/check-runs?per_page=100")
+    for run in runs.get("check_runs") or []:
+        if "lenscheck" in (run.get("name") or "").lower():
+            if run.get("status") != "completed":
+                return "running"
+            if run.get("conclusion") in ("success", "neutral", "skipped"):
+                return "pass"
+            return "blocked"
+    return None
+
+
+def pr_feed(slug, limit, fetch):
+    """Recent PRs with Lenscheck's label severity and gate state (status calls for open PRs only)."""
+    prs = fetch(f"https://api.github.com/repos/{slug}/pulls?state=all&sort=updated&direction=desc&per_page={limit}")
+    out = []
+    for p in prs:
+        labels = {lbl.get("name") for lbl in p.get("labels") or []}
+        sev = None
+        for emoji, name in post_review.LABELS.items():
+            if name in labels:
+                sev = SEV_KEY[emoji]
+                break
+        state = "merged" if p.get("merged_at") else p.get("state")
+        check = _gate(slug, p["head"]["sha"], fetch) if state == "open" else None
+        out.append({"number": p.get("number"), "title": p.get("title"),
+                    "url": p.get("html_url"), "author": (p.get("user") or {}).get("login"),
+                    "state": state, "sev": sev, "check": check,
+                    "created_at": p.get("created_at"), "updated_at": p.get("updated_at"),
+                    "merged_at": p.get("merged_at")})
+    return out
+
+
+def _violations(repo):
+    """Current invariant violations: STILL-VIOLATING / STILL-OUT rows, summed by count."""
+    inv = repo.get("invariants") or {}
+    return sum(f.get("count", 0) for f in inv.get("findings") or []
+               if f.get("kind") in ("STILL-VIOLATING", "STILL-OUT"))
+
+
+def _trend_delta(data, key):
+    """`▲N` / `▼N` / `no change` for one total vs the latest point a week before the trend's end."""
+    trend = data.get("trend") or []
+    if not trend:
+        return "no history yet"
+    try:
+        last_date = datetime.date.fromisoformat(trend[-1]["date"])
+    except (KeyError, ValueError):
+        return "no history yet"
+    cutoff = last_date - datetime.timedelta(days=7)
+    prev = None
+    for point in trend:
+        try:
+            if datetime.date.fromisoformat(point["date"]) <= cutoff:
+                prev = point
+        except (KeyError, ValueError):
+            continue
+    if prev is None:
+        return "no history yet"
+    diff = (trend[-1].get("totals") or {}).get(key, 0) - (prev.get("totals") or {}).get(key, 0)
+    if diff > 0:
+        return f"▲{diff} vs last week"
+    if diff < 0:
+        return f"▼{-diff} vs last week"
+    return "no change"
+
+
+def _pr_window(data):
+    """(reviewed, blocked) among PRs updated in the 7 days before `generated_at`."""
+    try:
+        now = datetime.datetime.fromisoformat(data["generated_at"].replace("Z", "+00:00"))
+    except (KeyError, ValueError, AttributeError):
+        now = datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=7)
+    reviewed = blocked = 0
+    for p in data.get("prs") or []:
+        try:
+            upd = datetime.datetime.fromisoformat((p.get("updated_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if cutoff <= upd <= now:
+            reviewed += 1
+            if p.get("check") == "blocked":
+                blocked += 1
+    return reviewed, blocked
+
+
+def _worst(data, ok):
+    """Top 3 entities by critical count — repo or app depending on the dashboard's unit."""
+    if data.get("unit") == "repo":
+        ents = [(r["name"], (r.get("counts") or {}).get("crit", 0)) for r in ok]
+    else:
+        ents = [(a["app"], (a.get("counts") or {}).get("crit", 0))
+                for r in ok for a in r.get("apps") or []]
+    ents = [e for e in ents if e[1] > 0]
+    ents.sort(key=lambda e: e[1], reverse=True)
+    return ents[:3]
+
+
+def digest_text(data, url=None):
+    """Render the weekly digest from a dashboard data dict (pure)."""
+    t = data.get("totals") or {}
+    repos = t.get("repos", 0)
+    lines = [
+        f"*Lenscheck weekly — {data.get('name')}* · {repos} repo{'s' if repos != 1 else ''} · "
+        f"{t.get('endpoints', 0)} endpoints",
+        f"🔴 {t.get('crit', 0)} critical ({_trend_delta(data, 'crit')}) · "
+        f"🟠 {t.get('high', 0)} high ({_trend_delta(data, 'high')})",
+        f"🔓 {t.get('open_writes', 0)} unauthenticated DB writes · 🛡 {t.get('pii', 0)} PII endpoints",
+    ]
+
+    ok = [r for r in data.get("repos") or [] if not r.get("error")]
+    with_inv = [r for r in ok if r.get("invariants")]
+    if with_inv:
+        parts = [f"{r['name']}: {_violations(r)}" for r in with_inv if _violations(r) > 0]
+        lines.append("📏 Invariant violations: " + ", ".join(parts) if parts
+                     else "📏 Invariants: all held")
+
+    if data.get("prs") is not None:
+        reviewed, blocked = _pr_window(data)
+        lines.append(f"☑ PRs in the last 7 days: {reviewed} reviewed · ⛔ {blocked} blocked")
+
+    worst = _worst(data, ok)
+    if worst:
+        lines.append("Worst: " + ", ".join(f"{name} 🔴{crit}" for name, crit in worst))
+    if url:
+        lines.append(f"<{url}|Open the dashboard>")
+    return "\n".join(lines)
+
+
+def alerts(prev, cur):
+    """What got worse since `prev`: new critical endpoints and more invariant violations."""
+    # shortcut: compares the top RISKY_LIMIT crit endpoints only; diff full endpoint lists if that misses real ones
+    if not prev:
+        return []
+    prev_ok = {r["name"]: r for r in prev.get("repos") or [] if not r.get("error")}
+    out = []
+    for repo in cur.get("repos") or []:
+        if repo.get("error"):
+            continue
+        old = prev_ok.get(repo.get("name"))
+        if old is None:
+            continue
+        old_routes = {r.get("route") for r in old.get("risky") or [] if r.get("sev") == "crit"}
+        new = [r.get("route") for r in repo.get("risky") or []
+               if r.get("sev") == "crit" and r.get("route") not in old_routes]
+        if new:
+            n = len(new)
+            msg = (f"🔴 {repo['name']}: {n} new critical endpoint{'s' if n != 1 else ''}: "
+                   f"{', '.join(new[:5])}")
+            if n > 5:
+                msg += " …"
+            out.append(msg)
+        p, c = _violations(old), _violations(repo)
+        if c > p:
+            out.append(f"📏 {repo['name']}: invariant violations {p} → {c}")
+    return out
+
+
+def gate(res, fail_on):
+    """Whether the PR should be blocked at `fail_on`: violation | crit | none."""
+    if fail_on == "none":
+        return False
+    violations = any(f.get("kind") in ("NEW VIOLATION", "WEAKENING")
+                     for f in res.get("findings") or [])
+    if fail_on == "crit":
+        return violations or any(c.get("sev") == CRIT for c in res.get("changes") or [])
+    return violations
+
+
+def _post_github(slug, number, sha, res, blocked, dry):
+    """Post the sticky review + label and set the `lenscheck` commit status."""
+    fd, path = tempfile.mkstemp(prefix="lenscheck-review-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(res.get("report") or "")
+        post_review.post_sticky(slug, number, path, dry)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    post_review.post_label(slug, number, res.get("review") or {}, dry)
+    state = "failure" if blocked else "success"
+    desc = "blocked" if blocked else "passed"
+    if dry:
+        print(f"[dry-run] status repos/{slug}/statuses/{sha}: {state} (Lenscheck: {desc})")
+        return
+    r = post_review.gh_api([f"repos/{slug}/statuses/{sha}", "-f", f"state={state}",
+                            "-f", "context=lenscheck", "-f", f"description=Lenscheck: {desc}"])
+    if r.returncode != 0:            # surface it, so poll retries this head instead of marking it done
+        raise RuntimeError(f"setting the lenscheck status failed: {r.stderr.strip()[-200:]}")
+
+
+def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fetch=None):
+    """Review each new open-PR head once; post the review and record the sha in `bot-state.json`."""
+    if review is None:
+        import diff_pr
+        review = diff_pr.run_review
+    post = post or _post_github
+    fetch = fetch or digest.github_get
+    state_path = os.path.join(out, "bot-state.json")
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+
+    results = []
+    for path in specs:
+        name = os.path.basename(os.path.abspath(path))
+        slug = github_slug(path)
+        if not slug:
+            print(f"skip {name}: no GitHub origin", file=sys.stderr)
+            continue
+        try:
+            prs = fetch(f"https://api.github.com/repos/{slug}/pulls?state=open&per_page=50")
+        except Exception as e:
+            print(f"skip {name}: {type(e).__name__}: {e}", file=sys.stderr)
+            continue
+        inv = os.path.join(path, ".lenscheck", "invariants.json")
+        inv = inv if os.path.exists(inv) else None
+        for pr in prs:
+            if pr.get("state") != "open":
+                continue
+            number = pr.get("number")
+            sha = (pr.get("head") or {}).get("sha")
+            key = f"{slug}#{number}"
+            if state.get(key) == sha:
+                continue
+            try:
+                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv)
+            except Exception as e:
+                print(f"warning: review of {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
+                continue
+            blocked = gate(res, fail_on)
+            try:
+                post(slug, number, sha, res, blocked, dry)
+            except Exception as e:           # not recorded → retried next poll; other PRs still go out
+                print(f"warning: posting {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
+                continue
+            if not dry:
+                state[key] = sha
+            results.append({"repo": name, "number": number, "sha": sha, "blocked": blocked})
+    if not dry:
+        _write_json(state_path, state)
+    return results
+
+
 # shortcut: local paths only (clone first); git URLs need name mapping for crossrepo, add when a user asks
-def refresh(specs, out, name=None, backfill_weeks=0, today=None):
+def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
+            alert_webhook=None, url=None):
     """Analyze the specs and write `dashboard.json` (plus today's snapshot / backfill) atomically."""
     today = today or datetime.date.today()
     names = [os.path.basename(os.path.abspath(p)) for p in specs]
@@ -293,6 +563,43 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None):
         "journeys": journeys,
         "trend": load_trend(out),
     }
+
+    fetch = fetch or digest.github_get
+    prs_data = None
+    if prs:
+        prs_data = []
+        for rec in ok:
+            slug = github_slug(rec["path"])
+            if not slug:
+                rec["prs_error"] = "no GitHub origin"
+                continue
+            try:
+                feed = pr_feed(slug, prs, fetch)
+            except Exception as e:
+                rec["prs_error"] = f"{type(e).__name__}: {e}"
+                continue
+            prs_data.extend({"repo": rec["name"], **p} for p in feed)
+        prs_data.sort(key=lambda p: p.get("updated_at") or "", reverse=True)
+    data["prs"] = prs_data
+
+    data["digest"] = digest_text(data, url)
+
+    try:
+        with open(os.path.join(out, "dashboard.json"), encoding="utf-8") as f:
+            prev = json.load(f)
+        if not isinstance(prev, dict):
+            prev = None
+    except (OSError, ValueError):
+        prev = None
+    new = alerts(prev, data)
+    data["alerts"] = ([{"at": data["generated_at"], "text": t} for t in new]
+                      + (prev or {}).get("alerts", []))[:50]
+    if new and alert_webhook:
+        try:
+            digest.post_slack(alert_webhook, "\n".join(new))
+        except Exception as e:
+            print(f"warning: could not post alerts: {e}", file=sys.stderr)
+
     _write_json(os.path.join(out, "dashboard.json"), data)
     return data
 
@@ -308,7 +615,58 @@ def main(argv=None):
     r.add_argument("--name", help="org name (default: a single repo's name, else 'org')")
     r.add_argument("--backfill", type=int, default=0,
                    help="weeks of git history to backfill the trend with")
+    r.add_argument("--prs", type=int, default=0,
+                   help="recent PRs per repo for the PR feed (needs GITHUB_TOKEN for private repos)")
+    r.add_argument("--alert-webhook", default=os.environ.get("LENSCHECK_ALERT_WEBHOOK"),
+                   help="Slack webhook to post alerts to")
+    r.add_argument("--url", default=os.environ.get("LENSCHECK_DASHBOARD_URL"),
+                   help="dashboard URL to link in the digest")
+
+    dg = sub.add_parser("digest", help="print the weekly digest from dashboard.json")
+    dg.add_argument("--out", default=default_out(), help="output directory")
+    dg.add_argument("--slack", default=os.environ.get("SLACK_WEBHOOK_URL"),
+                    help="Slack webhook to post the digest to")
+    dg.add_argument("--url", default=os.environ.get("LENSCHECK_DASHBOARD_URL"),
+                    help="dashboard URL to link in the digest")
+
+    pb = sub.add_parser("poll", help="review new open PR heads and post each review")
+    pb.add_argument("repos", nargs="*", default=["."], help="local repo paths (default: .)")
+    pb.add_argument("--repos-file", help="file of repo paths, one per line")
+    pb.add_argument("--out", default=default_out(), help="output directory")
+    pb.add_argument("--fail-on", choices=["violation", "crit", "none"], default="violation",
+                    help="what blocks the PR (default: violation)")
+    pb.add_argument("--dry-run", action="store_true", help="print instead of posting")
+
     args = ap.parse_args(argv)
+
+    if args.command == "digest":
+        try:
+            with open(os.path.join(args.out, "dashboard.json"), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            print("no dashboard.json — run: lenscheck dashboard refresh", file=sys.stderr)
+            return 1
+        text = digest_text(data, args.url)
+        print(text)
+        if args.slack:
+            digest.post_slack(args.slack, text)
+            print("[posted to Slack]")
+        return 0
+
+    if args.command == "poll":
+        specs = list(args.repos)
+        if args.repos_file:
+            specs += digest._read_repo_list(args.repos_file)
+        if not specs:
+            specs = ["."]
+        results = poll(specs, args.out, fail_on=args.fail_on, dry=args.dry_run)
+        slugs = {os.path.basename(os.path.abspath(s)): github_slug(s) for s in specs}
+        for res in results:
+            slug = slugs.get(res["repo"]) or res["repo"]
+            extra = " (dry run)" if args.dry_run else ""
+            icon, word = ("⛔", "blocked") if res["blocked"] else ("✅", "passed")
+            print(f"{icon} {slug}#{res['number']} {word}{extra}")
+        return 0
 
     specs = list(args.repos)
     if args.repos_file:
@@ -317,7 +675,8 @@ def main(argv=None):
         specs = ["."]
 
     try:
-        data = refresh(specs, args.out, name=args.name, backfill_weeks=args.backfill)
+        data = refresh(specs, args.out, name=args.name, backfill_weeks=args.backfill,
+                       prs=args.prs, alert_webhook=args.alert_webhook, url=args.url)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2
