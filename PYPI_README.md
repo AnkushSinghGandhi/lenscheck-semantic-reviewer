@@ -25,6 +25,22 @@ Zero third-party dependencies. Needs Python 3.9+, plus `git` and `tar` on the PA
 
 The repo argument can be a **local path** or a **GitHub URL** (URLs are cloned & cached).
 
+### `lenscheck dashboard` — every repo on one page (new in 3.6)
+
+```bash
+lenscheck dashboard refresh . --backfill 12          # one repo: grouped by app, 12 weeks of trend from git
+lenscheck dashboard refresh ~/code/* --prs 30        # many repos: grouped by repo, with the PR feed
+lenscheck serve                                      # → http://127.0.0.1:8765/dashboard
+```
+
+One page for the risk across all your repos (or just one): 🔴/🟠 trend, unauthenticated writes, the PII
+inventory, shared tables, invariants, a flow catalog that opens `lenscheck flow`, a PR feed with
+Lenscheck's verdict, slow endpoints from `whyslow` runs, and a weekly Slack digest
+(`lenscheck dashboard digest`). `lenscheck dashboard poll` is a PR bot for repos without GitHub Actions:
+it reviews each new push, comments, labels, and sets a `lenscheck` status you can require. Analysis runs
+ahead of time into one `dashboard.json`, so the page is instant. Per-endpoint PII detail can be limited
+to an SSO group. Details: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md).
+
 ### `lenscheck crossrepo` — shared tables across services (new in 3.0)
 
 ```bash

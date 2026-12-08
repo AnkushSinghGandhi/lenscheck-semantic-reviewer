@@ -11,7 +11,7 @@ couldn't figure out.
 > One line: it makes it impossible for an important change to hide inside a large PR.
 
 **Free.** No account, no API key, no paid tier, and nothing is uploaded: everything runs on your machine or in your CI.
-**New in 3.5:** `lenscheck flow` traces one feature end to end — the ordered steps, conditions, and tables a single route, command, or task runs through, as an interactive infographic. Plus 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
+**New in 3.6:** `lenscheck dashboard` — every repo you own on one page: risk trend, PII inventory, shared tables, invariants, flow catalog, PR feed, slow endpoints and a weekly Slack digest, plus a PR bot for repos without GitHub Actions. Works for a single repo too. [Dashboard guide](DASHBOARD.md). Plus 3.5's `lenscheck flow` (one feature end to end), 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
 
 **How accurate is it?** When it names a table it's right (0 invented in a real-world spot check); it doesn't see everything yet. Measured numbers, and exactly what it can and can't see: [COVERAGE.md](COVERAGE.md).
 
@@ -61,7 +61,7 @@ is missed there, please open an issue with a small example.
 
 ## Commands
 
-Lenscheck has nine commands:
+Lenscheck has eleven commands:
 
 | Command | What it does |
 |---------|--------------|
@@ -69,6 +69,7 @@ Lenscheck has nine commands:
 | `lenscheck flow` | one feature end to end: ordered steps, conditions & tables for a route, command, or task |
 | `lenscheck post` | post a review to a GitHub PR: sticky comment, inline comments, triage label |
 | `lenscheck serve`  | the interactive web UI (graph view), auto-selects your current repo |
+| `lenscheck dashboard` | **new:** every repo on one page — trend, PII, shared tables, flows, PR feed, Slack digest — and a PR bot for repos without Actions |
 | `lenscheck invariants` | learn, **confirm**, enforce, and **blame** the rules your codebase follows |
 | `lenscheck digest` | org-wide roll-up: open PRs by `lenscheck:*` label across every repo (for leadership) |
 | `lenscheck crossrepo` | **new:** shared DB tables across 2+ repos: who writes, who reads, cross-service API calls |
@@ -81,6 +82,22 @@ branch. Full flag-by-flag reference: **[the Complete Guide](blog/lenscheck-compl
 
 The **repo** can be a **local path** *or* a **GitHub URL** (URLs are cloned into a cache at
 `~/.cache/lenscheck` and reused).
+
+### `lenscheck dashboard` — every repo on one page (new in 3.6)
+
+```bash
+lenscheck dashboard refresh . --backfill 12          # one repo: grouped by app, 12 weeks of trend from git
+lenscheck dashboard refresh ~/code/* --prs 30        # many repos: grouped by repo, with the PR feed
+lenscheck serve                                      # → http://127.0.0.1:8765/dashboard
+```
+
+One page for the risk across all your repos (or just one): 🔴/🟠 trend, unauthenticated writes, the PII
+inventory, shared tables, invariants, a flow catalog that opens `lenscheck flow`, a PR feed with
+Lenscheck's verdict, slow endpoints from `whyslow` runs, and a weekly Slack digest
+(`lenscheck dashboard digest`). `lenscheck dashboard poll` is a PR bot for repos without GitHub Actions:
+it reviews each new push, comments, labels, and sets a `lenscheck` status you can require. Analysis runs
+ahead of time into one `dashboard.json`, so the page is instant. Per-endpoint PII detail can be limited
+to an SSO group. Details: [DASHBOARD.md](DASHBOARD.md).
 
 ### `lenscheck crossrepo` — shared tables across services (new in 3.0)
 
@@ -375,6 +392,7 @@ diff_pr.py     # lenscheck review — the semantic diff engine (+ enforce + outp
 serve.py       # lenscheck serve  — the web UI / API
 invariants.py  # lenscheck invariants — discover rules from git history
 digest.py      # lenscheck digest — org-wide roll-up from lenscheck:* labels (no GHAS needed)
+dashboard.py   # lenscheck dashboard — refresh / digest / poll (the data behind /dashboard)
 crossrepo.py   # lenscheck crossrepo — shared tables + API calls across repos
 map_repo.py    # lenscheck map — whole-repo endpoint map
 provenance.py  # lenscheck provenance — table → endpoint facts as JSON
@@ -384,7 +402,7 @@ deps.py        # dependency capability-delta scan (bumped deps that gain new pow
 extractor/     # reads code → facts (the 7-edge lens)
 gitutil.py     # git helpers (URL clone/cache, repo detection)
 cli.py         # the `lenscheck` entry point
-web/           # app.html (live UI + graph), map.html, crossrepo.html, glossary.js, viewer.template.html
+web/           # app.html (live UI + graph), dashboard.html, map.html, crossrepo.html, glossary.js, viewer.template.html
 docs/          # the landing site (index, features, compare, contract, docs)
 ci/            # post_review.py (sticky PR comment), reusable workflow
 action.yml     # the published GitHub Action
