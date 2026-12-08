@@ -133,9 +133,10 @@ def seed_corpus(eps):
     return inv_mod.corpus(cands)
 
 
-def build_map(repo, risky=False, app=None, ref=None):
+def build_map(repo, risky=False, app=None, ref=None, eps=None):
     """Analyze the whole repo → apps, each with its endpoints ranked worst-first + a risk rollup.
-    `ref` (a branch / sha) maps a read-only `git archive` snapshot — the working tree is untouched."""
+    `ref` (a branch / sha) maps a read-only `git archive` snapshot — the working tree is untouched.
+    `eps` reuses an existing analysis instead of re-extracting."""
     local = ensure_local(repo)
     if ref:
         with tempfile.TemporaryDirectory(prefix="lc_map_") as snap:
@@ -144,7 +145,7 @@ def build_map(repo, risky=False, app=None, ref=None):
         out.update(repo=repo, ref=ref)
         return out
     apps_index = resolve_apps(local)
-    eps = analyze_repo(local)
+    eps = analyze_repo(local) if eps is None else eps
     enqueues = task_enqueues(eps)       # the blast radius doesn't stop at the async boundary
     buckets = {}
     for ep in eps:
