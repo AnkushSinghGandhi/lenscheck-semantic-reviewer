@@ -1,5 +1,5 @@
 name: 'Lenscheck Semantic Reviewer'
-description: 'Semantic diff of a PR — what changed, where to look, and whether it breaks your rules'
+description: 'Semantic PR review for Python web apps — what changed, where to look, and whether it breaks your rules'
 branding:
   icon: 'shield'
   color: 'purple'
