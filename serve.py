@@ -14,6 +14,9 @@ Deployed (e.g. Render) it reads these env vars:
     GITHUB_TOKEN         for private repos / GitHub API rate limits
     LENSCHECK_DEFAULT_REPO   default repo shown in the UI
     LENSCHECK_INVARIANTS     default invariant corpus path
+    LENSCHECK_DASHBOARD_DIR  where `lenscheck dashboard refresh` wrote dashboard.json
+    LENSCHECK_PII_GROUPS     comma-separated groups allowed to see per-endpoint PII on the dashboard
+    LENSCHECK_TRUST_PROXY    1 = trust X-Forwarded-Groups (set by oauth2-proxy in front of this server)
 """
 import argparse
 import hmac
@@ -240,10 +243,19 @@ def make_handler(cfg):
                     import dashboard as dashboard_mod
                     p = os.path.join(cfg.get("dashboard_dir") or dashboard_mod.default_out(), "dashboard.json")
                     try:
-                        with open(p, "rb") as f:
-                            return self._send(200, f.read(), "application/json; charset=utf-8")
+                        with open(p, encoding="utf-8") as f:
+                            data = json.load(f)
                     except OSError:
                         return self._json(404, {"error": "no dashboard data yet — run: lenscheck dashboard refresh [REPO ...]"})
+                    groups = cfg.get("pii_groups") or []
+                    # the group header is only believable when a proxy in front of us sets it
+                    have = {s.strip() for s in (self.headers.get("X-Forwarded-Groups") or "").split(",")
+                            } if cfg.get("trust_proxy") else set()
+                    can = not groups or bool(have & set(groups))
+                    if not can:
+                        _restrict_pii(data)
+                    data["viewer"] = {"pii": can, "pii_groups": groups}
+                    return self._json(200, data)
                 if path == "/api/config":
                     return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
                                             "locked": bool(cfg["allowed"]),
@@ -416,6 +428,14 @@ def make_handler(cfg):
     return Handler
 
 
+def _restrict_pii(data):
+    """Drop which-endpoint-handles-personal-data detail; the counts stay."""
+    data["pii"] = []
+    for r in data.get("repos") or []:
+        for e in r.get("risky") or []:
+            e["tags"] = [t for t in e.get("tags") or [] if t != "pii"]
+
+
 def _norm_repo(r):
     return r if (not r or is_url(r)) else os.path.abspath(r)
 
@@ -451,6 +471,8 @@ def main():
         "allowed": [s.strip() for s in os.environ.get("LENSCHECK_ALLOWED_REPOS", "").split(",") if s.strip()],
         "base_path": os.environ.get("LENSCHECK_BASE_PATH", "").rstrip("/"),
         "dashboard_dir": os.environ.get("LENSCHECK_DASHBOARD_DIR", ""),
+        "pii_groups": [s.strip() for s in os.environ.get("LENSCHECK_PII_GROUPS", "").split(",") if s.strip()],
+        "trust_proxy": os.environ.get("LENSCHECK_TRUST_PROXY") == "1",
         "preload": preload,
         "demo_dir": args.demo_dir,
         "demos": _load_demos(args.demo_dir),
@@ -469,6 +491,12 @@ def main():
         print("  note: bound on 0.0.0.0 with no LENSCHECK_TOKEN — fine locally, set a token if exposed.")
     if cfg["allowed"]:
         print(f"  allowlist:    {cfg['allowed']}")
+    if cfg["pii_groups"]:
+        print(f"  PII detail:   only for groups {cfg['pii_groups']}")
+        if not cfg["trust_proxy"]:
+            print("  note: LENSCHECK_TRUST_PROXY is off, so no one gets PII detail (no trusted group header).")
+        elif args.host != "127.0.0.1":
+            print("  note: trusting X-Forwarded-Groups — bind HOST=127.0.0.1 behind the proxy, or anyone can forge it.")
     if not args.no_open and not os.environ.get("PORT"):   # local run, not a hosted deploy
         try:
             import webbrowser

@@ -12,21 +12,21 @@ import serve
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _start(tmp_path, token="", base_path="", data=None):
+def _start(tmp_path, token="", base_path="", data=None, **extra):
     d = tmp_path / "dash"
-    d.mkdir()
+    d.mkdir(parents=True)
     if data is not None:
         (d / "dashboard.json").write_text(json.dumps(data))
     cfg = {"repo": "", "invariants": "", "token": token, "allowed": [], "base_path": base_path,
-           "preload": {}, "demos": {}, "demo_dir": "", "dashboard_dir": str(d)}
+           "preload": {}, "demos": {}, "demo_dir": "", "dashboard_dir": str(d), **extra}
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(cfg))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
 
 
-def _get(httpd, path):
+def _get(httpd, path, headers=None):
     c = HTTPConnection("127.0.0.1", httpd.server_address[1])
-    c.request("GET", path)
+    c.request("GET", path, headers=headers or {})
     r = c.getresponse()
     return r.status, r.read().decode()
 
@@ -52,7 +52,8 @@ def test_api_returns_the_file(tmp_path, stop):
     httpd = _start(tmp_path, data=data)
     stop(httpd)
     code, body = _get(httpd, "/api/dashboard")
-    assert code == 200 and json.loads(body) == data
+    got = json.loads(body)
+    assert code == 200 and got.pop("viewer") == {"pii": True, "pii_groups": []} and got == data
 
 
 def test_missing_data_says_how_to_make_it(tmp_path, stop):
@@ -83,6 +84,41 @@ def test_page_ships_no_sample_or_company_data():
     for word in ("c360", "cnext", "careers", "const repos=[", "const prs=["):
         assert word not in page, word
     assert ".innerhtml" not in page          # every value goes in via textContent
+
+
+PII_DATA = {"schema": 1, "unit": "app", "totals": {"pii": 1},
+            "repos": [{"name": "shop", "pii_count": 1,
+                       "risky": [{"route": "orders/", "tags": ["open", "write", "pii"]}]}],
+            "pii": [{"repo": "shop", "route": "orders/"}]}
+
+
+def _pii_view(tmp_path, stop, headers=None, **cfg):
+    httpd = _start(tmp_path, data=PII_DATA, **cfg)
+    stop(httpd)
+    code, body = _get(httpd, "/api/dashboard", headers)
+    assert code == 200
+    return json.loads(body)
+
+
+def test_pii_detail_is_open_when_no_groups_are_configured(tmp_path, stop):
+    d = _pii_view(tmp_path, stop)
+    assert d["viewer"]["pii"] is True and d["pii"] == PII_DATA["pii"]
+
+
+def test_pii_detail_needs_a_configured_group_from_the_trusted_proxy(tmp_path, stop):
+    cfg = {"pii_groups": ["security"], "trust_proxy": True}
+    ok = _pii_view(tmp_path / "a", stop, {"X-Forwarded-Groups": "eng, security"}, **cfg)
+    assert ok["viewer"] == {"pii": True, "pii_groups": ["security"]} and ok["pii"] == PII_DATA["pii"]
+
+    no = _pii_view(tmp_path / "b", stop, {"X-Forwarded-Groups": "eng,security-team"}, **cfg)
+    assert no["viewer"]["pii"] is False and no["pii"] == []
+    assert no["repos"][0]["risky"][0]["tags"] == ["open", "write"]           # no per-endpoint PII marker
+    assert no["totals"]["pii"] == 1 and no["repos"][0]["pii_count"] == 1     # counts stay
+
+
+def test_a_forged_group_header_is_ignored_without_trust_proxy(tmp_path, stop):
+    d = _pii_view(tmp_path, stop, {"X-Forwarded-Groups": "security"}, pii_groups=["security"])
+    assert d["viewer"]["pii"] is False and d["pii"] == []
 
 
 def test_flow_catalog_links_into_the_flow_page():
