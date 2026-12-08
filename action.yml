@@ -1,4 +1,4 @@
-name: 'Lenscheck Semantic Review'
+name: 'Lenscheck Semantic Reviewer'
 description: 'Semantic diff of a PR — what changed, where to look, and whether it breaks your rules'
 branding:
   icon: 'shield'
