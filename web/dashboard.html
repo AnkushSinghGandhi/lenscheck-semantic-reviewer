@@ -66,7 +66,7 @@
   .chip.lock{color:var(--high);border-color:color-mix(in srgb,var(--high) 45%,transparent)}
 
   main{padding:22px 26px 64px;min-width:0}
-  .sec[hidden]{display:none}
+  [hidden]{display:none!important}  /* class display rules (.seg, .card…) must not resurrect hidden nodes */
   .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:14px}
   .head h1{margin:0;font-size:22px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .head p{margin:4px 0 0;color:var(--mut);max-width:76ch}
@@ -808,6 +808,14 @@ function renderShared(){
 /* ---------------- PII ---------------- */
 function renderPII(){
   const body=$("#piiBody");body.textContent="";
+  const locked=!!(D.viewer&&D.viewer.pii===false);
+  $("#piiFilter").hidden=locked;
+  if(locked){   // the server already left the detail out; say who can see it
+    const g=(D.viewer.pii_groups||[]).join(", ");
+    body.append(el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"🔒 Per-endpoint PII detail is restricted"),
+      el("p",{class:"sub"},(g?"Visible to members of: "+g+". ":"")+"Totals stay visible: "+((D.totals||{}).pii||0)+" endpoints handle personal data.")))));
+    return;
+  }
   const openAll=PII.filter(p=>(p.tags||[]).includes("open"));
   body.append(el("div",{class:"tiles t3"},
     el("div",{class:"card tile"},el("div",{class:"label"},"PII endpoints"),el("div",{class:"val"},String(PII.length))),
