@@ -66,6 +66,7 @@ Lenscheck has nine commands:
 | Command | What it does |
 |---------|--------------|
 | `lenscheck review` | semantic diff of a PR / commit / branch range (for the terminal & CI) |
+| `lenscheck flow` | one feature end to end: ordered steps, conditions & tables for a route, command, or task |
 | `lenscheck post` | post a review to a GitHub PR: sticky comment, inline comments, triage label |
 | `lenscheck serve`  | the interactive web UI (graph view), auto-selects your current repo |
 | `lenscheck invariants` | learn, **confirm**, enforce, and **blame** the rules your codebase follows |
@@ -100,6 +101,20 @@ management commands, signal receivers), grouped worst-first:
 It also lists **cross-repo API calls** (service A calls a route service B serves). `--schema` adds a
 column-level rule ("coordinate on unique key (order_id, user_id)"). Results are cached per repo by git
 HEAD. Also in the UI: `lenscheck serve` → **Cross-repo** tab (with a graph and a change-impact trace). Details: [CROSSREPO.md](CROSSREPO.md).
+
+### `lenscheck flow` — one feature, end to end (new in 3.5)
+
+```bash
+lenscheck flow . "user login"          # a route, command, or task — by name
+lenscheck flow . --list                # browse every entrypoint to pick from
+lenscheck flow . "checkout" --html flow.html   # self-contained interactive page
+```
+
+Picks one entrypoint and walks it end to end — the ordered steps, the conditions that branch it, and the
+tables each step reads or writes — as an interactive infographic (click any step to its source). It's the
+single-feature counterpart to `map`'s whole-repo view, and it follows background jobs and cross-repo hops
+too. `--catalog` lists every entrypoint grouped by app; `--explain` adds a written overview. Also in the
+UI: `lenscheck serve` → **Flow** tab. Details: [FLOW.md](FLOW.md).
 
 ### `lenscheck map` — every endpoint, worst-first
 
