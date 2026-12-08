@@ -69,6 +69,7 @@ def main():
         print("  serve     Start the Lenscheck web UI")
         print("  invariants Discover baseline invariants from a repository's history")
         print("  digest    Org-wide leadership roll-up from the labels Lenscheck applies to PRs")
+        print("  dashboard Dashboard data (1..N repos): lenscheck dashboard refresh [REPO ...]")
         print("\nRun 'lenscheck <command> --help' for more information on a command.")
         sys.exit(0)
 
@@ -116,6 +117,11 @@ def main():
         if len(sys.argv) == 1:
             sys.argv.append("--help")
         digest.main()
+    elif command == "dashboard":
+        import dashboard
+        if len(sys.argv) == 1:
+            sys.argv.append("--help")
+        sys.exit(dashboard.main())
     else:
         print(f"Unknown command: {command}")
         sys.exit(1)
