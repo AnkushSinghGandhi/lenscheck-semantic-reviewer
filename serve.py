@@ -198,6 +198,9 @@ def make_handler(cfg):
                 if path in ("/crossrepo", "/crossrepo.html"):
                     return self._send(200, open(os.path.join(HERE, "web", "crossrepo.html"), "rb").read(),
                                       "text/html; charset=utf-8")
+                if path in ("/dashboard", "/dashboard.html"):
+                    return self._send(200, open(os.path.join(HERE, "web", "dashboard.html"), "rb").read(),
+                                      "text/html; charset=utf-8")
                 if path in ("/flow", "/flow.html"):
                     # the export template in "served" mode: no data baked in, the page fetches /api/flow
                     with open(os.path.join(HERE, "web", "flow.template.html"), encoding="utf-8") as f:
@@ -233,6 +236,14 @@ def make_handler(cfg):
                     if any(v.strip().startswith("-") for v in (g(k) or "").split(",")):
                         return self._json(400, {"error": f"invalid {k}"})
 
+                if path == "/api/dashboard":
+                    import dashboard as dashboard_mod
+                    p = os.path.join(cfg.get("dashboard_dir") or dashboard_mod.default_out(), "dashboard.json")
+                    try:
+                        with open(p, "rb") as f:
+                            return self._send(200, f.read(), "application/json; charset=utf-8")
+                    except OSError:
+                        return self._json(404, {"error": "no dashboard data yet — run: lenscheck dashboard refresh [REPO ...]"})
                 if path == "/api/config":
                     return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
                                             "locked": bool(cfg["allowed"]),
@@ -439,6 +450,7 @@ def main():
         "token": os.environ.get("LENSCHECK_TOKEN", ""),
         "allowed": [s.strip() for s in os.environ.get("LENSCHECK_ALLOWED_REPOS", "").split(",") if s.strip()],
         "base_path": os.environ.get("LENSCHECK_BASE_PATH", "").rstrip("/"),
+        "dashboard_dir": os.environ.get("LENSCHECK_DASHBOARD_DIR", ""),
         "preload": preload,
         "demo_dir": args.demo_dir,
         "demos": _load_demos(args.demo_dir),
@@ -447,6 +459,7 @@ def main():
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
     print(f"Lenscheck  →  {url}")
+    print(f"  dashboard: {url}dashboard")
     print(f"  repo: {cfg['repo'] or '(enter one in the UI)'}" + ("  [auto-detected]" if not args.repo and cfg['repo'] else ""))
     if preload:
         print(f"  preloading: {preload}")

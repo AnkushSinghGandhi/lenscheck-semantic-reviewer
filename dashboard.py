@@ -91,7 +91,9 @@ def repo_summary(name, path):
             app_recs.append(slim)
             if r["sev"] in (CRIT, HIGH):
                 risky_pairs.append((r["sev"], slim))
-        apps.append({"app": a["app"], "total": len(app_recs), "counts": _counts(app_recs)})
+        apps.append({"app": a["app"], "total": len(app_recs), "counts": _counts(app_recs),
+                     "open_writes": sum(1 for r in app_recs if "open" in r["tags"] and "write" in r["tags"]),
+                     "pii_count": sum(1 for r in app_recs if "pii" in r["tags"])})
     risky_pairs.sort(key=lambda p: (SEV_ORDER[p[0]], p[1]["route"]))
     risky = [slim for _, slim in risky_pairs]
 

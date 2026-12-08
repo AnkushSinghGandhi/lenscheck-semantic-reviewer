@@ -67,6 +67,8 @@ def test_single_repo_groups_by_app_and_still_finds_shared_tables(tmp_path):
     assert repo["name"] == "shop" and repo["error"] is None
     assert [r["route"] for r in repo["risky"]] == ["orders/"] and repo["risky"][0]["sev"] == "crit"
     assert {a["app"] for a in repo["apps"]} == {"orders", "reports"}
+    orders_app = next(a for a in repo["apps"] if a["app"] == "orders")
+    assert orders_app["open_writes"] == 1 and orders_app["pii_count"] == 0   # 1-repo cards need per-app numbers
 
     orders = next(t for t in data["tables"] if t["table"] == "orders")
     assert orders["units"] == ["orders", "reports"] and orders["writers"] == ["orders"]
