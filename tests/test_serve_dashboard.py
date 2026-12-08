@@ -126,3 +126,10 @@ def test_flow_catalog_links_into_the_flow_page():
         page = f.read()
     assert 'id="s-flow"' in page and 'data-s="flow"' in page
     assert '"flow?repo="' in page            # each entry deep-links to /flow, which auto-runs the trace
+
+
+def test_pr_feed_and_digest_sections_exist():
+    with open(os.path.join(HERE, "web", "dashboard.html"), encoding="utf-8") as f:
+        page = f.read()
+    for s in ('id="s-prs"', 'data-s="prs"', 'id="s-alerts"', 'data-s="alerts"', ".slack{", 'id="prQ"'):
+        assert s in page, s
