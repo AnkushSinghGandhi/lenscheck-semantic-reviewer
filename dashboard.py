@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import crossrepo
 import digest
 import enforce
+import flow
 import gitutil
 import invariants
 import map_repo
@@ -224,6 +225,21 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None):
     ok = [r for r in repos if not r.get("error")]
     unit = "repo" if len(ok) >= 2 else "app"
 
+    flows, journeys = [], []
+    for rec in ok:
+        jdir = os.path.join(rec["path"], ".lenscheck", "journeys")
+        try:
+            cat = flow.catalog(rec["path"], journeys_dir=jdir if os.path.isdir(jdir) else None)
+        except Exception as e:                    # the catalog is extra; never lose the repo's numbers over it
+            rec["flows_error"] = f"{type(e).__name__}: {e}"
+            continue
+        for a in cat["apps"]:
+            for e in a["entries"]:
+                flows.append({"repo": rec["name"], "app": a["app"],
+                              **{k: e[k] for k in ("kind", "route", "full_route", "handler",
+                                                   "methods", "summary", "writes", "reads", "loc")}})
+        journeys.extend({"repo": rec["name"], **j} for j in cat["journeys"])
+
     if not ok:
         tables, api_links, task_links = [], [], []
     elif len(ok) == 1:
@@ -273,6 +289,8 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None):
         "task_links": task_links,
         "egress": egress,
         "pii": pii,
+        "flows": flows,
+        "journeys": journeys,
         "trend": load_trend(out),
     }
     _write_json(os.path.join(out, "dashboard.json"), data)

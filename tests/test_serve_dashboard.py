@@ -83,3 +83,10 @@ def test_page_ships_no_sample_or_company_data():
     for word in ("c360", "cnext", "careers", "const repos=[", "const prs=["):
         assert word not in page, word
     assert ".innerhtml" not in page          # every value goes in via textContent
+
+
+def test_flow_catalog_links_into_the_flow_page():
+    with open(os.path.join(HERE, "web", "dashboard.html"), encoding="utf-8") as f:
+        page = f.read()
+    assert 'id="s-flow"' in page and 'data-s="flow"' in page
+    assert '"flow?repo="' in page            # each entry deep-links to /flow, which auto-runs the trace
