@@ -48,7 +48,7 @@ one. Past weeks are cached under `snapshots/` and never recomputed.
 lenscheck dashboard refresh [REPO ...] [--repos-file F] [--out DIR] [--name NAME]
                             [--backfill N] [--prs N] [--alert-webhook URL] [--url URL]
 lenscheck dashboard digest  [--out DIR] [--slack URL] [--url URL]
-lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on violation|crit|none] [--dry-run]
+lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on violation|crit|none] [--policy SRC] [--dry-run]
 ```
 
 - `refresh` — analyze the repos (local clones) and write `dashboard.json`. One broken repo is reported,
