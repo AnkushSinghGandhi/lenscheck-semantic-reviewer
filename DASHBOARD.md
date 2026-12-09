@@ -134,6 +134,24 @@ Add an optional top-level `access` section to the policy:
 refuses an open bind with no login, so put it behind the SSO proxy or set `LENSCHECK_TOKEN` (or pass
 `--insecure` for a local demo).
 
+## Changing it from the dashboard
+
+Settings has three editors, all reading and writing the policy file through `GET` / `POST /api/policy`:
+
+| Editor | Who can change it |
+|---|---|
+| Branch rules: runner, ordered branch rules, "Test a branch" | `lead`, `admin` |
+| Monitored repos: the optional top-level `"monitor": ["owner/name", …]` list | `admin` |
+| Roles: the groups in each role | `admin` |
+
+- With a `github:` source, **Save opens a pull request** on the policy file; it applies once merged (the
+  bot on its next poll, Actions on the next push). With a `file:` source it saves the file directly.
+- The server checks every save again: the role (a lead can't touch roles or the monitored repos), the
+  schema, `LENSCHECK_ALLOWED_ORGS` for monitored repos, and that nobody saved since you loaded the page
+  (409 → reload). A rules file that can't be read can only be replaced by an admin.
+- Saves need `Content-Type: application/json` and an `X-Lenscheck: 1` header, so a cross-site form can't
+  post one. Each save prints an audit line (`"audit": "policy_proposed"`) with who and what.
+
 ## Running it for a team
 
 Run `refresh` on a schedule next to `lenscheck serve`, behind your SSO proxy. One pod is enough:
@@ -162,6 +180,10 @@ The settings for `serve`:
 | `LENSCHECK_PII_GROUPS` | only these groups see **which** endpoints handle personal data |
 | `LENSCHECK_TRUST_PROXY=1` | believe `X-Forwarded-Groups` (set by oauth2-proxy). Bind `HOST=127.0.0.1` so only the proxy can reach serve |
 | `LENSCHECK_ALLOWED_REPOS` | Trace links only into these paths |
+| `LENSCHECK_POLICY` | the policy file: `file:PATH` or `github:OWNER/REPO/PATH@REF` (branch rules, roles, monitored repos) |
+| `LENSCHECK_POLICY_TOKEN` | token that can write that GitHub repo (contents + pull requests), for saving from Settings |
+| `LENSCHECK_ADMIN_GROUPS` | break-glass admins, on top of the policy's roles |
+| `LENSCHECK_ALLOWED_ORGS` | monitored repos may only come from these GitHub owners |
 
 Without `LENSCHECK_PII_GROUPS` everyone sees everything (the right default on your laptop). With it,
 the server strips the per-endpoint PII detail from the JSON for everyone else; counts stay.
