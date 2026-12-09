@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import shutil
@@ -22,7 +23,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extractor import analyze_repo, to_dict    # noqa: E402
 from gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
-                     current_branch, default_branch)
+                     current_branch, default_branch, is_url)
 import enforce as enforce_mod                  # noqa: E402
 import deps as deps_mod                        # noqa: E402
 import xrepo_graph                             # noqa: E402
@@ -942,21 +943,24 @@ def build_sarif(review):
                                    "markdown": f"{desc}. [What it means and how to fix it]({uri})"},
                           "properties": {"tags": ["lenscheck", *tags]}})
 
-    def emit(rid, sev, text, path, line, in_diff, fp, status=None):
+    def emit(rid, sev, text, path, line, in_diff, fp, status=None, suppressions=None):
         loc = []
         if path:
             phys = {"artifactLocation": {"uri": path}}
             if line is not None:
                 phys["region"] = {"startLine": line}
             loc = [{"physicalLocation": phys}]
-        results.append({
+        result = {
             "ruleId": rid, "level": SARIF_LEVEL.get(sev, "warning"),
             "message": {"text": text}, "locations": loc,
             "partialFingerprints": {"lenscheck/v1": fp},
             "properties": {"lenscheck-severity": sev, "in-diff": in_diff,
                            "security-severity": SARIF_SECURITY.get(sev, "4.0"),
                            **({"status": status} if status else {})},
-        })
+        }
+        if suppressions is not None:
+            result["suppressions"] = suppressions
+        results.append(result)
 
     for c in review.get("changes", []):
         slug = c["kind"].lower().replace(" ", "-")
@@ -967,7 +971,7 @@ def build_sarif(review):
         emit(rid, c.get("sev", MED), text, path, line, in_diff, f"{c['kind']}::{c['route']}")
 
     for f in review.get("invariants", []):
-        if f["kind"] not in ("NEW VIOLATION", "WEAKENING", "STILL-VIOLATING", "STILL-OUT"):
+        if f["kind"] not in ("NEW VIOLATION", "WEAKENING", "STILL-VIOLATING", "STILL-OUT", "ACCEPTED"):
             continue                            # only real alerts; HELD/RESOLVED aren't findings
         # the rule is the invariant, the kind only its status: an alert keeps its identity (and its
         # code-scanning history) when a NEW VIOLATION is merged and becomes STILL-VIOLATING
@@ -980,9 +984,13 @@ def build_sarif(review):
         rows = f.get("rows") or []
         for route, why, where in rows:          # one result per endpoint, keyed by route, not line
             p, ln = _split_where(where)
+            supp = None
+            if kind == "ACCEPTED":              # accepted: keep the identity, mark it suppressed
+                supp = [{"kind": "external", "status": "accepted",
+                         "justification": f["reasons"][route]}]
             emit(rid, sev, f"{kind} · {stmt} — {route} — {why}", p, ln,
                  bool(p and ln is not None and ln in changed.get(p, ())),
-                 f"inv::{inv_id}::{route}", status=kind)
+                 f"inv::{inv_id}::{route}", status=kind, suppressions=supp)
         if not rows:                            # e.g. WEAKENING has no single line — attribute to root
             emit(rid, sev, f"{kind} · {stmt} — {f.get('detail', '')}", None, None, False,
                  f"inv::{inv_id}", status=kind)
@@ -1040,6 +1048,19 @@ def _github_json(api):
 
 def _is_github_url(repo):
     return "github.com/" in repo or repo.startswith("git@github.com:")
+
+
+def _review_repo_slug(repo):
+    """owner/name for a review target: the URL itself, or its GitHub `origin` remote."""
+    if is_url(repo):
+        return "/".join(_gh_owner_repo(repo)) if _is_github_url(repo) else None
+    try:
+        r = subprocess.run(["git", "-C", repo, "remote", "get-url", "origin"],
+                           capture_output=True, text=True, check=False)
+    except Exception:
+        return None
+    url = (r.stdout or "").strip()
+    return "/".join(_gh_owner_repo(url)) if r.returncode == 0 and _is_github_url(url) else None
 
 
 def resolve_github_pr(url, local, n):
@@ -1149,7 +1170,7 @@ def list_commits(repo, n=50):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None):
+               crossrepo=None, runtime=None, accepted=None):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
@@ -1188,7 +1209,8 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         shutil.rmtree(th, ignore_errors=True)
     findings, inv_section = [], ""
     if invariants_path:
-        findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps)
+        findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps,
+                                       accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
     changes = diff(base_eps, head_eps)
     changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
@@ -1269,6 +1291,8 @@ def main():
     ap.add_argument("--commit", help="review a single commit (its diff vs its parent)")
     ap.add_argument("--out", default="pr_review.md")
     ap.add_argument("--invariants", help="confirmed invariant corpus JSON to enforce")
+    ap.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
+                    help="policy source whose accepted findings should be honored")
     ap.add_argument("--json", dest="json_out", help="write structured review JSON")
     ap.add_argument("--html", help="write a self-contained HTML viewer")
     ap.add_argument("--sarif", help="write SARIF 2.1.0 for GitHub code scanning")
@@ -1291,10 +1315,18 @@ def main():
     for p in args.crossrepo or []:
         if not os.path.isdir(p):
             ap.error(f"--crossrepo: not a directory: {p}")
+    accepted = None
+    if args.policy:
+        try:
+            import policy as policy_mod
+            pol, _ = policy_mod.load(args.policy)
+            accepted = policy_mod.accepted_for(pol, _review_repo_slug(repo))
+        except Exception as e:
+            print(f"warning: policy unreadable, nothing is accepted: {e}", file=sys.stderr)
     try:
         res = run_review(repo, base=args.base, head=args.head, merge=args.merge,
                          pr=args.pr, commit=args.commit, invariants_path=args.invariants,
-                         crossrepo=args.crossrepo, runtime=args.runtime)
+                         crossrepo=args.crossrepo, runtime=args.runtime, accepted=accepted)
     except RuntimeError as e:
         sys.exit(f"lenscheck: {e}")
     review, report, findings, changes = res["review"], res["report"], res["findings"], res["changes"]

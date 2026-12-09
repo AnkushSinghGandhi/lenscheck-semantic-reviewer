@@ -5,9 +5,9 @@ from policy import ROLES
 
 CAPS = {"viewer":   ("view",),
         "engineer": ("view", "risky", "trace"),
-        "security": ("view", "risky", "pii"),
-        "lead":     ("view", "risky", "trace", "propose_rules"),
-        "admin":    ("view", "risky", "trace", "pii", "propose_rules", "edit_access")}
+        "security": ("view", "risky", "pii", "accept_findings"),
+        "lead":     ("view", "risky", "trace", "propose_rules", "accept_findings"),
+        "admin":    ("view", "risky", "trace", "pii", "propose_rules", "edit_access", "accept_findings")}
 FAIL_CLOSED = {"viewer": ["*"]}   # the policy is set but unreadable: everyone may only look at counts
 
 

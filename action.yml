@@ -92,6 +92,8 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         LENSCHECK_SCAN_DEPS: ${{ inputs.scan_deps == 'false' && '0' || '1' }}
         FAIL_ON: ${{ steps.policy.outputs.fail_on || inputs.fail_on }}   # the branch rule wins over the input
+        LENSCHECK_POLICY: ${{ inputs.policy }}            # its accepted findings don't count as violations
+        LENSCHECK_POLICY_TOKEN: ${{ inputs.policy_token || inputs.github_token }}
       run: |
         CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --json pr_review.json --sarif pr_review.sarif"
         if [ -n "${{ inputs.invariants }}" ]; then CMD="$CMD --invariants ${{ inputs.invariants }}"; fi

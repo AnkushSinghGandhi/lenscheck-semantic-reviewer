@@ -23,10 +23,11 @@ def test_groups_map_to_fixed_roles_and_roles_add_up():
     assert access.roles(["other-org"], m) == []
     assert access.caps(["viewer"]) == ["view"]
     assert access.caps(["engineer"]) == ["risky", "trace", "view"]
-    assert access.caps(["security"]) == ["pii", "risky", "view"]
-    assert access.caps(["lead"]) == ["propose_rules", "risky", "trace", "view"]
-    assert access.caps(["admin"]) == ["edit_access", "pii", "propose_rules", "risky", "trace", "view"]
-    assert access.caps(["viewer", "security"]) == ["pii", "risky", "view"]
+    assert access.caps(["security"]) == ["accept_findings", "pii", "risky", "view"]
+    assert access.caps(["lead"]) == ["accept_findings", "propose_rules", "risky", "trace", "view"]
+    assert access.caps(["admin"]) == ["accept_findings", "edit_access", "pii", "propose_rules", "risky", "trace",
+                                       "view"]
+    assert access.caps(["viewer", "security"]) == ["accept_findings", "pii", "risky", "view"]
     assert access.caps([]) == []
 
 

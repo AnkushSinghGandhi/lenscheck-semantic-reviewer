@@ -21,7 +21,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 FAIL_ON = ("off", "none", "violation", "crit")
 RUNNERS = ("actions", "bot", "off")
@@ -32,6 +32,8 @@ API = "https://api.github.com/"
 _PATTERN = re.compile(r"^[A-Za-z0-9._/*?-]{1,200}$")
 _SLUG = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _REF = re.compile(r"^[A-Za-z0-9._/-]+$")
+_RULE = re.compile(r"^[a-z0-9-]+(:[^,\s]{1,180})?$")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class PolicyError(Exception):
@@ -81,6 +83,16 @@ def _check_entry(where, entry, errors):
         errors.append(f'{where}: the last rule must be "*" (all other branches)')
 
 
+def _is_date(s):
+    if not _DATE.match(s):
+        return False
+    try:
+        date.fromisoformat(s)
+    except ValueError:
+        return False
+    return True
+
+
 def validate(pol):
     """Every problem with `pol`, each located (`where: message`). Empty list means valid."""
     errors = []
@@ -89,7 +101,7 @@ def validate(pol):
     if pol.get("version") != 1:
         errors.append("version: must be 1")
     for k in pol:
-        if k not in ("version", "default", "repos", "access", "monitor"):
+        if k not in ("version", "default", "repos", "access", "monitor", "accepted"):
             errors.append(f"policy: unknown key '{k}'")
     default = pol.get("default")
     if not isinstance(default, dict):
@@ -145,7 +157,68 @@ def validate(pol):
                     errors.append(f"monitor[{i}]: duplicate repo (names ignore case)")
                     continue
                 seen.add(low)
+    if "accepted" in pol:
+        accepted = pol["accepted"]
+        if not isinstance(accepted, list):
+            errors.append("accepted: must be a list")
+        else:
+            if len(accepted) > 2000:
+                errors.append("accepted: at most 2000 entries")
+            seen = set()
+            for i, entry in enumerate(accepted):
+                w = f"accepted[{i}]"
+                if not isinstance(entry, dict):
+                    errors.append(f"{w}: must be an object")
+                    continue
+                for k in entry:
+                    if k not in ("repo", "rule", "route", "reason", "by", "at", "until"):
+                        errors.append(f"{w}: unknown key '{k}'")
+                repo_ok = isinstance(entry.get("repo"), str) and _SLUG.match(entry["repo"])
+                if not repo_ok:
+                    errors.append(f"{w}: repo must be owner/name")
+                rule_ok = isinstance(entry.get("rule"), str) and _RULE.match(entry["rule"])
+                if not rule_ok:
+                    errors.append(f"{w}: rule must be an invariant id")
+                route = entry.get("route")
+                route_ok = (isinstance(route, str) and 1 <= len(route) <= 500
+                            and not any(ord(c) < 32 for c in route))
+                if not route_ok:
+                    errors.append(f"{w}: route must be 1-500 characters")
+                reason = entry.get("reason")
+                if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+                    errors.append(f"{w}: reason is required (at most 500 characters)")
+                by = entry.get("by")
+                if by is not None and (not isinstance(by, str) or len(by) > 200):
+                    errors.append(f"{w}: by must be at most 200 characters")
+                for key in ("at", "until"):
+                    val = entry.get(key)
+                    if val is not None and (not isinstance(val, str) or not _is_date(val)):
+                        errors.append(f"{w}: {key} must be a date (YYYY-MM-DD)")
+                if repo_ok and rule_ok and route_ok:
+                    key = (entry["repo"].lower(), entry["rule"], route)
+                    if key in seen:
+                        errors.append(f"{w}: duplicate (same repo, rule and route)")
+                    seen.add(key)
     return errors
+
+
+def accepted_for(pol, slug, today=None):
+    """This repo's live accepted findings, keyed by (rule, route); expired entries are omitted."""
+    if not slug or not isinstance(pol, dict):
+        return {}
+    if today is None:
+        today = date.today().isoformat()
+    out = {}
+    for entry in pol.get("accepted") or []:
+        if not isinstance(entry, dict):
+            continue
+        if not isinstance(entry.get("repo"), str) or entry["repo"].lower() != slug.lower():
+            continue
+        until = entry.get("until")
+        if until and until < today:
+            continue
+        out[(entry.get("rule"), entry.get("route"))] = entry
+    return out
 
 
 def parse(text):
