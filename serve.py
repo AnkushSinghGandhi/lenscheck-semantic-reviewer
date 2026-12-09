@@ -23,7 +23,10 @@ import hmac
 import json
 import os
 import sys
+import threading
+import time
 import traceback
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -32,6 +35,8 @@ import diff_pr           # noqa: E402
 import invariants as inv_mod                          # noqa: E402
 import map_repo           # noqa: E402
 import crossrepo          # noqa: E402  — eager: pins its cache fingerprint to the code loaded at start
+import policy as policy_mod                           # noqa: E402
+import access as access_mod                           # noqa: E402
 from gitutil import (is_url, git_toplevel, ensure_local, sh,   # noqa: E402
                      current_branch, default_branch)
 
@@ -101,8 +106,50 @@ def _load_demos(demo_dir):
 
 def make_handler(cfg):
     class Handler(BaseHTTPRequestHandler):
+        _NO_SECTION = object()
+        _access_cache = {"at": 0.0, "section": _NO_SECTION}
+        _access_lock = threading.Lock()
+
         def log_message(self, *a):
             pass
+
+        def _access_section(self):
+            """The policy's access section, cached for policy_ttl; unreadable fails closed."""
+            src = cfg.get("policy")
+            if not src:
+                return None
+            with self._access_lock:
+                now = time.time()
+                ttl = cfg.get("policy_ttl", 60)
+                if self._access_cache["at"] and now - self._access_cache["at"] < ttl:
+                    return self._access_cache["section"]
+                try:
+                    pol, _ = policy_mod.load(src, http=cfg.get("policy_http"))
+                    section = pol.get("access")
+                except Exception as e:
+                    print(f"lenscheck: cannot read policy {src}: {e}", file=sys.stderr)
+                    cached = self._access_cache["section"]
+                    section = access_mod.FAIL_CLOSED if cached is self._NO_SECTION else cached
+                # a failure is cached too, so a GitHub outage costs one slow read per ttl, not one per request
+                self._access_cache["at"] = now
+                self._access_cache["section"] = section
+                return section
+
+        def _who(self):
+            ident = access_mod.identity(self.headers, cfg.get("trust_proxy"))
+            m = access_mod.mapping(self._access_section(), cfg.get("pii_groups") or [],
+                                   cfg.get("admin_groups") or [])
+            roles = access_mod.roles(ident["groups"], m)
+            return {**ident, "roles": roles, "caps": access_mod.caps(roles)}
+
+        def _redirect(self, location):
+            try:
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            except (BrokenPipeError, ConnectionError):
+                pass
 
         def _send(self, code, body, ctype):
             data = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -190,6 +237,14 @@ def make_handler(cfg):
             bp = cfg["base_path"]
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
+            if cfg.get("app") == "dashboard":
+                if path in ("/", "", "/index.html"):
+                    return self._redirect((bp or "") + "/dashboard")
+                allowed = {"/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js",
+                           "/healthz", "/api/dashboard", "/api/config", "/api/flow",
+                           "/api/flow/candidates", "/api/policy"}
+                if path not in allowed:
+                    return self._json(404, {"error": "not found"})
             try:
                 if path in ("/", "/index.html", "/app", "/app.html", ""):
                     # `lenscheck serve` goes straight to the usage page (the review UI)
@@ -247,16 +302,26 @@ def make_handler(cfg):
                             data = json.load(f)
                     except OSError:
                         return self._json(404, {"error": "no dashboard data yet — run: lenscheck dashboard refresh [REPO ...]"})
-                    groups = cfg.get("pii_groups") or []
-                    # the group header is only believable when a proxy in front of us sets it
-                    have = {s.strip() for s in (self.headers.get("X-Forwarded-Groups") or "").split(",")
-                            } if cfg.get("trust_proxy") else set()
-                    can = not groups or bool(have & set(groups))
-                    if not can:
+                    who = self._who()
+                    caps = who["caps"]
+                    if not caps:
+                        return self._json(403, {"error": "no Lenscheck role for you here — ask an admin"})
+                    if "pii" not in caps:
                         _restrict_pii(data)
-                    data["viewer"] = {"pii": can, "pii_groups": groups,
+                    if "risky" not in caps:
+                        _restrict_risky(data)
+                    if "trace" not in caps:
+                        data["flows"] = []
+                        data["journeys"] = []
+                    data["viewer"] = {"pii": "pii" in caps, "pii_groups": cfg.get("pii_groups") or [],
                                       "token": bool(cfg.get("token")),
-                                      "sso": bool(cfg.get("trust_proxy"))}
+                                      "sso": bool(cfg.get("trust_proxy")),
+                                      "user": who["user"], "email": who["email"],
+                                      "roles": who["roles"], "caps": caps}
+                    if "pii" in caps and cfg.get("trust_proxy"):
+                        audit = {"audit": "pii_view", "user": who["user"], "email": who["email"],
+                                 "at": datetime.now(timezone.utc).isoformat()}
+                        print(json.dumps(audit), flush=True)
                     return self._json(200, data)
                 if path == "/api/config":
                     return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
@@ -303,6 +368,8 @@ def make_handler(cfg):
                         return self._json(500, {"error": str(e)})
                     return self._json(200, data)
                 if path in ("/api/flow", "/api/flow/candidates"):
+                    if "trace" not in self._who()["caps"]:
+                        return self._json(403, {"error": "tracing code needs the engineer role"})
                     return self._flow(path, g)
                 if path == "/api/refs":
                     repo = g("repo") or cfg["repo"]
@@ -390,6 +457,8 @@ def make_handler(cfg):
             bp = cfg["base_path"]
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
+            if cfg.get("app") == "dashboard" and path != "/api/policy":
+                return self._json(404, {"error": "not found"})
             try:
                 if not self._authorized(g):
                     return self._json(401, {"error": "unauthorized — append ?token=…"})
@@ -438,16 +507,28 @@ def _restrict_pii(data):
             e["tags"] = [t for t in e.get("tags") or [] if t != "pii"]
 
 
+def _restrict_risky(data):
+    """Drop per-endpoint review detail; counts and risky_total stay."""
+    for r in data.get("repos") or []:
+        r["risky"] = []
+    for p in data.get("prs") or []:
+        review = p.get("review")
+        if isinstance(review, dict):
+            review["changes"] = []
+            review["flow"] = None
+
+
 def _norm_repo(r):
     return r if (not r or is_url(r)) else os.path.abspath(r)
 
 
-def main():
+def main(argv=None, app="full"):
     ap = argparse.ArgumentParser(description="Lenscheck web UI. Run inside a git repo to auto-select it.")
     ap.add_argument("--repo", default=os.environ.get("LENSCHECK_DEFAULT_REPO", ""),
                     help="repo path or URL (default: the git repo of the current directory)")
     ap.add_argument("--invariants", default=os.environ.get("LENSCHECK_INVARIANTS", ""))
-    ap.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0"))
+    host_default = os.environ.get("HOST") or ("127.0.0.1" if app == "dashboard" else "0.0.0.0")
+    ap.add_argument("--host", default=host_default)
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     # preload a review straight into the UI:
     ap.add_argument("--pr", help="open this GitHub PR number on load")
@@ -456,9 +537,11 @@ def main():
     ap.add_argument("--base", help="open this base..head on load (with --head)")
     ap.add_argument("--head")
     ap.add_argument("--no-open", action="store_true", help="don't open a browser window")
+    ap.add_argument("--insecure", action="store_true",
+                    help="dashboard-only: allow an open bind with no proxy/token")
     ap.add_argument("--demo-dir", default=os.environ.get("LENSCHECK_DEMO_DIR", ""),
                     help="folder of pre-baked reviews (with manifest.json) to serve as demos")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     # auto-select the current git repo when no repo was given
     repo = args.repo or git_toplevel(os.getcwd())
@@ -475,14 +558,32 @@ def main():
         "dashboard_dir": os.environ.get("LENSCHECK_DASHBOARD_DIR", ""),
         "pii_groups": [s.strip() for s in os.environ.get("LENSCHECK_PII_GROUPS", "").split(",") if s.strip()],
         "trust_proxy": os.environ.get("LENSCHECK_TRUST_PROXY") == "1",
+        "policy": os.environ.get("LENSCHECK_POLICY", ""),
+        "admin_groups": [s.strip() for s in os.environ.get("LENSCHECK_ADMIN_GROUPS", "").split(",") if s.strip()],
+        "app": app,
+        "policy_http": None,
+        "policy_ttl": 60,
         "preload": preload,
         "demo_dir": args.demo_dir,
         "demos": _load_demos(args.demo_dir),
     }
+    if app == "dashboard" and args.host not in ("127.0.0.1", "localhost", "::1") \
+            and not cfg["token"] and not cfg["trust_proxy"] and not args.insecure:
+        print(f"refusing to serve the dashboard on {args.host} with no login: put it behind an SSO "
+              "proxy (LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure",
+              file=sys.stderr)
+        return 2
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
-    print(f"Lenscheck  →  {url}")
+    if app == "dashboard":
+        print(f"Lenscheck dashboard → {url}dashboard")
+        if cfg["policy"]:
+            print("roles: from the policy's access section")
+        else:
+            print("roles: default (everyone can see and trace; PII per LENSCHECK_PII_GROUPS)")
+    else:
+        print(f"Lenscheck  →  {url}")
     print(f"  dashboard: {url}dashboard")
     print(f"  repo: {cfg['repo'] or '(enter one in the UI)'}" + ("  [auto-detected]" if not args.repo and cfg['repo'] else ""))
     if preload:
@@ -499,7 +600,7 @@ def main():
             print("  note: LENSCHECK_TRUST_PROXY is off, so no one gets PII detail (no trusted group header).")
         elif args.host != "127.0.0.1":
             print("  note: trusting X-Forwarded-Groups — bind HOST=127.0.0.1 behind the proxy, or anyone can forge it.")
-    if not args.no_open and not os.environ.get("PORT"):   # local run, not a hosted deploy
+    if app != "dashboard" and not args.no_open and not os.environ.get("PORT"):   # local run, not a hosted deploy
         try:
             import webbrowser
             webbrowser.open(url)

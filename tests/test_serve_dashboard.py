@@ -53,8 +53,10 @@ def test_api_returns_the_file(tmp_path, stop):
     stop(httpd)
     code, body = _get(httpd, "/api/dashboard")
     got = json.loads(body)
-    assert code == 200 and got.pop("viewer") == {"pii": True, "pii_groups": [], "token": False, "sso": False}
-    assert got == data
+    v = got.pop("viewer")
+    assert code == 200 and {k: v[k] for k in ("pii", "pii_groups", "token", "sso")} == {
+        "pii": True, "pii_groups": [], "token": False, "sso": False}
+    assert v["roles"] == ["engineer", "security"] and got == data      # laptop: everything but editing
 
 
 def test_missing_data_says_how_to_make_it(tmp_path, stop):
@@ -109,7 +111,8 @@ def test_pii_detail_is_open_when_no_groups_are_configured(tmp_path, stop):
 def test_pii_detail_needs_a_configured_group_from_the_trusted_proxy(tmp_path, stop):
     cfg = {"pii_groups": ["security"], "trust_proxy": True}
     ok = _pii_view(tmp_path / "a", stop, {"X-Forwarded-Groups": "eng, security"}, **cfg)
-    assert ok["viewer"] == {"pii": True, "pii_groups": ["security"], "token": False, "sso": True}
+    assert {k: ok["viewer"][k] for k in ("pii", "pii_groups", "token", "sso")} == {
+        "pii": True, "pii_groups": ["security"], "token": False, "sso": True}
     assert ok["pii"] == PII_DATA["pii"]
 
     no = _pii_view(tmp_path / "b", stop, {"X-Forwarded-Groups": "eng,security-team"}, **cfg)
@@ -135,7 +138,6 @@ def test_pr_feed_and_digest_sections_exist():
         page = f.read()
     for s in ('id="s-prs"', 'data-s="prs"', 'id="s-alerts"', 'data-s="alerts"', ".slack{", 'id="prQ"'):
         assert s in page, s
-
 
 
 def test_viewer_says_how_the_page_is_protected(tmp_path, stop):
