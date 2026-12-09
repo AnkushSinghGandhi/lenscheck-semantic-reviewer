@@ -736,6 +736,7 @@ def render(changes, meta):
     L.append("_Blindspot: this diff sees routing, auth, db tables (+ their SQL table), external "
              "calls, async, cache, and PII at the endpoint lens; it does not see logic inside a "
              "function, ordering, concurrency, or off-by-one._")
+    L.append(f"_What each finding means and how to fix it: [Lenscheck rules]({enforce_mod.RULES_DOC})._")
     return "\n".join(L)
 
 
@@ -930,14 +931,18 @@ def build_sarif(review):
     changed = {p: set(v) for p, v in (review.get("changed_lines") or {}).items()}
     rules, seen, results = [], set(), []
 
-    def rule(rid, desc):
+    def rule(rid, desc, anchor, tags=()):
         if rid not in seen:
             seen.add(rid)
+            uri = f"{enforce_mod.RULES_DOC}#{anchor}"
             rules.append({"id": rid, "name": rid.split("/")[-1],
                           "shortDescription": {"text": desc},
-                          "properties": {"tags": ["lenscheck"]}})
+                          "helpUri": uri,
+                          "help": {"text": f"{desc}. What it means and how to fix it: {uri}",
+                                   "markdown": f"{desc}. [What it means and how to fix it]({uri})"},
+                          "properties": {"tags": ["lenscheck", *tags]}})
 
-    def emit(rid, sev, text, path, line, in_diff, fp):
+    def emit(rid, sev, text, path, line, in_diff, fp, status=None):
         loc = []
         if path:
             phys = {"artifactLocation": {"uri": path}}
@@ -949,12 +954,14 @@ def build_sarif(review):
             "message": {"text": text}, "locations": loc,
             "partialFingerprints": {"lenscheck/v1": fp},
             "properties": {"lenscheck-severity": sev, "in-diff": in_diff,
-                           "security-severity": SARIF_SECURITY.get(sev, "4.0")},
+                           "security-severity": SARIF_SECURITY.get(sev, "4.0"),
+                           **({"status": status} if status else {})},
         })
 
     for c in review.get("changes", []):
-        rid = "lenscheck/" + c["kind"].lower().replace(" ", "-")
-        rule(rid, f"Lenscheck semantic change: {c['kind']}")
+        slug = c["kind"].lower().replace(" ", "-")
+        rid = "lenscheck/" + slug
+        rule(rid, f"Lenscheck semantic change: {c['kind']}", slug)
         path, line, in_diff = _best_location(c, changed)
         text = f"{c['kind']} {c['route']} — {c.get('why', '')}".strip()
         emit(rid, c.get("sev", MED), text, path, line, in_diff, f"{c['kind']}::{c['route']}")
@@ -962,26 +969,27 @@ def build_sarif(review):
     for f in review.get("invariants", []):
         if f["kind"] not in ("NEW VIOLATION", "WEAKENING", "STILL-VIOLATING", "STILL-OUT"):
             continue                            # only real alerts; HELD/RESOLVED aren't findings
-        rid = "lenscheck/invariant/" + f["kind"].lower().replace(" ", "-")
-        rule(rid, f"Lenscheck invariant alert: {f['kind']}")
-        sev, stmt = f.get("sev", MED), f.get("stmt", "")
-        located = []
-        for loc in f.get("locs", []):
-            fact, _, where = loc.partition(" @ ")
+        # the rule is the invariant, the kind only its status: an alert keeps its identity (and its
+        # code-scanning history) when a NEW VIOLATION is merged and becomes STILL-VIOLATING
+        inv_id = f.get("id") or f["kind"].lower().replace(" ", "-")
+        rid = "lenscheck/invariant/" + inv_id
+        cwe, owasp = enforce_mod.STANDARDS.get(inv_id, (None, None))
+        tags = ("security", f"external/cwe/{cwe.lower()}", f"owasp-{owasp.lower()}") if cwe else ()
+        sev, stmt, kind = f.get("sev", MED), f.get("stmt", ""), f["kind"]
+        rule(rid, f"Lenscheck invariant: {stmt}", enforce_mod.rule_anchor(inv_id), tags)
+        rows = f.get("rows") or []
+        for route, why, where in rows:          # one result per endpoint, keyed by route, not line
             p, ln = _split_where(where)
-            if p and ln is not None:
-                located.append((fact, p, ln))
-        if located:
-            for fact, p, ln in located:
-                emit(rid, sev, f"{stmt} — {fact}", p, ln, ln in changed.get(p, ()),
-                     f"{f['kind']}::{stmt}::{p}:{ln}")
-        else:                                   # e.g. WEAKENING has no single line — attribute to root
-            emit(rid, sev, f"{stmt} — {f.get('detail', '')}", None, None, False,
-                 f"{f['kind']}::{stmt}")
+            emit(rid, sev, f"{kind} · {stmt} — {route} — {why}", p, ln,
+                 bool(p and ln is not None and ln in changed.get(p, ())),
+                 f"inv::{inv_id}::{route}", status=kind)
+        if not rows:                            # e.g. WEAKENING has no single line — attribute to root
+            emit(rid, sev, f"{kind} · {stmt} — {f.get('detail', '')}", None, None, False,
+                 f"inv::{inv_id}", status=kind)
 
     for c in review.get("contradictions", []):  # intent-vs-behavior (feature #4)
         rid = "lenscheck/intent-contradiction"
-        rule(rid, "Lenscheck intent-vs-behavior contradiction")
+        rule(rid, "Lenscheck intent-vs-behavior contradiction", "intent-contradiction")
         p, ln = _split_where(c.get("loc", ""))
         in_diff = bool(p and ln is not None and ln in changed.get(p, ()))
         emit(rid, c.get("sev", HIGH), c.get("why", "intent contradiction"),
@@ -991,7 +999,7 @@ def build_sarif(review):
         if not (d.get("gained") or d.get("unresolved")):
             continue                            # a bump with no new capabilities isn't an alert
         rid = "lenscheck/dependency-capability"
-        rule(rid, "Lenscheck dependency capability change")
+        rule(rid, "Lenscheck dependency capability change", "dependency-capability")
         path = d.get("manifest")
         text = f"{d['name']} {d.get('old') or '(new)'}→{d['new']} — {d.get('why', '')}"
         emit(rid, d.get("sev", MED), text, path, None, False,

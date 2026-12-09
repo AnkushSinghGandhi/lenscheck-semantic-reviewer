@@ -1,0 +1,149 @@
+# Lenscheck rules
+
+Every finding Lenscheck reports belongs to one of the rules below. The PR comment links here, and so
+does each rule in the SARIF file (`helpUri`), so GitHub code scanning and SonarQube show the same text.
+
+Two kinds of rules:
+
+- **Semantic changes** (`lenscheck/<kind>`) describe what a PR changes in an endpoint's behavior. They
+  are review signals, not weaknesses: a new endpoint is not a bug. Their severity comes from the facts
+  (an unauthenticated write is 🔴, a renamed handler is 🟢).
+- **Invariants** (`lenscheck/invariant/<id>`) are properties your codebase has kept, mined from its
+  history and confirmed by you. Breaking one is a weakness, so the security ones carry a CWE and an
+  OWASP Top 10:2021 category.
+
+| Rule | Weakness | OWASP Top 10:2021 |
+|---|---|---|
+| `lenscheck/invariant/auth-before-write` | CWE-306 Missing Authentication for Critical Function | A07 Identification and Authentication Failures |
+| `lenscheck/invariant/pii-egress-authed` | CWE-359 Exposure of Private Personal Information to an Unauthorized Actor | A01 Broken Access Control |
+| `lenscheck/invariant/external-egress-allowlist` | CWE-201 Insertion of Sensitive Information Into Sent Data | A01 Broken Access Control |
+
+An invariant finding's **status** (in the message and the SARIF `status` property) tells you where it
+came from: `NEW VIOLATION` (this PR added it), `WEAKENING` (this PR widens what counts as acceptable),
+`STILL-VIOLATING` / `STILL-OUT` (it was already there), `RESOLVED` (a baselined exception is gone).
+The status is not part of the identity: when a NEW VIOLATION is merged and becomes STILL-VIOLATING it
+stays the same alert (fingerprint `inv::<id>::<route>`).
+
+---
+
+## Semantic changes
+
+### new-endpoint
+
+**What:** a route, management command, Celery task or signal handler that did not exist on the base branch.
+
+**Why it matters:** a new entrypoint is new attack surface and new data access. 🔴 when it writes to the
+database or touches personal data without authentication.
+
+**How to fix:** check the auth decorator/permission class is there, and that what it writes and sends
+(the `investigate` lines) is what the PR meant to add.
+
+### changed
+
+**What:** an existing entrypoint gained new behavior: an auth change, a new DB read/write, a new
+external call, new personal data, new async dispatch or cache use.
+
+**Why it matters:** the same URL now does more. 🔴 when auth got weaker or an unauthenticated endpoint
+starts writing or handling personal data; 🟠 for a new external call on a money path.
+
+**How to fix:** read the `why` line; each new fact has a file:line. If the new behavior is intended,
+nothing to do. If auth was weakened by accident, restore it.
+
+### removed-endpoint
+
+**What:** an entrypoint that existed on the base branch is gone (no longer routed, or the command/task
+is no longer defined).
+
+**Why it matters:** clients, cron jobs or other services may still call it, and the rows it used to
+write may now go stale.
+
+**How to fix:** confirm nothing calls it (`lenscheck crossrepo` lists cross-service callers) and that
+its data has a new owner.
+
+### refactor
+
+**What:** the handler was renamed or moved, and every fact (auth, tables, calls) is unchanged.
+
+**Why it matters:** it usually doesn't; it's listed so reviewers can skip it with confidence.
+
+**How to fix:** nothing.
+
+---
+
+## Invariants
+
+### auth-before-write
+
+**Rule:** every endpoint that writes to the database is authenticated.
+
+**Why it matters:** an unauthenticated write lets anyone create or change data. CWE-306, OWASP A07:2021.
+
+**How to fix:** add authentication (a login decorator, an authenticated permission class) to the
+endpoint. If the endpoint must be public (a signup form, a webhook), verify the caller another way
+(a signature, a captcha) and keep it as a confirmed baseline exception with a reason.
+
+### pii-egress-authed
+
+**Rule:** HTTP endpoints that handle personal data (and so can send it out in a response or a call)
+are authenticated.
+
+**Why it matters:** personal data reachable without login is a privacy breach. CWE-359, OWASP A01:2021.
+
+**How to fix:** require authentication and check the caller may see that person's data, or stop
+returning/sending the personal fields.
+
+### external-egress-allowlist
+
+**Rule:** external and personal-data egress goes only to the destinations you approved when you
+confirmed the invariant.
+
+**Why it matters:** a new destination is a new place your users' data can end up. CWE-201, OWASP A01:2021.
+A `WEAKENING` (a new destination in this PR) is shown above everything else on purpose.
+
+**How to fix:** if the destination is intended, add it to the invariant's approved list in a reviewed
+change; otherwise remove the call.
+
+### auth-group
+
+**Rule:** mined invariants named `auth-group:<prefix>`: every HTTP endpoint under that URL prefix (a
+group of 4 or more) is authenticated, as it has been in the repo's history.
+
+**Why it matters:** one open endpoint in an otherwise authenticated area is usually an oversight.
+
+**How to fix:** add the authentication the rest of the group uses, or confirm the endpoint as a
+baseline exception with a reason.
+
+---
+
+## Other checks
+
+### intent-contradiction
+
+**What:** the PR's title or description claims something its code doesn't do, for example
+"refactor: no behavior change" while an endpoint gains a DB write.
+
+**Why it matters:** reviewers read the description first and skim the rest.
+
+**How to fix:** fix the description, or split the behavior change into its own PR.
+
+### dependency-capability
+
+**What:** a bumped dependency can now do something the old version couldn't: network calls, spawning
+processes, native code, dynamic exec, writing files, reading the environment. ⚠ when a version couldn't
+be fetched or parsed (never reported as safe).
+
+**Why it matters:** a library update is code you didn't review, with your app's permissions.
+
+**How to fix:** read the new version's changelog for the gained capability; pin the old version if
+it's unexpected.
+
+---
+
+## Using these with other tools
+
+- **GitHub code scanning:** `lenscheck review --sarif review.sarif` (the Action uploads it with
+  `upload_sarif: true`). Each rule carries these help links; the security invariants carry CodeQL-style
+  `external/cwe/cwe-<n>` tags.
+- **SonarQube:** run `lenscheck review … --sarif lenscheck.sarif` before the scanner and set
+  `sonar.sarifReportPaths=lenscheck.sarif`. SonarQube can't mark imported issues as false positives,
+  so accept them in Lenscheck (a baseline exception) instead.
