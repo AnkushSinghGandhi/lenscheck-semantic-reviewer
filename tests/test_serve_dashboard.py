@@ -53,7 +53,8 @@ def test_api_returns_the_file(tmp_path, stop):
     stop(httpd)
     code, body = _get(httpd, "/api/dashboard")
     got = json.loads(body)
-    assert code == 200 and got.pop("viewer") == {"pii": True, "pii_groups": []} and got == data
+    assert code == 200 and got.pop("viewer") == {"pii": True, "pii_groups": [], "token": False, "sso": False}
+    assert got == data
 
 
 def test_missing_data_says_how_to_make_it(tmp_path, stop):
@@ -108,7 +109,8 @@ def test_pii_detail_is_open_when_no_groups_are_configured(tmp_path, stop):
 def test_pii_detail_needs_a_configured_group_from_the_trusted_proxy(tmp_path, stop):
     cfg = {"pii_groups": ["security"], "trust_proxy": True}
     ok = _pii_view(tmp_path / "a", stop, {"X-Forwarded-Groups": "eng, security"}, **cfg)
-    assert ok["viewer"] == {"pii": True, "pii_groups": ["security"]} and ok["pii"] == PII_DATA["pii"]
+    assert ok["viewer"] == {"pii": True, "pii_groups": ["security"], "token": False, "sso": True}
+    assert ok["pii"] == PII_DATA["pii"]
 
     no = _pii_view(tmp_path / "b", stop, {"X-Forwarded-Groups": "eng,security-team"}, **cfg)
     assert no["viewer"]["pii"] is False and no["pii"] == []
@@ -134,3 +136,19 @@ def test_pr_feed_and_digest_sections_exist():
     for s in ('id="s-prs"', 'data-s="prs"', 'id="s-alerts"', 'data-s="alerts"', ".slack{", 'id="prQ"'):
         assert s in page, s
 
+
+
+def test_viewer_says_how_the_page_is_protected(tmp_path, stop):
+    httpd = _start(tmp_path, token="t", data={"schema": 1, "repos": []})
+    stop(httpd)
+    v = json.loads(_get(httpd, "/api/dashboard?token=t")[1])["viewer"]
+    assert v["token"] is True and v["sso"] is False
+
+
+def test_settings_and_pr_feed_match_the_design():
+    with open(os.path.join(HERE, "web", "dashboard.html"), encoding="utf-8") as f:
+        page = f.read()
+    assert 'id="h-settings">Settings</h1>' in page and "About this data" not in page
+    for s in ('id="setRepos"', 'id="kvRuns"', 'id="kvAccess"', 'id="kvGitHub"', 'id="kvHealth"',
+              "--prs 30", "Semantic changes", "Flow (after)", 'aria-expanded'):
+        assert s in page, s
