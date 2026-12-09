@@ -49,7 +49,7 @@ def _all_dests(eps):
     return out
 
 
-def enforce(corpus, base_eps, head_eps):
+def enforce(corpus, base_eps, head_eps, accepted=None):
     findings = []
     for inv in corpus:
         if not inv.get("confirmed"):
@@ -57,17 +57,17 @@ def enforce(corpus, base_eps, head_eps):
         sev = SEV.get(inv.get("severity"), MED)
         stmt = inv["statement"]
         first = len(findings)
-        findings += _check(inv, sev, stmt, base_eps, head_eps)
+        findings += _check(inv, sev, stmt, base_eps, head_eps, accepted=accepted)
         for f in findings[first:]:
             f["id"] = inv["id"]          # the rule's identity; kind is only its status this run
 
     order = {"NEW VIOLATION": 0, "WEAKENING": 0, "STILL-OUT": 2, "STILL-VIOLATING": 2,
-             "RESOLVED": 3, "HELD": 4}
+             "ACCEPTED": 3, "RESOLVED": 3, "HELD": 4}
     findings.sort(key=lambda f: order.get(f["kind"], 5))
     return findings
 
 
-def _check(inv, sev, stmt, base_eps, head_eps):
+def _check(inv, sev, stmt, base_eps, head_eps, accepted=None):
     """The findings of one confirmed invariant (base → head)."""
     findings = []
 
@@ -96,6 +96,25 @@ def _check(inv, sev, stmt, base_eps, head_eps):
 
     new_viol = [(r, w, loc) for (r, w, loc) in head_v if r not in baseline and r not in base_v]
     still = [(r, w, loc) for (r, w, loc) in head_v if r not in baseline and r in base_v]
+
+    acc = {route: e for (rule, route), e in (accepted or {}).items() if rule == inv["id"]}
+    accepted_rows = []
+
+    def _accept(rows):
+        kept = []
+        for route, why, where in rows:
+            e = acc.get(route)
+            if e is None or route in baseline:
+                kept.append((route, why, where))
+                continue
+            note = (f"accepted by {e.get('by') or 'someone'}"
+                    + (f" until {e['until']}" if e.get("until") else "")
+                    + f": {e['reason']}")
+            accepted_rows.append((route, note, where))
+        return kept
+
+    new_viol = _accept(new_viol)
+    still = _accept(still)
     resolved = [e for e in inv.get("baseline_exceptions", []) if e["route"] not in head_routes]
 
     if new_viol:
@@ -108,11 +127,18 @@ def _check(inv, sev, stmt, base_eps, head_eps):
         findings.append(dict(kind="STILL-VIOLATING", sev=MED, stmt=stmt,
                              detail=f"{len(still)} pre-existing violation(s) (not this PR)",
                              rows=still, locs=[]))
+    if accepted_rows:
+        findings.append(dict(kind="ACCEPTED", sev=LOW, stmt=stmt,
+                             detail=f"{len(accepted_rows)} violation(s) accepted",
+                             rows=accepted_rows,
+                             reasons={route: e["reason"] for route, e in acc.items()
+                                      if any(row[0] == route for row in accepted_rows)},
+                             locs=[]))
     if resolved:
         findings.append(dict(kind="RESOLVED", sev=LOW, stmt=stmt,
                              detail=f"{len(resolved)} baselined exception(s) no longer violate",
                              locs=[e["route"] for e in resolved]))
-    if not (new_viol or still or resolved):
+    if not (new_viol or still or resolved or accepted_rows):
         findings.append(dict(kind="HELD", sev=LOW, stmt=stmt, detail="", locs=[]))
     return findings
 
@@ -132,7 +158,7 @@ def render_section(findings):
             continue
         icon = {"NEW VIOLATION": "🔴 NEW VIOLATION", "WEAKENING": "🔴 WEAKENING",
                 "STILL-VIOLATING": "🟡 pre-existing", "STILL-OUT": "🟡 pre-existing",
-                "RESOLVED": "🟢 RESOLVED"}.get(f["kind"], f["kind"])
+                "RESOLVED": "🟢 RESOLVED", "ACCEPTED": "✅ ACCEPTED"}.get(f["kind"], f["kind"])
         why = ""
         if f.get("id"):
             cwe = STANDARDS.get(f["id"], ("",))[0]
@@ -140,8 +166,12 @@ def render_section(findings):
         L.append(f"- **{icon} — {f['stmt']}**{why}")
         if f["detail"]:
             L.append(f"    - {f['detail']}")
-        for loc in (f.get("locs") or []):
-            L.append(f"    - `{loc}`")
+        if f["kind"] == "ACCEPTED":
+            for route, note, _where in (f.get("rows") or []):
+                L.append(f"    - `{route}` — {note}")
+        else:
+            for loc in (f.get("locs") or []):
+                L.append(f"    - `{loc}`")
     if held:
         L.append(f"- ✓ {len(held)} other confirmed invariant(s) held.")
     L.append("")
