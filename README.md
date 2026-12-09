@@ -329,6 +329,25 @@ comment, and (with `fail_on`) fails the check when the PR introduces a violation
 (default `true`) it also pins each finding as an inline review comment on the exact changed line —
 findings whose location isn't in the PR's diff stay in the sticky comment.
 
+### Rules, CWE and SonarQube
+
+Every finding links to its rule in [RULES.md](RULES.md): what it means, why it matters, how to fix it.
+The security invariants carry their weakness and OWASP category (`auth-before-write` → CWE-306 /
+A07:2021, `pii-egress-authed` → CWE-359 / A01:2021, `external-egress-allowlist` → CWE-201 / A01:2021),
+in the PR comment and as CodeQL-style tags in the SARIF.
+
+Already on SonarQube? Lenscheck adds the layer it doesn't see (which endpoints share a table, auth before
+write, where personal data goes) and shows up inside it:
+
+```bash
+lenscheck review . --sarif lenscheck.sarif        # before the scanner
+sonar-scanner -Dsonar.sarifReportPaths=lenscheck.sarif
+```
+
+SonarQube can't mark imported issues as false positives, so accept those in Lenscheck (a baseline
+exception) instead. Each invariant alert keeps one identity (`inv::<id>::<route>`), so it stays the same
+alert in code scanning when it goes from new to pre-existing.
+
 ---
 
 ## Why this exists
@@ -399,6 +418,9 @@ map_repo.py    # lenscheck map — whole-repo endpoint map
 provenance.py  # lenscheck provenance — table → endpoint facts as JSON
 schema_dump.py # dump DB unique keys for crossrepo --schema
 enforce.py     # check a PR against confirmed rules
+policy.py      # lenscheck policy — branch rules (who reviews which PRs, how strict); stdlib only
+access.py      # dashboard roles: SSO groups → viewer / engineer / security / lead / admin
+RULES.md       # every finding's rule: what it means, why it matters, how to fix, CWE / OWASP
 deps.py        # dependency capability-delta scan (bumped deps that gain new powers)
 extractor/     # reads code → facts (the 7-edge lens)
 gitutil.py     # git helpers (URL clone/cache, repo detection)
