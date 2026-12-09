@@ -35,6 +35,14 @@ inputs:
     description: 'Upload SARIF to GitHub code scanning (true/false). Needs GitHub Advanced Security on private repos; set false without it so the step does not fail and the check stays green.'
     required: false
     default: 'true'
+  policy:
+    description: 'Branch rules (lenscheck-policy.json): github:OWNER/REPO/PATH@REF or a path. Decides per PR base branch whether to run and the fail_on; unreadable → fail_on above. Point it at a trusted branch, never the PR itself.'
+    required: false
+    default: ''
+  policy_token:
+    description: 'Token that can read the policy repo (default: github_token)'
+    required: false
+    default: ''
 outputs:
   review_markdown:
     description: 'Path to the generated markdown review'
@@ -42,42 +50,65 @@ outputs:
   review_sarif:
     description: 'Path to the generated SARIF file (GitHub code scanning)'
     value: 'pr_review.sarif'
+  ran:
+    description: "false when the branch rules turned the review off for this PR's base branch"
+    value: ${{ steps.policy.outputs.run || 'true' }}
 runs:
   using: 'composite'
   steps:
+    - name: Lenscheck branch rules
+      id: policy
+      if: ${{ inputs.policy != '' }}
+      shell: bash
+      # stdlib only, so it runs before anything is installed and an "off" branch exits in seconds
+      env:
+        LENSCHECK_POLICY_TOKEN: ${{ inputs.policy_token || inputs.github_token }}
+        POLICY_SRC: ${{ inputs.policy }}
+        BASE_REF: ${{ github.base_ref }}
+        FALLBACK: ${{ inputs.fail_on }}
+      run: |
+        out=$(python3 "${GITHUB_ACTION_PATH}/policy.py" check --policy "$POLICY_SRC" --repo "$GITHUB_REPOSITORY" \
+          --base "$BASE_REF" --runner actions --fallback-fail-on "$FALLBACK" --github-output "$GITHUB_OUTPUT")
+        echo "$out"
+        echo "**Lenscheck branch rules** for \`$BASE_REF\`: $(echo "$out" | grep -v '^::' | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+
     - name: Set up Python
+      if: ${{ steps.policy.outputs.run != 'false' }}
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
     - name: Install Lenscheck
+      if: ${{ steps.policy.outputs.run != 'false' }}
       shell: bash
       # from this Action's own checkout, so the package always matches the tag/SHA you pinned
       # (and ci/post_review.py below) instead of whatever is newest on PyPI
       run: pip install "${GITHUB_ACTION_PATH}"
 
     - name: Run Lenscheck review
+      if: ${{ steps.policy.outputs.run != 'false' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         LENSCHECK_SCAN_DEPS: ${{ inputs.scan_deps == 'false' && '0' || '1' }}
+        FAIL_ON: ${{ steps.policy.outputs.fail_on || inputs.fail_on }}   # the branch rule wins over the input
       run: |
         CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --json pr_review.json --sarif pr_review.sarif"
         if [ -n "${{ inputs.invariants }}" ]; then CMD="$CMD --invariants ${{ inputs.invariants }}"; fi
-        if [ "${{ inputs.fail_on }}" != "none" ]; then CMD="$CMD --fail-on ${{ inputs.fail_on }}"; fi
+        if [ "$FAIL_ON" != "none" ]; then CMD="$CMD --fail-on $FAIL_ON"; fi
         echo "$CMD"; eval "$CMD"
 
     - name: Upload SARIF to code scanning
       # Needs `permissions: security-events: write` + GitHub Advanced Security (private repos).
       # Set `upload_sarif: false` without GHAS so this step is skipped and the check stays green.
-      if: ${{ always() && inputs.upload_sarif == 'true' && hashFiles('pr_review.sarif') != '' }}
+      if: ${{ always() && steps.policy.outputs.run != 'false' && inputs.upload_sarif == 'true' && hashFiles('pr_review.sarif') != '' }}
       uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: pr_review.sarif
         category: lenscheck
 
     - name: Post sticky PR comment
-      if: ${{ always() && inputs.comment == 'true' && hashFiles('pr_review.md') != '' }}
+      if: ${{ always() && steps.policy.outputs.run != 'false' && inputs.comment == 'true' && hashFiles('pr_review.md') != '' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}

@@ -11,7 +11,7 @@ couldn't figure out.
 > One line: it makes it impossible for an important change to hide inside a large PR.
 
 **Free.** No account, no API key, no paid tier, and nothing is uploaded: everything runs on your machine or in your CI.
-**New in 3.6:** `lenscheck dashboard` — every repo you own on one page: risk trend, PII inventory, shared tables, invariants, flow catalog, PR feed and a weekly Slack digest, plus a PR bot for repos without GitHub Actions. Works for a single repo too. [Dashboard guide](DASHBOARD.md). Plus 3.5's `lenscheck flow` (one feature end to end), 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
+**New in 3.6:** `lenscheck dashboard` — every repo you own on one page: risk trend, PII inventory, shared tables, invariants, flow catalog, PR feed and a weekly Slack digest, plus a PR bot for repos without GitHub Actions and branch rules (review only `base_feat`, gate `release/*` harder, skip the rest). Works for a single repo too. [Dashboard guide](DASHBOARD.md). Plus 3.5's `lenscheck flow` (one feature end to end), 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
 
 **How accurate is it?** When it names a table it's right (0 invented in a real-world spot check); it doesn't see everything yet. Measured numbers, and exactly what it can and can't see: [COVERAGE.md](COVERAGE.md).
 
@@ -61,7 +61,7 @@ is missed there, please open an issue with a small example.
 
 ## Commands
 
-Lenscheck has eleven commands:
+Lenscheck has twelve commands:
 
 | Command | What it does |
 |---------|--------------|
@@ -70,6 +70,7 @@ Lenscheck has eleven commands:
 | `lenscheck post` | post a review to a GitHub PR: sticky comment, inline comments, triage label |
 | `lenscheck serve`  | the interactive web UI (graph view), auto-selects your current repo |
 | `lenscheck dashboard` | **new:** every repo on one page — trend, PII, shared tables, flows, PR feed, Slack digest — and a PR bot for repos without Actions |
+| `lenscheck policy` | **new:** branch rules — per repo and PR base branch, who reviews (Action or bot) and how strict the gate is ([guide](DASHBOARD.md#branch-rules)) |
 | `lenscheck invariants` | learn, **confirm**, enforce, and **blame** the rules your codebase follows |
 | `lenscheck digest` | org-wide roll-up: open PRs by `lenscheck:*` label across every repo (for leadership) |
 | `lenscheck crossrepo` | **new:** shared DB tables across 2+ repos: who writes, who reads, cross-service API calls |

@@ -64,6 +64,43 @@ lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on v
 Output goes to `--out`, default `$LENSCHECK_DASHBOARD_DIR` or `~/.cache/lenscheck/dashboard`;
 `lenscheck serve` reads the same place.
 
+## Branch rules
+
+One JSON file decides, per repo and per PR **base** branch, who reviews the PR and how strict the gate is.
+Both runners read it: the GitHub Action (`policy` input) and the PR bot (`poll --policy`, or `LENSCHECK_POLICY`).
+
+```json
+{"version": 1,
+ "default": {"runner": "actions", "rules": [{"base": "*", "fail_on": "violation"}]},
+ "repos": {"acme/orders": {"runner": "bot", "rules": [
+     {"base": "base_feat", "fail_on": "violation"},
+     {"base": "release/*", "fail_on": "crit"},
+     {"base": "*",         "fail_on": "off"}]}}}
+```
+
+- Rules are checked top to bottom; the first match wins; the last one must be `*`. Patterns take `*` and `?`.
+- `fail_on`: `off` (no review; the check still goes green) · `none` (comment only) · `violation` · `crit`.
+- `runner`: `actions` · `bot` · `off`. The other runner stays out, so a PR never gets two reviews.
+- Repos not listed use `default`. Repo names ignore case.
+- Source: `github:OWNER/REPO/PATH@REF` (read through the API; `LENSCHECK_POLICY_TOKEN` or `GITHUB_TOKEN`) or a
+  file path. Keep it on a protected branch of a separate repo: a PR must never be able to edit its own gate.
+- If the file can't be read, the Action falls back to its `fail_on` input and the bot to its last good copy
+  (then `--fail-on`), with a warning. It never silently turns reviews off.
+
+```bash
+lenscheck policy validate lenscheck-policy.json                     # run it in CI on PRs that touch the file
+lenscheck policy check --policy file:lenscheck-policy.json --repo acme/orders --base release/2 --runner bot
+```
+
+```yaml
+- uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+  with:
+    fail_on: violation                                   # used only if the rules can't be read
+    policy: github:acme/lenscheck-config/lenscheck-policy.json@main
+    policy_token: ${{ secrets.LENSCHECK_POLICY_TOKEN }}  # read access to that repo
+```
+
+
 ## Running it for a team
 
 Run `refresh` on a schedule next to `lenscheck serve`, behind your SSO proxy. One pod is enough:
