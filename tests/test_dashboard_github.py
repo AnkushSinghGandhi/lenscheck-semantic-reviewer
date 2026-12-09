@@ -1,6 +1,9 @@
 """Dashboard pieces that talk to GitHub / Slack: PR feed, weekly digest, alerts, and the PR bot.
 GitHub is faked here (an injected fetch); nothing touches the network."""
 
+import json
+import os
+
 import dashboard
 import digest
 from test_dashboard import _git, _shop, _write
@@ -8,7 +11,8 @@ from test_dashboard import _git, _shop, _write
 OPEN = {"number": 7, "title": "open write", "html_url": "https://github.com/acme/shop/pull/7",
         "state": "open", "merged_at": None, "created_at": "2026-12-07T10:00:00Z",
         "updated_at": "2026-12-08T10:00:00Z", "user": {"login": "dev"},
-        "labels": [{"name": "lenscheck:🔴security"}], "head": {"sha": "aaa"}}
+        "labels": [{"name": "lenscheck:🔴security"}], "head": {"sha": "aaa", "ref": "feat/open"},
+        "base": {"ref": "main"}}
 MERGED = {"number": 6, "title": "refactor", "html_url": "https://github.com/acme/shop/pull/6",
           "state": "closed", "merged_at": "2026-12-05T10:00:00Z", "created_at": "2026-12-04T10:00:00Z",
           "updated_at": "2026-12-05T10:00:00Z", "user": {"login": "dev"},
@@ -65,6 +69,16 @@ def test_pr_gate_falls_back_to_the_actions_check_run(tmp_path):
     assert dashboard.refresh([str(shop)], str(tmp_path / "a"), prs=10, fetch=done)["prs"][0]["check"] == "blocked"
     busy = _fetch(runs=[{"name": "Lenscheck", "status": "in_progress", "conclusion": None}])
     assert dashboard.refresh([str(shop)], str(tmp_path / "b"), prs=10, fetch=busy)["prs"][0]["check"] == "running"
+
+
+def test_pr_feed_names_the_runner_and_the_branches(tmp_path):
+    shop = _gh_shop(tmp_path)
+    bot = _fetch(status=[{"context": "lenscheck", "state": "failure"}])
+    pr = dashboard.refresh([str(shop)], str(tmp_path / "a"), prs=10, fetch=bot)["prs"][0]
+    assert (pr["runner"], pr["head"], pr["base"], pr["sha"]) == ("bot", "feat/open", "main", "aaa")
+    ci = _fetch(runs=[{"name": "review / lenscheck", "status": "completed", "conclusion": "failure"}])
+    assert dashboard.refresh([str(shop)], str(tmp_path / "b"), prs=10, fetch=ci)["prs"][0]["runner"] == "actions"
+    assert dashboard.refresh([str(shop)], str(tmp_path / "c"), prs=10, fetch=_fetch())["prs"][0]["runner"] is None
 
 
 def test_pr_feed_is_off_by_default_and_never_breaks_the_refresh(tmp_path):
@@ -198,3 +212,52 @@ def test_poll_dry_run_and_gates(tmp_path):
     assert dashboard.gate(crit, "crit") is True and dashboard.gate(crit, "violation") is False
     assert dashboard.gate({"findings": [{"kind": "WEAKENING"}], "changes": []}, "violation") is True
     assert dashboard.gate({"findings": [{"kind": "NEW VIOLATION"}], "changes": []}, "none") is False
+
+
+CHANGES = [{"sev": "🔴", "kind": "NEW ENDPOINT", "route": "orders/", "why": "writes orders with no auth",
+            "flow": "orders/ → orders.views.create → {orders}"},
+           {"sev": "🟡", "kind": "CHANGED", "route": "command:report", "why": "reads orders", "flow": "x"}]
+
+
+def _reviewer(url, pr=None, invariants_path=None):
+    return {"report": "", "review": {"changes": CHANGES}, "findings": [], "changes": CHANGES}
+
+
+def test_poll_saves_each_review_and_the_feed_shows_it(tmp_path):
+    shop, out = _gh_shop(tmp_path), tmp_path / "out"
+    dashboard.poll([str(shop)], str(out), fail_on="crit", review=_reviewer, post=lambda *a: None, fetch=_fetch())
+
+    bot = json.loads((out / "bot-reviews.json").read_text())
+    assert bot["repos"]["acme/shop"]["fail_on"] == "crit" and bot["repos"]["acme/shop"]["polled_at"]
+    assert bot["repos"]["acme/shop"]["error"] is None
+    rv = bot["reviews"]["acme/shop#7"]
+    assert rv["sha"] == "aaa" and rv["blocked"] is True and rv["reviewed_at"]
+    assert rv["counts"] == {"crit": 1, "high": 0, "med": 1, "low": 0}
+    assert rv["changes"][0] == {"sev": "crit", "kind": "NEW ENDPOINT", "route": "orders/",
+                                "why": "writes orders with no auth"}
+    assert rv["flow"] == "orders/ → orders.views.create → {orders}"
+
+    open_pr, merged = dashboard.refresh([str(shop)], str(out), prs=10, fetch=_fetch())["prs"]
+    assert open_pr["review"]["counts"]["crit"] == 1 and open_pr["review"]["flow"] == rv["flow"]
+    assert open_pr["runner"] == "bot"                  # the bot reviewed it, even with no status found
+    assert merged["review"] is None
+
+    bot["reviews"]["acme/shop#7"]["sha"] = "old"       # a newer push the bot hasn't reviewed yet
+    (out / "bot-reviews.json").write_text(json.dumps(bot))
+    assert dashboard.refresh([str(shop)], str(out), prs=10, fetch=_fetch())["prs"][0]["review"] is None
+
+
+def test_poll_records_a_repo_it_could_not_read_and_dry_runs_record_nothing(tmp_path):
+    shop = _gh_shop(tmp_path)
+
+    def down(url):
+        raise OSError("github is down")
+    dashboard.poll([str(shop)], str(tmp_path / "out"), review=_reviewer, post=lambda *a: None, fetch=down)
+    bot = json.loads((tmp_path / "out" / "bot-reviews.json").read_text())
+    assert "github is down" in bot["repos"]["acme/shop"]["error"] and bot["reviews"] == {}
+
+    dashboard.poll([str(shop)], str(tmp_path / "dry"), dry=True, review=_reviewer,
+                   post=lambda *a: None, fetch=_fetch())
+    assert not (tmp_path / "dry" / "bot-reviews.json").exists()
+
+

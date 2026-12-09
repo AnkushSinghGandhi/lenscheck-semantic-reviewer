@@ -122,6 +122,7 @@
   .dgrid h3{margin:0 0 6px;font-size:12.5px;color:var(--mut);font-weight:600}
   .dgrid ul{margin:0;padding-left:18px}
   .dgrid li{margin:3px 0}
+  .flowlist{margin:0;padding-left:18px}
 
   /* ---- charts ---- */
   .chart{position:relative;min-height:60px}
@@ -337,7 +338,7 @@
             <button type="button" data-v="all" aria-pressed="false">All</button>
           </div>
         </div>
-        <input class="inp" id="prQ" type="search" placeholder="Search title or author">
+        <input class="inp" id="prQ" type="search" placeholder="Search title, branch or author">
       </div>
       <div id="prBody"></div>
     </section>
@@ -797,6 +798,56 @@ function prBadge(check){
   return el("span",{class:"rmeta"},"—");
 }
 function prSevCell(sev){return sev?sevBadge(sev):el("span",{class:"rmeta"},"—")}
+function countsCell(review){
+  if(!review||!review.counts)return el("span",{class:"rmeta"},"—");
+  const c=review.counts,wrap=el("span",{class:"counts"});
+  [["crit","🔴"],["high","🟠"],["med","🟡"],["low","🟢"]].forEach(([k,ico])=>{
+    const n=c[k]||0;if(n)wrap.append(el("span",null,ico+" "+n));
+  });
+  return wrap.childNodes.length?wrap:el("span",{class:"rmeta"},"—");
+}
+function runnerCell(runner){
+  if(runner==="bot")return el("span",{class:"chip"},"Server bot");
+  if(runner==="actions")return el("span",{class:"chip"},"Actions");
+  return el("span",{class:"rmeta"},"—");
+}
+function toggleDetail(btn,id){
+  const row=document.getElementById(id);if(!row)return;
+  const open=btn.getAttribute("aria-expanded")==="true";
+  btn.setAttribute("aria-expanded",String(!open));
+  btn.textContent=open?"▸":"▾";
+  row.hidden=open;
+}
+function detailBody(p){
+  const box=el("div",{class:"dgrid"});
+  const left=el("div"),right=el("div");
+  left.append(el("h3",null,"Semantic changes"));
+  if(p.review){
+    const ch=p.review.changes||[];
+    if(ch.length){
+      const ul=el("ul");
+      ch.forEach(c=>{
+        const icon=(SEV[c.sev]&&SEV[c.sev].i)||"";
+        ul.append(el("li",null,icon+" "+String(c.kind||"")+" · "+String(c.route||"")+" — "+String(c.why||"")));
+      });
+      left.append(ul);
+    }else left.append(el("p",{class:"note"},"No semantic changes."));
+  }else{
+    left.append(el("p",{class:"note"},p.runner==="actions"
+      ?"Reviewed by GitHub Actions — the details are in the PR comment."
+      :"Not reviewed by the bot yet."));
+  }
+  right.append(el("h3",null,"Flow (after)"));
+  if(p.review&&p.review.flow){
+    const ul=el("ul",{class:"flowlist"});
+    String(p.review.flow).split(" → ").forEach(s=>ul.append(el("li",null,s)));
+    right.append(ul);
+  }else right.append(el("p",{class:"note"},"—"));
+  box.append(left,right);
+  const wrap=el("div",null,box);
+  wrap.append(el("p",null,el("a",{href:p.url,target:"_blank",rel:"noopener"},"Open on GitHub →")));
+  return wrap;
+}
 function prBlocked7(){
   const list=D&&Array.isArray(D.prs)?D.prs:[];
   if(!list.length)return 0;
@@ -807,6 +858,7 @@ function prBlocked7(){
 function renderPRs(){
   const body=$("#prBody");if(!body)return;
   body.textContent="";
+  const off=D&&D.prs===null;
   const list=D&&Array.isArray(D.prs)?D.prs:[];
   const repoNames=[];
   list.forEach(p=>{if(p.repo&&!repoNames.includes(p.repo))repoNames.push(p.repo)});
@@ -827,29 +879,49 @@ function renderPRs(){
     if(prCheck==="none"){if(p.check)return false}
     else if(prCheck!=="all"&&p.check!==prCheck)return false;
     if(prRepo!=="all"&&p.repo!==prRepo)return false;
-    if(q&&!(String(p.title||"").toLowerCase().includes(q)||String(p.author||"").toLowerCase().includes(q)))return false;
+    if(q&&!(String(p.title||"").toLowerCase().includes(q)||String(p.author||"").toLowerCase().includes(q)
+      ||String(p.head||"").toLowerCase().includes(q)))return false;
     return true;
   });
 
-  if(!list.length){
+  if(off){
+    body.append(el("div",{class:"card"},
+      el("p",null,"PR feed is off."),
+      el("p",null,el("code",null,"lenscheck dashboard refresh … --prs 30")),
+      el("p",{class:"note"},"Private repos need GITHUB_TOKEN set where refresh runs.")));
+  }else if(!list.length){
     body.append(el("p",{class:"note"},"No recent PRs found."));
   }else{
     const t=el("table",{class:"t"});
     t.append(el("thead",null,el("tr",null,
-      el("th",{scope:"col"},"PR"),el("th",{scope:"col"},"Severity"),
-      el("th",{scope:"col"},"Check"),el("th",{class:"num",scope:"col"},"Updated"))));
+      el("th",{scope:"col"},""),el("th",{scope:"col"},"Pull request"),
+      el("th",{scope:"col"},"Top severity"),el("th",{scope:"col"},"Findings"),
+      el("th",{scope:"col"},"Check"),el("th",{scope:"col"},"Runner"),
+      el("th",{class:"num",scope:"col"},"Updated"))));
     const tb=el("tbody");
-    rows.forEach(p=>{
+    rows.forEach((p,i)=>{
       const name=String(p.repo||"")+" #"+p.number+" · "+String(p.title||"");
-      tb.append(el("tr",null,
-        el("td",null,
-          el("div",{class:"rname"},el("a",{href:p.url,target:"_blank",rel:"noopener"},name)),
-          el("div",{class:"rmeta"},String(p.author||"—")+" · "+String(p.state||""))),
-        el("td",null,prSevCell(p.sev)),
-        el("td",null,prBadge(p.check)),
-        el("td",{class:"num"},ago(p.updated_at))));
+      let meta=p.head&&p.base?String(p.head)+" → "+String(p.base):"";
+      meta+=(meta?" · ":"")+String(p.author||"—")+" · "+String(p.state||"");
+      const detailId="prd-"+i;
+      const xb=el("button",{class:"xbtn",type:"button","aria-expanded":"false",
+        "aria-controls":detailId,"aria-label":"Show details for #"+p.number,text:"▸",
+        onclick:function(){toggleDetail(this,detailId)}});
+      tb.append(
+        el("tr",null,
+          el("td",null,xb),
+          el("td",null,
+            el("div",{class:"rname"},el("a",{href:p.url,target:"_blank",rel:"noopener"},name)),
+            el("div",{class:"rmeta mono"},meta)),
+          el("td",null,prSevCell(p.sev)),
+          el("td",null,countsCell(p.review)),
+          el("td",null,prBadge(p.check)),
+          el("td",null,runnerCell(p.runner)),
+          el("td",{class:"num"},ago(p.updated_at))),
+        el("tr",{class:"detail",id:detailId,hidden:true},
+          el("td",{colspan:"7"},detailBody(p))));
     });
-    if(!rows.length)tb.append(el("tr",null,el("td",{colspan:"4",class:"note"},"No PRs match these filters.")));
+    if(!rows.length)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},"No PRs match these filters.")));
     t.append(tb);
     body.append(el("div",{class:"card"},el("div",{class:"tw"},t)));
   }
@@ -1257,8 +1329,6 @@ function render(){
   const rl=$("#repoFilterLbl");if(rl)rl.textContent=entityLabel();
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   populateEntitySelect();
-  const prNav=$('.nav-item[data-s="prs"]');
-  if(prNav)prNav.hidden=(D&&D.prs===null);
   renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderAbout();
   go(location.hash.slice(1)||"overview");
 }
