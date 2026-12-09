@@ -65,25 +65,44 @@ def _counts(recs):
     return c
 
 
-def _invariants(path, eps):
+def _invariants(path, eps, accepted=None):
     """Current-status enforcement of a confirmed corpus — base == head == today."""
     p = os.path.join(path, ".lenscheck", "invariants.json")
     if not os.path.exists(p):
         return None
     with open(p, encoding="utf-8") as f:
         corpus = json.load(f)
-    findings = enforce.enforce(corpus, eps, eps)
+    findings = enforce.enforce(corpus, eps, eps, accepted=accepted)
     return {
         "path": ".lenscheck/invariants.json",
         "rules": len(corpus),
         "confirmed": sum(1 for r in corpus if r.get("confirmed")),
-        "findings": [{"stmt": f["stmt"], "kind": f["kind"], "detail": f["detail"],
-                      "count": len(f.get("rows") or f.get("locs") or [])} for f in findings],
+        # shortcut: the first 200 routes per finding; page through them if a repo ever has more
+        "findings": [{"id": f.get("id"), "stmt": f["stmt"], "kind": f["kind"], "detail": f["detail"],
+                      "count": len(f.get("rows") or f.get("locs") or []),
+                      "routes": [{"route": route, "why": why, "loc": loc}
+                                 for route, why, loc in (f.get("rows") or [])][:200]}
+                     for f in findings],
     }
 
 
-def repo_summary(name, path):
+def _accepted_rule(slim):
+    """Which invariant's accepted entry can cover this endpoint, if any."""
+    tags = slim["tags"]
+    if "open" in tags and "write" in tags:
+        return "auth-before-write"
+    if "open" in tags and "pii" in tags:
+        return "pii-egress-authed"
+    return None
+
+
+def _is_accepted_write(slim):
+    return (slim.get("accepted") or {}).get("rule") == "auth-before-write"
+
+
+def repo_summary(name, path, accepted=None):
     """One repo → its dashboard entry, the analysis endpoints (egress) and slim records (pii)."""
+    acc = accepted or {}
     eps = analyze_repo(path)
     m = map_repo.build_map(path, eps=eps)
 
@@ -94,12 +113,18 @@ def repo_summary(name, path):
             slim = {"app": a["app"], "route": r["route"], "handler": r["handler"],
                     "auth": r["auth"], "sev": SEV_KEY[r["sev"]], "why": r["why"],
                     "tags": r["tags"], "loc": r["loc"], "kind": r["kind"], "methods": r["methods"]}
+            rule = _accepted_rule(slim)
+            entry = acc.get((rule, slim["route"])) if rule else None
+            if entry is not None:
+                slim["accepted"] = {"rule": rule, "reason": entry.get("reason"),
+                                    "by": entry.get("by"), "until": entry.get("until")}
             recs.append(slim)
             app_recs.append(slim)
             if r["sev"] in (CRIT, HIGH):
                 risky_pairs.append((r["sev"], slim))
         apps.append({"app": a["app"], "total": len(app_recs), "counts": _counts(app_recs),
-                     "open_writes": sum(1 for r in app_recs if "open" in r["tags"] and "write" in r["tags"]),
+                     "open_writes": sum(1 for r in app_recs if "open" in r["tags"] and "write" in r["tags"]
+                                        and not _is_accepted_write(r)),
                      "pii_count": sum(1 for r in app_recs if "pii" in r["tags"])})
     risky_pairs.sort(key=lambda p: (SEV_ORDER[p[0]], p[1]["route"]))
     risky = [slim for _, slim in risky_pairs]
@@ -113,13 +138,15 @@ def repo_summary(name, path):
         "total": m["total"],
         "kinds": m["kinds"],
         "counts": _counts(recs),
-        "open_writes": sum(1 for r in recs if "open" in r["tags"] and "write" in r["tags"]),
+        "open_writes": sum(1 for r in recs if "open" in r["tags"] and "write" in r["tags"]
+                           and not _is_accepted_write(r)),
+        "accepted_count": sum(1 for r in recs if "accepted" in r),
         "pii_count": sum(1 for r in recs if "pii" in r["tags"]),
         "apps": apps,
         "risky": risky[:RISKY_LIMIT],
         "risky_total": len(risky),
         "egress_count": len({d for e in eps for d in invariants.ext_dests(e)}),
-        "invariants": _invariants(path, eps),
+        "invariants": _invariants(path, eps, acc),
         "error": None,
     }
     return rec, eps, recs
@@ -533,8 +560,10 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                 results.append({"repo": name, "number": number, "sha": sha,
                                 "blocked": False, "off": True})
                 continue
+            acc = policy_mod.accepted_for(pol, slug) if pol else {}
             try:
-                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv)
+                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv,
+                             **({"accepted": acc} if acc else {}))
             except Exception as e:
                 print(f"warning: review of {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
                 continue
@@ -571,7 +600,7 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
 
 
 def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
-            alert_webhook=None, url=None):
+            alert_webhook=None, url=None, policy=None):
     """Analyze the specs and write `dashboard.json` (plus today's snapshot / backfill) atomically."""
     today = today or datetime.date.today()
     names = [os.path.basename(os.path.abspath(p)) for p in specs]
@@ -581,17 +610,27 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
             raise ValueError(f"duplicate repo name: {n!r} — analyze it once or rename the folder")
         seen.add(n)
 
+    pol, policy_error = None, None
+    if policy:
+        try:
+            pol, _ = policy_mod.load(policy)
+        except Exception as e:
+            policy_error = f"{type(e).__name__}: {e}"
+
     repos, ok_eps = [], []
     for spec, rname in zip(specs, names):
         path = os.path.abspath(spec)
         if not os.path.isdir(path):
             repos.append({"name": rname, "path": path, "error": "not a directory"})
             continue
+        slug = github_slug(path)
         try:
-            rec, eps, recs = repo_summary(rname, spec)
+            rec, eps, recs = repo_summary(
+                rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {})
         except Exception as e:                       # one bad repo never kills the run
             repos.append({"name": rname, "path": path, "error": f"{type(e).__name__}: {e}"})
             continue
+        rec["slug"] = slug
         repos.append(rec)
         ok_eps.append((rec, eps, recs))
 
@@ -606,7 +645,6 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
     if not isinstance(bot, dict):
         bot = {}
     for rec in ok:
-        rec["slug"] = github_slug(rec["path"])
         rec["ci"] = _ci(rec["path"], rec["slug"], bot)
 
     flows, journeys = [], []
@@ -706,6 +744,8 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
     data["prs"] = prs_data
     data["settings"] = {"prs": prs, "github_token": bool(os.environ.get("GITHUB_TOKEN")),
                         "alert_webhook": bool(alert_webhook)}
+    if policy:
+        data["settings"]["policy_error"] = policy_error
 
     data["digest"] = digest_text(data, url)
 
@@ -751,6 +791,8 @@ def main(argv=None):
                    help="Slack webhook to post alerts to")
     r.add_argument("--url", default=os.environ.get("LENSCHECK_DASHBOARD_URL"),
                    help="dashboard URL to link in the digest")
+    r.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
+                   help="branch rules source: file:PATH or github:OWNER/REPO/PATH@REF")
 
     dg = sub.add_parser("digest", help="print the weekly digest from dashboard.json")
     dg.add_argument("--out", default=default_out(), help="output directory")
@@ -808,7 +850,8 @@ def main(argv=None):
 
     try:
         data = refresh(specs, args.out, name=args.name, backfill_weeks=args.backfill,
-                       prs=args.prs, alert_webhook=args.alert_webhook, url=args.url)
+                       prs=args.prs, alert_webhook=args.alert_webhook, url=args.url,
+                       policy=args.policy)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2
