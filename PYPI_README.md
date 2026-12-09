@@ -35,7 +35,7 @@ lenscheck serve                                      # → http://127.0.0.1:8765
 
 One page for the risk across all your repos (or just one): 🔴/🟠 trend, unauthenticated writes, the PII
 inventory, shared tables, invariants, a flow catalog that opens `lenscheck flow`, a PR feed with
-Lenscheck's verdict, slow endpoints from `whyslow` runs, and a weekly Slack digest
+Lenscheck's verdict, and a weekly Slack digest
 (`lenscheck dashboard digest`). `lenscheck dashboard poll` is a PR bot for repos without GitHub Actions:
 it reviews each new push, comments, labels, and sets a `lenscheck` status you can require. Analysis runs
 ahead of time into one `dashboard.json`, so the page is instant. Per-endpoint PII detail can be limited

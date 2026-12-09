@@ -12,14 +12,12 @@
     --crit:#f85149;--high:#db8f2b;--med:#d0b429;--low:#3fb950;--link:#7aa2ff;--purple:#bc8cff;
     --acc:#7c74f0;--acc2:#6d64f5;
     --read:#1c5cab;--write:#6da7ec;--readtxt:#ffffff;--writetxt:#0b0b0b;
-    --part-queued:#3987e5;--part-sql:#d95926;--part-offcpu:#199e70;--part-cpu:#c98500;--part-gc:#d55181;
     --hover:rgba(255,255,255,.04);--shadow:0 10px 28px rgba(0,0,0,.5);color-scheme:dark}
   :root[data-theme="light"]{--bg:#f5f6f9;--panel:#ffffff;--sidebar:#eef0f4;--card:#ffffff;--line:#e2e5ec;
     --fg:#1b2130;--mut:#5b6572;--faint:#98a1ad;
     --crit:#d1242f;--high:#b06a00;--med:#8a7200;--low:#1a7f37;--link:#2f5bd8;--purple:#7c3aed;
     --acc:#6d64f5;--acc2:#5a50e8;
     --read:#86b6ef;--write:#256abf;--readtxt:#0b0b0b;--writetxt:#ffffff;
-    --part-queued:#2a78d6;--part-sql:#eb6834;--part-offcpu:#1baf7a;--part-cpu:#eda100;--part-gc:#e87ba4;
     --hover:rgba(0,0,0,.035);--shadow:0 10px 28px rgba(20,24,40,.14);color-scheme:light}
 
   *{box-sizing:border-box}
@@ -153,17 +151,6 @@
   .legend{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:12.5px;color:var(--mut)}
   .legend .sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
 
-  /* ---- slow endpoints ---- */
-  .fixes{margin:0;padding-left:22px}
-  .fixes li{padding:10px 0;border-top:1px solid var(--line)}
-  .fixes li:first-child{border-top:0;padding-top:2px}
-  .fixes .saved{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}
-  .fixes .what{font-family:ui-monospace,Menlo,monospace;font-size:12px;margin:4px 0 2px;overflow-wrap:anywhere}
-  .fixes .how{color:var(--mut);font-size:13px}
-  .fixes .join{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:12.5px}
-  .bar{display:flex;gap:1px;width:150px;height:10px;flex:none;border-radius:3px;overflow:hidden;background:var(--panel)}  /* the 1px gaps keep low-contrast parts apart */
-  .det{overflow-wrap:anywhere;max-width:340px}
-
   /* ---- cards / misc ---- */
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
   .rc .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
@@ -250,8 +237,6 @@
     <button class="nav-item" data-s="pii"><span class="ico">🛡</span><span class="lbl">PII inventory</span></button>
     <button class="nav-item" data-s="inv"><span class="ico">📏</span><span class="lbl">Invariants</span></button>
     <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
-    <div class="grp">Runtime</div>
-    <button class="nav-item" data-s="perf"><span class="ico">⏱</span><span class="lbl">Slow endpoints</span></button>
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
     <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">About this data</span></button>
@@ -445,29 +430,6 @@
       </div>
     </section>
 
-    <!-- ================= SLOW ENDPOINTS ================= -->
-    <section class="sec" id="s-perf" hidden aria-labelledby="h-perf">
-      <div class="head"><div>
-        <h1 id="h-perf">Slow endpoints</h1>
-        <p>Where real requests spent their time, from <code>whyslow --save</code> runs (eBPF, no code changes). Each endpoint is joined to its handler in the Flow catalog; fixes are ranked by the total time they would save.</p>
-      </div></div>
-      <div class="filters" role="group" aria-label="Slow endpoint filters">
-        <span class="fl">Repo</span><select id="perfRepo" aria-label="Repository"></select>
-      </div>
-      <div id="perfErrors"></div>
-      <p class="note" id="perfNone" hidden></p>
-      <div id="perfBody">
-        <div class="card" style="margin-bottom:14px">
-          <div class="ch"><div><h2>Fix first</h2><p class="sub">Ranked by time saved over all requests in the run</p></div></div>
-          <ol class="fixes" id="perfFixes"></ol>
-        </div>
-        <div class="card">
-          <div class="ch"><div><h2>Endpoints</h2><p class="sub" id="perfSub"></p></div><div class="legend" id="perfLegend"></div></div>
-          <div class="tw"><table class="t" id="perfTable"></table></div>
-        </div>
-      </div>
-    </section>
-
     <!-- ================= DIGEST & ALERTS ================= -->
     <section class="sec" id="s-alerts" hidden aria-labelledby="h-alerts">
       <div class="head"><div>
@@ -627,15 +589,12 @@ const state={range:30,repo:"all",section:"overview"};
 let mxKind="all", piiFilter="all";
 let flowKind="all", flowEnt="all", flowQ="";
 let prRepo="all", prSev="all", prCheck="all", prState="open", prQ="";
-let perfRepo="all";
 const TV={};
 
 const unitLabel=()=>UNIT==="repo"?"Repositories":"Apps";
 const entityLabel=()=>UNIT==="repo"?"Repository":"App";
 const unitPlural=()=>UNIT==="repo"?"repos":"apps";
 const methodsText=m=>Array.isArray(m)?m.join(", "):(m||"");
-const PARTS=[["queued","--part-queued"],["sql","--part-sql"],["off-cpu","--part-offcpu"],["cpu","--part-cpu"],["gc","--part-gc"]];
-function fmtMs(ms){return ms>=60000?(ms/60000).toFixed(1)+" min":ms>=1000?(ms/1000).toFixed(1)+" s":Math.round(ms)+" ms"}
 
 function adapt(d){
   UNIT=d.unit||"app";
@@ -1131,12 +1090,6 @@ function flowPath(repoName){
   return r?r.path:"";
 }
 function tokenSuffix(){return TOKEN?"&token="+encodeURIComponent(TOKEN):""}
-function flowFor(repo,endpoint){
-  const norm=s=>String(s||"").replace(/^[A-Z]+\s+/,"").toLowerCase().replace(/<[^>]+>|\{[^}]+\}|\d+/g,"*").replace(/^\/+|\/+$/g,"");
-  const want=norm(endpoint);
-  return (D&&Array.isArray(D.flows)?D.flows:[]).find(f=>
-    (repo==null||f.repo===repo)&&norm(f.full_route||f.route)===want)||null;
-}
 function flowMethods(m){
   const verbs=(Array.isArray(m)?m:[]).filter(v=>typeof v==="string"&&v&&!v.startsWith("<")&&!v.endsWith(".py"));
   return verbs.length?verbs.join("/")+" ":"";
@@ -1248,90 +1201,6 @@ function renderFlow(){
   renderJourneys();
 }
 
-/* ---------------- slow endpoints ---------------- */
-function renderPerf(){
-  const body=$("#perfBody"),none=$("#perfNone"),errors=$("#perfErrors");
-  if(!body)return;
-  const allRuns=(D&&Array.isArray(D.slow))?D.slow:[];
-  const bad=allRuns.filter(r=>r.error);
-  const runs=allRuns.filter(r=>!r.error);
-
-  const repoNames=[];
-  runs.forEach(r=>{if(r.repo&&!repoNames.includes(r.repo))repoNames.push(r.repo)});
-  const sel=$("#perfRepo");
-  sel.textContent="";
-  sel.append(el("option",{value:"all"},"All"));
-  repoNames.forEach(r=>sel.append(el("option",{value:r},r)));
-  if(perfRepo!=="all"&&!repoNames.includes(perfRepo))perfRepo="all";
-  sel.value=perfRepo;
-  const showRepo=repoNames.length>=2;
-  sel.hidden=!showRepo;
-  const lbl=sel.previousElementSibling;if(lbl)lbl.hidden=!showRepo;
-
-  if(errors){
-    errors.textContent="";
-    bad.forEach(r=>errors.append(el("p",{class:"note"},String(r.file||"")+": "+String(r.error||""))));
-  }
-
-  const all=perfRepo==="all";
-  const chosen=all?runs:runs.filter(r=>r.repo===perfRepo);
-  body.hidden=!chosen.length;
-  none.hidden=!!chosen.length;
-  if(!chosen.length){
-    none.textContent="No whyslow run yet. Record one on a staging box with `sudo python3 whyslow.py --port 8000 --save run.json`, then `lenscheck dashboard refresh … --whyslow REPO=run.json`.";
-    return;
-  }
-  const n=chosen.reduce((a,r)=>a+(r.requests||0),0);
-  $("#perfSub").textContent=(all?chosen.length+(chosen.length===1?" repo":" repos")+" with a run · ":"")+n.toLocaleString()+" requests · worst p95 first";
-
-  const lg=$("#perfLegend");
-  if(lg){lg.textContent="";PARTS.forEach(([k,c])=>lg.append(el("span",null,el("span",{class:"sw",style:"background:var("+c+")"}),k)))}
-
-  // one ranked list for the org: a small win on a busy endpoint can beat a big one nobody calls
-  const fx=$("#perfFixes");fx.textContent="";
-  const fixes=chosen.flatMap(r=>(r.fixes||[]).map(f=>Object.assign({repo:r.repo},f))).sort((a,b)=>b.total_ms-a.total_ms);
-  if(!fixes.length)fx.append(el("li",null,el("span",{class:"note"},"Nothing worth fixing in this run.")));
-  fixes.forEach(f=>{
-    const fl=flowFor(f.repo,f.endpoint);
-    fx.append(el("li",null,
-      el("div",null,el("span",{class:"saved"},"~"+fmtMs(f.saved_ms)),
-        el("span",{class:"rmeta"}," "+f.label+" per request × "+f.reqs.toLocaleString()+" = "+fmtMs(f.total_ms)+" · "),
-        el("code",null,f.endpoint)," ",el("span",{class:"chip"},f.repo||"—")," ",el("span",{class:"kind"},f.kind)),
-      el("div",{class:"what"},f.what),
-      el("div",{class:"how"},"→ "+f.fix),
-      el("div",{class:"join"},fl?[
-        el("span",{"aria-hidden":"true"},"🧭"),el("code",null,fl.handler),
-        (fl.writes||[]).length?el("span",{class:"tbls"},(fl.writes||[]).slice(0,3).map(w=>el("code",null,"✎ "+w))):el("span",{class:"rmeta"},"read-only"),
-        el("a",{class:"btn tvb",href:"flow?repo="+encodeURIComponent(flowPath(fl.repo))+"&q="+encodeURIComponent(fl.full_route||fl.route)+tokenSuffix()},"Trace →")
-      ]:el("span",{class:"rmeta"},"Not in the Flow catalog, so no handler to point at"))));
-  });
-
-  const t=$("#perfTable");t.textContent="";
-  t.append(el("thead",null,el("tr",null,all&&el("th",{scope:"col"},"Repo"),el("th",{scope:"col"},"Endpoint"),
-    el("th",{scope:"col",class:"num"},"Reqs"),el("th",{scope:"col",class:"num"},"p95"),el("th",{scope:"col"},"Where the avg request went"),
-    el("th",{scope:"col",class:"num"},"Queries / req"),el("th",{scope:"col"},"Details"))));
-  const tb=el("tbody");
-  chosen.flatMap(r=>(r.rows||[]).map(x=>Object.assign({repo:r.repo},x))).sort((a,b)=>b.p95_ms-a.p95_ms).forEach(x=>{
-    const fl=flowFor(x.repo,x.endpoint),ms=x.ms||{},tot=PARTS.reduce((a,[k])=>a+(ms[k]||0),0)||1;
-    const big=PARTS.reduce((a,p)=>(ms[p[0]]||0)>(ms[a[0]]||0)?p:a)[0];
-    const bar=el("div",{class:"bar",role:"img","aria-label":"Average request: "+PARTS.map(([k])=>k+" "+fmtMs(ms[k]||0)).join(", ")},
-      PARTS.filter(([k])=>(ms[k]||0)>0).map(([k,c])=>el("span",{style:"width:"+(100*(ms[k]||0)/tot)+"%;background:var("+c+")"})));
-    bar.addEventListener("mousemove",e=>tip.show(e.clientX,e.clientY,x.endpoint+" · avg "+fmtMs(tot),PARTS.map(([k,c])=>({c:c,v:fmtMs(ms[k]||0),l:k}))));
-    bar.addEventListener("mouseleave",tip.hide);
-    const det=[x.top_query&&"top query "+x.top_query.per_req+"× "+x.top_query.sql+" ("+fmtMs(x.top_query.ms)+")",
-      ...(x.calls||[]).map(c=>c.peer+" "+c.per_req+"× "+fmtMs(c.ms)),
-      ...(x.connects||[]).filter(c=>c.unanswered).map(c=>"connect "+c.peer+" ⚠ "+c.unanswered+" unanswered")].filter(Boolean);
-    tb.append(el("tr",null,all&&el("td",{class:"mono"},x.repo||"—"),
-      el("td",null,el("code",{style:"white-space:nowrap"},x.endpoint),el("div",{class:"rmeta"},fl?"🧭 "+fl.handler:"not in the Flow catalog")),
-      el("td",{class:"num"},x.reqs.toLocaleString()),el("td",{class:"num"},fmtMs(x.p95_ms)),
-      el("td",null,el("div",{style:"display:flex;align-items:center;gap:8px"},bar,
-        el("span",{class:"rmeta",style:"white-space:nowrap"},big+" "+Math.round(100*(ms[big]||0)/tot)+"%"))),
-      el("td",{class:"num"},x.q+(x.n1?" "+x.n1:"")),
-      el("td",null,det.map(d=>el("div",{class:"rmeta det"},d)))));
-  });
-  t.append(tb);
-}
-
 /* ---------------- about ---------------- */
 function ago(iso){
   const t=Date.parse(iso);if(!t)return "unknown";
@@ -1390,10 +1259,7 @@ function render(){
   populateEntitySelect();
   const prNav=$('.nav-item[data-s="prs"]');
   if(prNav)prNav.hidden=(D&&D.prs===null);
-  const perfNav=$('.nav-item[data-s="perf"]');
-  const hasPerf=!!((D&&Array.isArray(D.slow)?D.slow:[]).some(r=>!r.error));
-  if(perfNav){perfNav.hidden=!hasPerf;if(perfNav.previousElementSibling)perfNav.previousElementSibling.hidden=!hasPerf}
-  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPerf();renderPRs();renderAlerts();renderAbout();
+  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderAbout();
   go(location.hash.slice(1)||"overview");
 }
 
@@ -1417,7 +1283,6 @@ $("#prCheck").addEventListener("change",e=>{prCheck=e.target.value;renderPRs()})
 $("#prQ").addEventListener("input",e=>{prQ=e.target.value;renderPRs()});
 $("#flowQ").addEventListener("input",e=>{flowQ=e.target.value;renderFlow()});
 $("#flowEnt").addEventListener("change",e=>{flowEnt=e.target.value;renderFlow()});
-$("#perfRepo").addEventListener("change",e=>{perfRepo=e.target.value;renderPerf()});
 
 $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const id=b.dataset.tv,on=b.getAttribute("aria-pressed")!=="true";
@@ -1426,7 +1291,7 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const tv=$("#"+id+"-tv");tv.hidden=!on;$("#"+id).hidden=on;
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
-const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","perf","alerts","settings"];
+const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","alerts","settings"];
 function go(s){if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});

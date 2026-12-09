@@ -11,7 +11,7 @@ couldn't figure out.
 > One line: it makes it impossible for an important change to hide inside a large PR.
 
 **Free.** No account, no API key, no paid tier, and nothing is uploaded: everything runs on your machine or in your CI.
-**New in 3.6:** `lenscheck dashboard` — every repo you own on one page: risk trend, PII inventory, shared tables, invariants, flow catalog, PR feed, slow endpoints and a weekly Slack digest, plus a PR bot for repos without GitHub Actions. Works for a single repo too. [Dashboard guide](DASHBOARD.md). Plus 3.5's `lenscheck flow` (one feature end to end), 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
+**New in 3.6:** `lenscheck dashboard` — every repo you own on one page: risk trend, PII inventory, shared tables, invariants, flow catalog, PR feed and a weekly Slack digest, plus a PR bot for repos without GitHub Actions. Works for a single repo too. [Dashboard guide](DASHBOARD.md). Plus 3.5's `lenscheck flow` (one feature end to end), 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
 
 **How accurate is it?** When it names a table it's right (0 invented in a real-world spot check); it doesn't see everything yet. Measured numbers, and exactly what it can and can't see: [COVERAGE.md](COVERAGE.md).
 
@@ -93,7 +93,7 @@ lenscheck serve                                      # → http://127.0.0.1:8765
 
 One page for the risk across all your repos (or just one): 🔴/🟠 trend, unauthenticated writes, the PII
 inventory, shared tables, invariants, a flow catalog that opens `lenscheck flow`, a PR feed with
-Lenscheck's verdict, slow endpoints from `whyslow` runs, and a weekly Slack digest
+Lenscheck's verdict, and a weekly Slack digest
 (`lenscheck dashboard digest`). `lenscheck dashboard poll` is a PR bot for repos without GitHub Actions:
 it reviews each new push, comments, labels, and sets a `lenscheck` status you can require. Analysis runs
 ahead of time into one `dashboard.json`, so the page is instant. Per-endpoint PII detail can be limited
