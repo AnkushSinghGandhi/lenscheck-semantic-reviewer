@@ -164,6 +164,10 @@
   .rc .acts{display:flex;flex-wrap:wrap;gap:6px}
   .kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;font-size:13px}
   .kv dt{color:var(--mut)} .kv dd{margin:0}
+  .prow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+  .prow .inp{flex:1 1 180px;min-width:0}
+  #polEditor h3{margin:8px 0 6px;font-size:13px}
+  #polMsg:empty{display:none}
   .locked{border:1px dashed var(--line);border-radius:12px;padding:48px 20px;text-align:center;color:var(--mut)}
   .locked .big{font-size:34px}
   .rule{border-left:3px solid var(--crit);padding-left:12px}
@@ -456,11 +460,21 @@
     <section class="sec" id="s-settings" hidden aria-labelledby="h-settings">
       <div class="head"><div>
         <h1 id="h-settings">Settings</h1>
-        <p>How each repo is reviewed, who can see what, and whether the data is fresh. Read-only: these live in each repo's workflow file and your worker's flags, so a change goes through code review.</p>
+        <p>How each repo is reviewed, who can see what, and whether the data is fresh. Branch rules, monitored repos and roles are changed here and proposed as a pull request on the rules file (or saved straight to a local file), so every change is reviewed and kept in history.</p>
       </div></div>
       <div class="card" style="margin-bottom:14px">
         <div class="ch"><div><h2>Repositories</h2></div></div>
         <div class="tw"><table class="t" id="setRepos"></table></div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="ch"><div><h2>Branch rules</h2><p class="sub" id="polSub"></p></div></div>
+        <div id="polBody"></div>
+        <div id="polEditor" hidden></div>
+        <div id="polMsg" role="status" aria-live="polite"></div>
+      </div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card" id="polMonitor"></div>
+        <div class="card" id="polRoles"></div>
       </div>
       <div class="grid g2">
         <div class="card"><div class="ch"><div><h2>Schedule &amp; runs</h2></div></div><dl class="kv" id="kvRuns"></dl></div>
@@ -606,6 +620,17 @@ const state={range:30,repo:"all",section:"overview"};
 let mxKind="all", piiFilter="all";
 let flowKind="all", flowEnt="all", flowQ="";
 let prRepo="all", prSev="all", prCheck="all", prState="open", prQ="";
+let P=null, EDIT=null, DRAFT=null, MON=null;
+const FAIL_LABEL={off:"Off",none:"Comment only",violation:"Block on rule break",crit:"Block on 🔴"};
+const RUNNER_LABEL={actions:"Actions",bot:"Server bot",off:"Off"};
+const POL_PATTERN=/^[A-Za-z0-9._\/*?-]{1,200}$/;
+const SLUG=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+function globMatch(branch,pattern){
+  const src=String(pattern==null?"":pattern).replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".");
+  return new RegExp("^"+src+"$").test(String(branch||""));
+}
+function polUrl(){return "api/policy"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")}
+function clone(x){return JSON.parse(JSON.stringify(x))}
 const TV={};
 /* older servers/data carry no caps: allow everything as before */
 function can(c){const v=D&&D.viewer;return !v||!Array.isArray(v.caps)||v.caps.includes(c)}
@@ -1316,6 +1341,332 @@ function ago(iso){
 }
 function localTime(iso){const t=Date.parse(iso);return t?new Date(t).toLocaleString():"unknown"}
 function shortSha(s){return s?String(s).slice(0,7):"—"}
+async function loadPolicy(){
+  let r=null;
+  try{
+    r=await fetch(polUrl());
+  }catch(e){
+    P={error:String((e&&e.message)||e)};
+    MON=null;renderPolicy();return;
+  }
+  let j=null;
+  try{j=await r.json()}catch(e){}
+  if(!r.ok)P={error:(j&&j.error)||("HTTP "+r.status)};
+  else P=j;
+  MON=(P&&P.policy&&Array.isArray(P.policy.monitor))?clone(P.policy.monitor):null;
+  renderPolicy();
+}
+
+async function savePolicy(next,btn){
+  if(btn)btn.disabled=true;
+  const msg=$("#polMsg");
+  if(msg)msg.textContent="";
+  let r=null;
+  try{
+    r=await fetch(polUrl(),{method:"POST",
+      headers:{"Content-Type":"application/json","X-Lenscheck":"1"},
+      body:JSON.stringify({policy:next,sha:P?P.sha:null})});
+  }catch(e){
+    if(msg)msg.textContent="Not saved: "+String((e&&e.message)||e);
+    if(btn)btn.disabled=false;
+    return;
+  }
+  let j=null;
+  try{j=await r.json()}catch(e){}
+  if(msg)msg.textContent="";
+  if(r.ok&&j&&j.pr){
+    if(msg)msg.append("Pull request #"+j.pr+" opened — it applies once merged. ",
+      el("a",{href:j.url,target:"_blank",rel:"noopener"},"View the pull request"));
+    EDIT=null;await loadPolicy();
+  }else if(r.ok&&j&&j.saved){
+    if(msg)msg.textContent="Saved.";
+    EDIT=null;await loadPolicy();
+  }else if(r.status===409){
+    if(msg)msg.append("Someone changed the rules since you opened them. ",
+      el("button",{class:"btn",type:"button",onclick:()=>loadPolicy()},"Reload"));
+    if(btn)btn.disabled=false;
+  }else if(r.status===400){
+    if(msg){
+      msg.append("Not saved: ");
+      const ul=el("ul");
+      ((j&&j.errors)||[]).forEach(e=>ul.append(el("li",null,String(e))));
+      msg.append(ul);
+    }
+    if(btn)btn.disabled=false;
+  }else{
+    if(msg)msg.textContent="Not saved: "+String((j&&j.error)||("HTTP "+r.status));
+    if(btn)btn.disabled=false;
+  }
+}
+
+function renderPolicy(){
+  const sub=$("#polSub"), body=$("#polBody"), ed=$("#polEditor"), mon=$("#polMonitor"), roles=$("#polRoles");
+  if(!sub||!body||!ed||!mon||!roles)return;
+  sub.textContent="";body.textContent="";ed.textContent="";mon.textContent="";roles.textContent="";
+  const pol=P&&P.policy;
+  // with roles in the rules file, personal data goes by role, not by LENSCHECK_PII_GROUPS alone
+  const kvPii=$("#kvPii");
+  if(kvPii&&pol&&pol.access)kvPii.textContent="security and admin roles (see Roles)";
+
+  function runnerLabel(entry){return RUNNER_LABEL[(entry||{}).runner]||String((entry||{}).runner||"")}
+  function ruleText(entry){
+    return (((entry||{}).rules)||[]).map(r=>((r.base==="*")?"all other branches":r.base)+" → "+(FAIL_LABEL[r.fail_on]||r.fail_on)).join(" · ");
+  }
+  function saveLabel(){return P.kind==="github"?"Save as PR":"Save"}
+
+  if(pol){
+    sub.textContent=P.kind==="github"?"Saving opens a pull request on the rules file.":"Saving writes the rules file directly.";
+  }
+
+  /* ---- branch rules table ---- */
+  if(!pol){
+    const p=el("p",{class:"note"},String((P&&P.error)||"Not configured."));
+    if(String((P&&P.error)||"").includes("LENSCHECK_POLICY"))
+      p.append(el("br"),"Start one with ",el("code",null,"LENSCHECK_POLICY=file:lenscheck-policy.json"),".");
+    body.append(p);
+  }else{
+    const tw=el("div",{class:"tw"});
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,["Repo","Runner","Branch rules",""].map(h=>el("th",{scope:"col"},h)))));
+    const tb=el("tbody");
+    const editCell=(key,entry)=>P.can_edit
+      ?el("td",null,el("button",{class:"btn",type:"button","aria-label":"Edit rules for "+key,
+          onclick:()=>{EDIT=key;DRAFT=clone(entry);renderPolicy()}},"Edit"))
+      :el("td");
+    tb.append(el("tr",null,
+      el("td",{class:"rname"},"Everything else (default)"),
+      el("td",null,runnerLabel(pol.default)),
+      el("td",null,ruleText(pol.default)),
+      editCell("default",pol.default)));
+    Object.keys(pol.repos||{}).sort().forEach(key=>{
+      const entry=pol.repos[key];
+      tb.append(el("tr",null,
+        el("td",{class:"mono"},key),
+        el("td",null,runnerLabel(entry)),
+        el("td",null,ruleText(entry)),
+        editCell(key,entry)));
+    });
+    t.append(tb);tw.append(t);body.append(tw);
+
+    if(P.can_edit){
+      const row=el("div",{class:"prow"});
+      const seen={},slugs=[];
+      ((D&&D.repos)||[]).forEach(r=>{const s=r&&r.slug;if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
+      (MON||[]).forEach(s=>{if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
+      const existing=Object.keys(pol.repos||{}).map(k=>k.toLowerCase());
+      const sel=el("select",{"aria-label":"Repo to add rules for"});
+      sel.append(el("option",{value:""},"Add rules for a repo…"));
+      slugs.filter(s=>!existing.includes(s.toLowerCase())).sort().forEach(s=>sel.append(el("option",{value:s},s)));
+      row.append(sel,el("button",{class:"btn",type:"button",onclick:()=>{
+        const slug=sel.value;if(!slug)return;EDIT=slug;DRAFT=clone(pol.default);renderPolicy();
+      }},"Add"));
+      body.append(row);
+    }
+
+    if(P.pending&&P.pending.length){
+      body.append(el("p",{class:"note"},"Waiting for review:"));
+      const ul=el("ul");
+      P.pending.forEach(p=>ul.append(el("li",null,
+        el("a",{href:p.url,target:"_blank",rel:"noopener"},"#"+p.number+" "+(p.title||"")+" — "+(p.author||"")))));
+      body.append(ul);
+    }
+    if(P.history_url)body.append(el("p",null,el("a",{href:P.history_url,target:"_blank",rel:"noopener"},"History of the rules file →")));
+  }
+
+  /* ---- editor ---- */
+  ed.hidden=EDIT===null;
+  if(pol&&EDIT!==null&&DRAFT){
+    const isDefault=EDIT==="default";
+    ed.append(el("h3",null,isDefault?"Default rules (repos not listed above)":"Rules for "+EDIT));
+
+    const runnerSel=el("select",{"aria-label":"Runner"});
+    Object.keys(RUNNER_LABEL).forEach(k=>runnerSel.append(el("option",{value:k},RUNNER_LABEL[k])));
+    runnerSel.value=DRAFT.runner;
+    runnerSel.addEventListener("change",()=>{DRAFT.runner=runnerSel.value;renderPolicy()});
+    ed.append(el("label",{class:"prow"},el("span",{class:"note"},"Runner"),runnerSel));
+
+    const rules=DRAFT.rules||[];
+    const badEl=el("div",{class:"bad"});
+    let saveBtn=null;
+    function problems(){
+      const msgs=[],seen=new Set();
+      for(let i=0;i<rules.length-1;i++){
+        const b=String(rules[i]&&rules[i].base==null?"":rules[i].base);
+        if(!POL_PATTERN.test(b))msgs.push("Rule "+(i+1)+": use letters, digits, . _ / - * ? (1-200 characters)");
+        else if(b==="*")msgs.push("Rule "+(i+1)+': "*" is only for the last rule');
+        if(seen.has(b))msgs.push("Rule "+(i+1)+": duplicate pattern "+b);
+        seen.add(b);
+      }
+      return msgs;
+    }
+    function refresh(){
+      if(!saveBtn)return;
+      const msgs=problems();
+      badEl.textContent="";
+      msgs.forEach(m=>badEl.append(el("div",null,m)));
+      saveBtn.disabled=msgs.length>0;
+    }
+
+    rules.forEach((rule,i)=>{
+      if(i===rules.length-1)return;
+      const row=el("div",{class:"prow"});
+      const inp=el("input",{class:"inp",type:"text","aria-label":"Branch pattern "+(i+1),placeholder:"e.g. release/*",value:rule.base||""});
+      inp.addEventListener("input",()=>{rule.base=inp.value;refresh()});
+      const fs=el("select",{"aria-label":"Outcome for rule "+(i+1)});
+      Object.keys(FAIL_LABEL).forEach(k=>fs.append(el("option",{value:k},FAIL_LABEL[k])));
+      fs.value=rule.fail_on;
+      fs.addEventListener("change",()=>{rule.fail_on=fs.value;renderPolicy()});
+      const up=el("button",{class:"btn",type:"button","aria-label":"Move up",disabled:i===0,onclick:()=>{
+        if(i<1)return;const tmp=rules[i-1];rules[i-1]=rules[i];rules[i]=tmp;renderPolicy();
+      }},"↑");
+      const down=el("button",{class:"btn",type:"button","aria-label":"Move down",disabled:i>=rules.length-2,onclick:()=>{
+        if(i>=rules.length-2)return;const tmp=rules[i+1];rules[i+1]=rules[i];rules[i]=tmp;renderPolicy();
+      }},"↓");
+      const rm=el("button",{class:"btn",type:"button","aria-label":"Remove rule",onclick:()=>{
+        rules.splice(i,1);renderPolicy();
+      }},"✕");
+      row.append(inp,fs,up,down,rm);
+      ed.append(row);
+    });
+
+    const last=rules[rules.length-1];
+    if(last){
+      const lastRow=el("div",{class:"prow"});
+      lastRow.append(el("span",{class:"note"},"All other branches"));
+      const lastSel=el("select",{"aria-label":"Outcome for all other branches"});
+      Object.keys(FAIL_LABEL).forEach(k=>lastSel.append(el("option",{value:k},FAIL_LABEL[k])));
+      lastSel.value=last.fail_on;
+      lastSel.addEventListener("change",()=>{last.fail_on=lastSel.value;renderPolicy()});
+      lastRow.append(lastSel);
+      ed.append(lastRow);
+    }
+
+    ed.append(el("div",{class:"prow"},el("button",{class:"btn",type:"button",onclick:()=>{
+      DRAFT.rules.splice(DRAFT.rules.length-1,0,{base:"",fail_on:"violation"});renderPolicy();
+    }},"+ Add branch rule")));
+
+    const testInp=el("input",{class:"inp",type:"text","aria-label":"Test a branch",placeholder:"e.g. release/2026.12"});
+    const testOut=el("div",{class:"note"});
+    function testText(v){
+      for(let i=0;i<DRAFT.rules.length;i++){
+        const r=DRAFT.rules[i];
+        if(globMatch(v,r.base)){
+          let s="→ rule "+(i+1)+" ("+r.base+"): "+(FAIL_LABEL[r.fail_on]||r.fail_on)+" · runner "+(RUNNER_LABEL[DRAFT.runner]||DRAFT.runner);
+          if(r.fail_on==="off")s+=" (not reviewed)";
+          return s;
+        }
+      }
+      return "";
+    }
+    testInp.addEventListener("input",()=>{testOut.textContent=testText(testInp.value)});
+    ed.append(el("label",{class:"prow"},el("span",{class:"note"},"Test a branch"),testInp),testOut);
+
+    ed.append(badEl);
+
+    saveBtn=el("button",{class:"btn pri",type:"button"},saveLabel());
+    saveBtn.addEventListener("click",()=>{
+      const next=clone(P.policy);
+      if(EDIT==="default")next.default=DRAFT;
+      else{next.repos=next.repos||{};next.repos[EDIT]=DRAFT}
+      savePolicy(next,saveBtn);
+    });
+    const cancel=el("button",{class:"btn",type:"button",onclick:()=>{EDIT=null;renderPolicy()}},"Cancel");
+    const btns=el("div",{class:"prow"},saveBtn,cancel);
+    if(!isDefault){
+      const useDef=el("button",{class:"btn",type:"button"},"Use the default rules");
+      useDef.addEventListener("click",()=>{const next=clone(P.policy);if(next.repos)delete next.repos[EDIT];savePolicy(next,useDef)});
+      btns.append(useDef);
+    }
+    ed.append(btns);
+    refresh();
+  }
+
+  /* ---- monitored repos ---- */
+  mon.append(el("h2",null,"Monitored repos"));
+  if(!pol){
+    mon.append(el("p",{class:"note"},"Needs the rules file."));
+  }else{
+    mon.append(el("p",{class:"note"},"The repos the dashboard analyzes."));
+    if(MON===null){
+      mon.append(el("p",{class:"note"},"Not set — refresh analyzes the repos it is given."));
+    }else{
+      const ul=el("ul");
+      MON.forEach(slug=>{
+        const li=el("li",null,el("span",null,slug));
+        if(P.can_edit_access)li.append(" ",el("button",{class:"btn",type:"button","aria-label":"Stop monitoring "+slug,onclick:()=>{
+          MON=MON.filter(s=>s!==slug);renderPolicy();
+        }},"✕"));
+        ul.append(li);
+      });
+      mon.append(ul);
+    }
+    if(P.can_edit_access){
+      const inp=el("input",{class:"inp",type:"text","aria-label":"Repo to monitor",placeholder:"owner/name"});
+      const bad=el("div",{class:"bad"});
+      const add=el("button",{class:"btn",type:"button",onclick:()=>{
+        const slug=inp.value.trim(),cur=MON||[],low=slug.toLowerCase();
+        if(!SLUG.test(slug)){bad.textContent="Use owner/name.";return}
+        if(cur.some(s=>String(s).toLowerCase()===low)){bad.textContent="Already monitored.";return}
+        const orgs=P.allowed_orgs||[];
+        if(orgs.length&&!orgs.map(o=>String(o).toLowerCase()).includes(slug.split("/")[0].toLowerCase())){
+          bad.textContent="The owner must be one of: "+orgs.join(", ")+".";return;
+        }
+        bad.textContent="";MON=cur.concat([slug]);renderPolicy();
+      }},"Add");
+      mon.append(el("div",{class:"prow"},inp,add),bad);
+      const orig=Array.isArray(pol.monitor)?pol.monitor:null;
+      if(JSON.stringify(MON)!==JSON.stringify(orig)){
+        const save=el("button",{class:"btn pri",type:"button"},saveLabel());
+        save.addEventListener("click",()=>{const next=clone(P.policy);next.monitor=MON;savePolicy(next,save)});
+        mon.append(el("div",{class:"prow"},save));
+      }
+    }else{
+      mon.append(el("p",{class:"note"},"Only admins change this list."));
+    }
+  }
+
+  /* ---- roles ---- */
+  roles.append(el("h2",null,"Roles"));
+  if(!pol){
+    roles.append(el("p",{class:"note"},"Needs the rules file."));
+  }else{
+    const access=pol.access;
+    if(!access)roles.append(el("p",{class:"note"},"No roles set yet: everyone who can open the dashboard can see everything. Saving roles turns that off."));
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,["Role","Groups","Can"].map(h=>el("th",{scope:"col"},h)))));
+    const tb=el("tbody");
+    const canText={viewer:"counts, trend, PR feed",engineer:"+ risky endpoints, flow catalog, Trace",
+      security:"+ personal-data detail",lead:"+ propose branch-rule changes",admin:"+ roles and monitored repos"};
+    const inputs={};
+    ["viewer","engineer","security","lead","admin"].forEach(role=>{
+      const groups=(access&&Array.isArray(access[role]))?access[role]:[];
+      let cell;
+      if(P.can_edit_access){
+        const inp=el("input",{class:"inp",type:"text","aria-label":"Groups for "+role,value:groups.join(", ")});
+        inputs[role]=inp;cell=inp;
+      }else{
+        cell=groups.length?groups.join(", "):"—";
+      }
+      tb.append(el("tr",null,el("td",null,role),el("td",null,cell),el("td",{class:"note"},canText[role])));
+    });
+    t.append(tb);roles.append(t);
+    if(P.can_edit_access){
+      const save=el("button",{class:"btn pri",type:"button"},saveLabel());
+      save.addEventListener("click",()=>{
+        const next=clone(P.policy);next.access={};
+        ["viewer","engineer","security","lead","admin"].forEach(role=>{
+          const v=inputs[role]?inputs[role].value:"";
+          next.access[role]=v.split(",").map(s=>s.trim()).filter(Boolean);
+        });
+        savePolicy(next,save);
+      });
+      roles.append(el("div",{class:"prow"},save));
+    }else{
+      roles.append(el("p",{class:"note"},"Only admins change roles."));
+    }
+  }
+}
+
 function renderSettings(){
   const repos=D.repos||[];
   const settings=D.settings||{};
@@ -1381,7 +1732,7 @@ function renderSettings(){
   fill("kvAccess",[
     ["Sign-in",viewer.sso?"SSO proxy (X-Forwarded-Groups)":"none — anyone who can reach this server"],
     ["API token",viewer.token?"required":"off"],
-    ["Personal data detail",groups.length?"only: "+groups.join(", "):"everyone"],
+    ["Personal data detail",el("span",{id:"kvPii"},groups.length?"only: "+groups.join(", "):"everyone")],
     ["Your roles",Array.isArray(viewer.roles)&&viewer.roles.length?viewer.roles.join(", "):"—"],
     ["You",viewer.pii?"can see personal-data detail":"🔒 counts only"]]);
   fill("kvGitHub",[
@@ -1393,6 +1744,7 @@ function renderSettings(){
     ["Repos analysed",okCount+" of "+repos.length],
     ["Data age",ago(D.generated_at)+(ageMs>24*3600*1000?" · stale":"")],
     ["Recent alerts",String((D.alerts||[]).length)]]);
+  loadPolicy();
 }
 
 /* ---------------- render ---------------- */
