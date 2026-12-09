@@ -466,37 +466,8 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
     return results
 
 
-def _slow_entries(specs, ok_names):
-    """`whyslow --save` run files → Slow endpoints entries, one per spec (errors kept, not fatal)."""
-    out = []
-    for spec in specs or []:
-        repo, path = None, spec
-        if "=" in spec:
-            left, right = spec.split("=", 1)
-            if "/" not in left and os.path.exists(right):
-                repo, path = left, right
-        entry = {"repo": repo, "file": os.path.basename(path)}
-        if repo is not None and repo not in ok_names:
-            out.append({**entry, "error": f"unknown repo {repo}"})
-            continue
-        if repo is None and len(ok_names) == 1:
-            repo = entry["repo"] = ok_names[0]
-        try:
-            with open(path, encoding="utf-8") as f:
-                run = json.load(f)
-        except (OSError, ValueError) as e:
-            out.append({**entry, "error": f"{type(e).__name__}: {e}"})
-            continue
-        out.append({**entry, "title": run.get("title") or "",
-                    "requests": run.get("requests") or 0,
-                    "rows": (run.get("rows") or [])[:100],
-                    "fixes": run.get("fixes") or []})
-    return out
-
-
-# shortcut: local paths only (clone first); git URLs need name mapping for crossrepo, add when a user asks
 def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
-            alert_webhook=None, url=None, whyslow=None):
+            alert_webhook=None, url=None):
     """Analyze the specs and write `dashboard.json` (plus today's snapshot / backfill) atomically."""
     today = today or datetime.date.today()
     names = [os.path.basename(os.path.abspath(p)) for p in specs]
@@ -522,7 +493,6 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
 
     ok = [r for r in repos if not r.get("error")]
     unit = "repo" if len(ok) >= 2 else "app"
-    slow = _slow_entries(whyslow, [r["name"] for r in ok])
 
     flows, journeys = [], []
     for rec in ok:
@@ -590,7 +560,6 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
         "pii": pii,
         "flows": flows,
         "journeys": journeys,
-        "slow": slow,
         "trend": load_trend(out),
     }
 
@@ -651,8 +620,6 @@ def main(argv=None):
                    help="Slack webhook to post alerts to")
     r.add_argument("--url", default=os.environ.get("LENSCHECK_DASHBOARD_URL"),
                    help="dashboard URL to link in the digest")
-    r.add_argument("--whyslow", action="append", metavar="[REPO=]FILE",
-                   help="a `whyslow --save` run to show under Slow endpoints (repeatable)")
 
     dg = sub.add_parser("digest", help="print the weekly digest from dashboard.json")
     dg.add_argument("--out", default=default_out(), help="output directory")
@@ -708,8 +675,7 @@ def main(argv=None):
 
     try:
         data = refresh(specs, args.out, name=args.name, backfill_weeks=args.backfill,
-                       prs=args.prs, alert_webhook=args.alert_webhook, url=args.url,
-                       whyslow=args.whyslow)
+                       prs=args.prs, alert_webhook=args.alert_webhook, url=args.url)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2

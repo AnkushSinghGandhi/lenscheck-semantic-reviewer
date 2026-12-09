@@ -168,38 +168,3 @@ def test_backfill_reads_git_history_once(tmp_path, monkeypatch):
     monkeypatch.setattr(map_repo, "build_map", lambda *a, **k: calls.append(k.get("ref")) or real(*a, **k))
     dashboard.refresh([str(shop)], str(out), backfill_weeks=2)
     assert [c for c in calls if c] == []           # past snapshots are cached on disk, never recomputed
-
-
-RUN = {"title": "staging", "requests": 120,
-       "rows": [{"endpoint": "POST /orders/", "reqs": 120, "p95_ms": 820.0,
-                 "ms": {"queued": 400, "sql": 250, "off-cpu": 10, "cpu": 80, "gc": 90},
-                 "q": 37, "n1": "N+1", "top_query": None, "calls": [], "connects": []}],
-       "fixes": [{"kind": "N+1", "endpoint": "POST /orders/", "saved_ms": 200, "reqs": 120, "label": "saved",
-                  "total_ms": 24000, "what": "37 queries per request", "fix": "select_related"}]}
-
-
-def test_whyslow_runs_are_attached_to_their_repo(tmp_path):
-    shop = tmp_path / "shop"
-    _shop(shop)
-    run, bad = tmp_path / "run.json", tmp_path / "bad.json"
-    run.write_text(json.dumps(RUN))
-    bad.write_text("{nope")
-    data = dashboard.refresh([str(shop)], str(tmp_path / "out"), whyslow=[str(run), f"shop={bad}"])
-
-    ok, broken = data["slow"]
-    assert (ok["repo"], ok["file"], ok["title"], ok["requests"]) == ("shop", "run.json", "staging", 120)
-    assert ok["rows"][0]["endpoint"] == "POST /orders/" and ok["fixes"][0]["fix"] == "select_related"
-    assert broken["repo"] == "shop" and broken["file"] == "bad.json" and broken["error"]
-    assert dashboard.refresh([str(shop)], str(tmp_path / "o2"))["slow"] == []
-
-
-def test_whyslow_repo_must_be_named_when_there_are_many(tmp_path):
-    shop, billing = tmp_path / "shop", tmp_path / "billing"
-    _shop(shop)
-    _billing(billing)
-    run = tmp_path / "run.json"
-    run.write_text(json.dumps(RUN))
-    slow = dashboard.refresh([str(shop), str(billing)], str(tmp_path / "out"),
-                             whyslow=[str(run), f"billing={run}", f"nope={run}"])["slow"]
-    assert [s["repo"] for s in slow] == [None, "billing", "nope"]
-    assert "error" not in slow[1] and "unknown repo" in slow[2]["error"]

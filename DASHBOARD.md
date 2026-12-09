@@ -1,7 +1,7 @@
 # Lenscheck dashboard
 
 One page for every repo you own, or just the one you're in: the risk trend, unauthenticated
-writes, the PII inventory, shared tables, invariants, the flow catalog, the PR feed, slow endpoints,
+writes, the PII inventory, shared tables, invariants, the flow catalog, the PR feed,
 and a weekly Slack digest. The numbers come from the same engine as `lenscheck review`, so the page
 and the PR check never disagree.
 
@@ -39,7 +39,6 @@ one. Past weeks are cached under `snapshots/` and never recomputed.
 | PII inventory | every endpoint that handles personal data, and where it leaves | the PII edge |
 | Invariants | each confirmed rule × repo: held, or how many endpoints break it | `.lenscheck/invariants.json` |
 | Flow catalog | every route, task, command and signal; **Trace →** opens `/flow` for it | `flow --catalog` |
-| Slow endpoints | where real requests spent their time, joined to handlers | `whyslow --save` runs (`--whyslow`) |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
 | About this data | when it was built, which commit of each repo, errors | — |
 
@@ -48,7 +47,6 @@ one. Past weeks are cached under `snapshots/` and never recomputed.
 ```bash
 lenscheck dashboard refresh [REPO ...] [--repos-file F] [--out DIR] [--name NAME]
                             [--backfill N] [--prs N] [--alert-webhook URL] [--url URL]
-                            [--whyslow [REPO=]FILE ...]
 lenscheck dashboard digest  [--out DIR] [--slack URL] [--url URL]
 lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on violation|crit|none] [--dry-run]
 ```
@@ -101,5 +99,5 @@ the server strips the per-endpoint PII detail from the JSON for everyone else; c
 
 `dashboard.json` (schema 1) is plain JSON, safe to read from your own tools: `totals`, `repos[]`
 (counts, apps, risky endpoints, invariants status, errors), `tables[]`, `api_links[]`, `egress[]`,
-`pii[]`, `flows[]`, `journeys[]`, `prs[]` (or `null` when the feed is off), `slow[]`, `trend[]`,
+`pii[]`, `flows[]`, `journeys[]`, `prs[]` (or `null` when the feed is off), `trend[]`,
 `digest`, `alerts[]`.
