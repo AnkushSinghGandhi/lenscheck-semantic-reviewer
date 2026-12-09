@@ -244,3 +244,15 @@ def test_the_cli_exposes_policy(tmp_path):
     r = subprocess.run([sys.executable, os.path.join(HERE, "cli.py"), "policy", "validate", str(f)],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_monitored_repo_list_is_checked():
+    assert policy.validate(dict(copy.deepcopy(POL), monitor=["acme/shop", "acme/billing"])) == []
+    for monitor, expect in [
+        ("acme/shop", "monitor: must be a list of owner/name"),
+        (["acme"], "monitor[0]: must be owner/name"),
+        (["acme/shop", "ACME/shop"], "monitor[1]: duplicate repo (names ignore case)"),
+        ([f"acme/r{i}" for i in range(201)], "monitor: at most 200 repos"),
+    ]:
+        errs = policy.validate(dict(copy.deepcopy(POL), monitor=monitor))
+        assert any(expect in e for e in errs), (expect, errs)

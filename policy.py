@@ -4,7 +4,8 @@
 Schema v1:
     {"version": 1,
      "default": {"runner": "actions|bot|off", "rules": [{"base": <glob>, "fail_on": "off|none|violation|crit"}]},
-     "repos": {"owner/name": {"runner": ..., "rules": [...]}}}
+     "repos": {"owner/name": {"runner": ..., "rules": [...]}},
+     "monitor": ["owner/name", ...]}   # optional: the repos the dashboard analyzes
 
 Rules are first-match; every entry's last rule must be "*". Sources are either
 `file:PATH` (or a bare path) or `github:OWNER/REPO/PATH@REF`.
@@ -88,7 +89,7 @@ def validate(pol):
     if pol.get("version") != 1:
         errors.append("version: must be 1")
     for k in pol:
-        if k not in ("version", "default", "repos", "access"):
+        if k not in ("version", "default", "repos", "access", "monitor"):
             errors.append(f"policy: unknown key '{k}'")
     default = pol.get("default")
     if not isinstance(default, dict):
@@ -127,6 +128,23 @@ def validate(pol):
                             or "," in g or any(ord(c) < 32 for c in g)):
                         errors.append(f"access.{k}[{i}]: group must be 1-200 characters, "
                                       "no commas or surrounding spaces")
+    if "monitor" in pol:
+        monitor = pol["monitor"]
+        if not isinstance(monitor, list):
+            errors.append("monitor: must be a list of owner/name")
+        elif len(monitor) > 200:
+            errors.append("monitor: at most 200 repos")
+        else:
+            seen = set()
+            for i, slug in enumerate(monitor):
+                if not isinstance(slug, str) or not _SLUG.match(slug):
+                    errors.append(f"monitor[{i}]: must be owner/name")
+                    continue
+                low = slug.lower()
+                if low in seen:
+                    errors.append(f"monitor[{i}]: duplicate repo (names ignore case)")
+                    continue
+                seen.add(low)
     return errors
 
 

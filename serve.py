@@ -17,6 +17,9 @@ Deployed (e.g. Render) it reads these env vars:
     LENSCHECK_DASHBOARD_DIR  where `lenscheck dashboard refresh` wrote dashboard.json
     LENSCHECK_PII_GROUPS     comma-separated groups allowed to see per-endpoint PII on the dashboard
     LENSCHECK_TRUST_PROXY    1 = trust X-Forwarded-Groups (set by oauth2-proxy in front of this server)
+    LENSCHECK_POLICY         branch rules source: file:PATH or github:OWNER/REPO/PATH@REF
+    LENSCHECK_ADMIN_GROUPS   comma-separated groups treated as admins (break-glass, on top of any policy)
+    LENSCHECK_ALLOWED_ORGS   comma-separated owners that monitored repos may come from
 """
 import argparse
 import hmac
@@ -323,6 +326,44 @@ def make_handler(cfg):
                                  "at": datetime.now(timezone.utc).isoformat()}
                         print(json.dumps(audit), flush=True)
                     return self._json(200, data)
+                if path == "/api/policy":
+                    who = self._who()
+                    caps = who["caps"]
+                    if not caps:
+                        return self._json(403, {"error": "no Lenscheck role for you here — ask an admin"})
+                    src = cfg.get("policy")
+                    http = cfg.get("policy_http")
+                    out = {"source": src or None, "kind": None, "policy": None, "sha": None,
+                           "error": None, "can_edit": False, "can_edit_access": False,
+                           "editor": who["email"] or who["user"], "pending": [],
+                           "history_url": None, "allowed_orgs": cfg.get("allowed_orgs") or []}
+                    if not src:
+                        out["error"] = "no branch rules configured — set LENSCHECK_POLICY"
+                        return self._json(200, out)
+                    out["can_edit"] = "propose_rules" in caps
+                    out["can_edit_access"] = "edit_access" in caps
+                    try:
+                        s = policy_mod.parse_source(src)
+                    except Exception as e:
+                        out["error"] = str(e)
+                        return self._json(200, out)
+                    out["kind"] = s["kind"]
+                    try:
+                        pol, sha = policy_mod.load(src, http=http)
+                    except Exception as e:
+                        out["error"] = str(e)
+                    else:
+                        out["policy"], out["sha"] = pol, sha
+                        if s["kind"] == "github":
+                            out["history_url"] = (f"https://github.com/{s['repo']}/commits/"
+                                                  f"{s['ref']}/{s['path']}")
+                    try:
+                        out["pending"] = policy_mod.pending(src, http=http)
+                    except Exception:
+                        out["pending"] = []
+                    if g("repo") and out["policy"] is not None:
+                        out["resolved"] = policy_mod.resolve(out["policy"], g("repo"), g("base"))
+                    return self._json(200, out)
                 if path == "/api/config":
                     return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
                                             "locked": bool(cfg["allowed"]),
@@ -463,9 +504,10 @@ def make_handler(cfg):
                 if not self._authorized(g):
                     return self._json(401, {"error": "unauthorized — append ?token=…"})
                 length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(length) or "{}") if length else {}
+                raw = self.rfile.read(length) if length else b""
 
                 if path == "/api/invariants/confirm":
+                    body = json.loads(raw or b"{}")
                     # Confirm one discovered candidate into the *server-configured* corpus only —
                     # the client never supplies a write path (no arbitrary file writes).
                     corpus_path = cfg["invariants"]
@@ -490,6 +532,67 @@ def make_handler(cfg):
                     return self._json(200, {"ok": True, "id": inv_id,
                                             "confirmed_ids": [c["id"] for c in merged
                                                               if c.get("confirmed")]})
+                if path == "/api/policy":
+                    ctype = self.headers.get("Content-Type") or ""
+                    if not ctype.startswith("application/json"):
+                        return self._json(415, {"error": "send application/json"})
+                    if self.headers.get("X-Lenscheck") != "1":
+                        return self._json(403, {"error": "missing X-Lenscheck header"})
+                    who = self._who()
+                    caps = who["caps"]
+                    if "propose_rules" not in caps:
+                        return self._json(403, {"error": "proposing rule changes needs the lead or admin role"})
+                    src = cfg.get("policy")
+                    if not src:
+                        return self._json(404, {"error": "no branch rules configured — set LENSCHECK_POLICY"})
+                    try:
+                        body = json.loads(raw.decode("utf-8") or "{}")
+                    except (ValueError, UnicodeDecodeError):
+                        return self._json(400, {"errors": ["body: not valid JSON"]})
+                    if not isinstance(body, dict):
+                        return self._json(400, {"errors": ["body: not valid JSON"]})
+                    new = body.get("policy")
+                    sha = body.get("sha")
+                    errs = policy_mod.validate(new)
+                    if errs:
+                        return self._json(400, {"errors": errs})
+                    allowed = cfg.get("allowed_orgs") or []
+                    if allowed:
+                        low_orgs = {o.lower() for o in allowed}
+                        org_errs = []
+                        for slug in new.get("monitor") or []:
+                            if str(slug).split("/", 1)[0].lower() not in low_orgs:
+                                org_errs.append(f"monitor: {slug} is not in the allowed orgs "
+                                                f"({', '.join(allowed)})")
+                        if org_errs:
+                            return self._json(400, {"errors": org_errs})
+                    http = cfg.get("policy_http")
+                    try:
+                        cur, _ = policy_mod.load(src, http=http)
+                    except (policy_mod.PolicyError, ValueError):
+                        # with no readable current file there's no roles section to compare against, so a
+                        # lead could drop it and reopen everything: only an admin may replace it
+                        if "edit_access" not in caps:
+                            return self._json(403, {"error": "the current rules can't be read — "
+                                                             "only an admin can replace them"})
+                        cur = {}
+                    except OSError as e:
+                        return self._json(502, {"error": f"could not read the current rules: {e}"})
+                    if (new.get("access") != cur.get("access")
+                            or new.get("monitor") != cur.get("monitor")) and "edit_access" not in caps:
+                        return self._json(403, {"error": "changing roles or monitored repos needs the admin role"})
+                    editor = who["email"] or who["user"] or "dashboard"
+                    try:
+                        res = policy_mod.save(src, new, sha, editor, http=http)
+                    except policy_mod.Conflict as e:
+                        return self._json(409, {"error": str(e)})
+                    except policy_mod.PolicyError as e:
+                        return self._json(400, {"errors": e.errors})
+                    audit = {"audit": "policy_proposed", "user": who["user"], "email": who["email"],
+                             "result": res.get("url") or res.get("sha"),
+                             "at": datetime.now(timezone.utc).isoformat()}
+                    print(json.dumps(audit), flush=True)
+                    return self._json(200, res)
                 return self._json(404, {"error": "not found"})
             except (BrokenPipeError, ConnectionError):
                 return   # client went away mid-request — don't try to write a 500 to a dead socket
@@ -560,6 +663,7 @@ def main(argv=None, app="full"):
         "trust_proxy": os.environ.get("LENSCHECK_TRUST_PROXY") == "1",
         "policy": os.environ.get("LENSCHECK_POLICY", ""),
         "admin_groups": [s.strip() for s in os.environ.get("LENSCHECK_ADMIN_GROUPS", "").split(",") if s.strip()],
+        "allowed_orgs": [s.strip() for s in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if s.strip()],
         "app": app,
         "policy_http": None,
         "policy_ttl": 60,
