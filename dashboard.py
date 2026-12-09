@@ -730,8 +730,13 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "serve":
+        import serve as serve_mod
+        return serve_mod.main(argv[1:], app="dashboard") or 0
     ap = argparse.ArgumentParser(prog="lenscheck dashboard",
-                                 description="Org-wide roll-up for the dashboard.")
+                                 description="Org-wide roll-up for the dashboard. "
+                                             "Subcommands: refresh | digest | poll | serve (dashboard-only web app).")
     sub = ap.add_subparsers(dest="command", required=True)
     r = sub.add_parser("refresh", help="analyze repos and write dashboard.json")
     r.add_argument("repos", nargs="*", help="local repo paths (default: .)")

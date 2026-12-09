@@ -69,7 +69,7 @@ def main():
         print("  serve     Start the Lenscheck web UI")
         print("  invariants Discover baseline invariants from a repository's history")
         print("  digest    Org-wide leadership roll-up from the labels Lenscheck applies to PRs")
-        print("  dashboard Every repo on one page: refresh | digest | poll (then open /dashboard in serve)")
+        print("  dashboard Every repo on one page: refresh | digest | poll | serve (the dashboard-only web app)")
         print("  policy    Branch rules: validate | check (who reviews which PRs, how strict)")
         print("\nRun 'lenscheck <command> --help' for more information on a command.")
         sys.exit(0)

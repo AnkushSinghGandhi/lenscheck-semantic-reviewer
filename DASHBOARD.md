@@ -100,6 +100,39 @@ lenscheck policy check --policy file:lenscheck-policy.json --repo acme/orders --
     policy_token: ${{ secrets.LENSCHECK_POLICY_TOKEN }}  # read access to that repo
 ```
 
+## Who sees what
+
+Sign-in is the SSO proxy's job (it sends `X-Forwarded-User` / `-Email` / `-Groups`). Lenscheck maps
+your groups to five fixed roles and trims the dashboard JSON on the server — the page only ever
+receives what your role may see.
+
+| Role | Sees | Can do |
+|---|---|---|
+| `viewer` | counts and totals | view |
+| `engineer` | endpoint detail and risky endpoints | view, risky, trace |
+| `security` | endpoint detail and per-endpoint PII | view, risky, pii |
+| `lead` | engineer's view | view, risky, trace, propose rules |
+| `admin` | everything | view, risky, trace, pii, propose rules, edit access |
+
+Add an optional top-level `access` section to the policy:
+
+```json
+"access": {"viewer": ["acme"], "engineer": ["acme:backend"], "security": ["acme:security"],
+           "lead": ["acme:tech-leads"], "admin": ["acme:lenscheck-admins"]}
+```
+
+- A role's list holds group names; `"*"` means anyone who got past the proxy.
+- Without the section, today's behaviour stays: everyone may see and trace, and PII is controlled by
+  `LENSCHECK_PII_GROUPS`.
+- `LENSCHECK_ADMIN_GROUPS` and `LENSCHECK_PII_GROUPS` add groups on top of the file (env break-glass).
+- If the policy is set but unreadable, the server fails closed to `viewer` (counts only); the env
+  break-glass still applies.
+- With oauth2-proxy's GitHub provider the groups are the org (`acme`) and `org:team` slugs; give it
+  `--scope="user:email read:org"`.
+
+`lenscheck dashboard serve` runs a dashboard-only web app: every other page and API is a 404. It
+refuses an open bind with no login, so put it behind the SSO proxy or set `LENSCHECK_TOKEN` (or pass
+`--insecure` for a local demo).
 
 ## Running it for a team
 

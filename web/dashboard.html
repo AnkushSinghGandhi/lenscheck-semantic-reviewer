@@ -62,6 +62,7 @@
   .chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;
     border:1px solid var(--line);color:var(--mut);white-space:nowrap}
   .chip.lock{color:var(--high);border-color:color-mix(in srgb,var(--high) 45%,transparent)}
+  .who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 
   main{padding:22px 26px 64px;min-width:0}
   [hidden]{display:none!important}  /* class display rules (.seg, .card…) must not resurrect hidden nodes */
@@ -224,6 +225,7 @@
   <div class="brand"><span aria-hidden="true">🔍</span><span class="g">Lenscheck</span><small>dashboard</small></div>
   <span class="domain" id="orgName">dashboard</span>
   <span class="spacer"></span>
+  <span class="who" id="userChip"></span>
   <button class="btn" id="themeBtn" type="button" aria-label="Toggle theme">☀</button>
 </nav>
 
@@ -605,6 +607,8 @@ let mxKind="all", piiFilter="all";
 let flowKind="all", flowEnt="all", flowQ="";
 let prRepo="all", prSev="all", prCheck="all", prState="open", prQ="";
 const TV={};
+/* older servers/data carry no caps: allow everything as before */
+function can(c){const v=D&&D.viewer;return !v||!Array.isArray(v.caps)||v.caps.includes(c)}
 
 const unitLabel=()=>UNIT==="repo"?"Repositories":"Apps";
 const entityLabel=()=>UNIT==="repo"?"Repository":"App";
@@ -685,6 +689,13 @@ async function load(){
   if(r.status===401){
     showMessage("Add ?token=… to the URL",
       el("p",{class:"note"},"The dashboard data is protected. Append your token to this page's address, then reload."));
+    return;
+  }
+  if(r.status===403){
+    let msg="";
+    try{const j=await r.json();msg=(j&&j.error)||""}catch(e){}
+    showMessage("You're signed in, but have no Lenscheck role",
+      el("p",{class:"note"},(msg||"Access denied.")+" Ask a Lenscheck admin to add your team."));
     return;
   }
   if(r.status===404){showNoData();return}
@@ -833,6 +844,13 @@ function toggleDetail(btn,id){
   row.hidden=open;
 }
 function detailBody(p){
+  if(!can("risky")&&p.review){
+    const box=el("div",{class:"dgrid"});
+    box.append(el("p",{class:"note"},"🔒 Endpoint detail is for engineers and security."));
+    const wrap=el("div",null,box);
+    wrap.append(el("p",null,el("a",{href:p.url,target:"_blank",rel:"noopener"},"Open on GitHub →")));
+    return wrap;
+  }
   const box=el("div",{class:"dgrid"});
   const left=el("div"),right=el("div");
   left.append(el("h3",null,"Semantic changes"));
@@ -1276,7 +1294,7 @@ function renderFlow(){
       tb.append(el("tr",null,
         el("td",null,el("span",{class:"kind"},f.kind||"")),
         cell,writesCell(f),
-        el("td",null,el("a",{class:"btn",href:traceHref(f)},"Trace →"))));
+        el("td",null,can("trace")?el("a",{class:"btn",href:traceHref(f)},"Trace →"):el("span",{class:"rmeta"},"Trace →"))));
     });
     t.append(tb);
     list.append(el("h3",null,name," ",el("span",{class:"rmeta"},String(items.length))));
@@ -1364,6 +1382,7 @@ function renderSettings(){
     ["Sign-in",viewer.sso?"SSO proxy (X-Forwarded-Groups)":"none — anyone who can reach this server"],
     ["API token",viewer.token?"required":"off"],
     ["Personal data detail",groups.length?"only: "+groups.join(", "):"everyone"],
+    ["Your roles",Array.isArray(viewer.roles)&&viewer.roles.length?viewer.roles.join(", "):"—"],
     ["You",viewer.pii?"can see personal-data detail":"🔒 counts only"]]);
   fill("kvGitHub",[
     ["PR feed",settings.prs?"last "+settings.prs+" PRs per repo":"off — add --prs 30 to refresh"],
@@ -1386,6 +1405,30 @@ function populateEntitySelect(){
 function render(){
   document.title="Lenscheck dashboard";
   const org=$("#orgName");if(org)org.textContent=NAME;
+  const chip=$("#userChip");
+  if(chip){
+    chip.textContent="";
+    const viewer=D&&D.viewer||{};
+    const name=viewer.user||viewer.email;
+    if(name){
+      const rs=Array.isArray(viewer.roles)?viewer.roles:[];
+      chip.append(el("span",{class:"chip"},name+(rs.length?" · "+rs.join(" · "):"")));
+      if(viewer.sso)chip.append(el("a",{class:"btn",href:"/oauth2/sign_out"},"Sign out"));
+    }
+  }
+  const flowNav=$('.nav-item[data-s="flow"]');
+  if(flowNav){
+    flowNav.hidden=!can("trace");
+    const grp=flowNav.previousElementSibling;
+    if(grp&&grp.classList.contains("grp")){
+      let sib=grp.nextElementSibling,any=false;
+      while(sib&&!sib.classList.contains("grp")){
+        if(sib.classList.contains("nav-item")&&!sib.hidden)any=true;
+        sib=sib.nextElementSibling;
+      }
+      grp.hidden=!any;
+    }
+  }
   const nav=$("#entNavLbl");if(nav)nav.textContent=unitLabel();
   const wrap=$("#repoFilterWrap");if(wrap)wrap.style.display=UNIT!=="repo"?"none":"flex";
   const rl=$("#repoFilterLbl");if(rl)rl.textContent=entityLabel();
