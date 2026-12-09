@@ -256,6 +256,28 @@ def pr_feed(slug, limit, fetch):
     return out
 
 
+def _ci(path, slug, bot):
+    """How one repo's PRs get reviewed: its lenscheck workflow and/or the poll bot."""
+    workflow = fail_on = None
+    for fp in sorted(glob.glob(os.path.join(path, ".github", "workflows", "*.y*ml"))):
+        try:
+            with open(fp, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+        if re.search(r"uses:\s*\S*lenscheck", text, re.I):
+            workflow = os.path.relpath(fp, path)
+            m = re.search(r"^\s*fail_on:\s*['\"]?([\w-]+)", text, re.M)
+            fail_on = m.group(1) if m else None      # a reusable workflow sets it remotely
+            break
+    b = (bot.get("repos") or {}).get(slug) if slug else None
+    runner = "both" if workflow and b else "actions" if workflow else "bot" if b else None
+    return {"runner": runner, "workflow": workflow,
+            "fail_on": fail_on if workflow else (b.get("fail_on") if b else None),
+            "polled_at": b.get("polled_at") if b else None,
+            "poll_error": b.get("error") if b else None}
+
+
 def _violations(repo):
     """Current invariant violations: STILL-VIOLATING / STILL-OUT rows, summed by count."""
     inv = repo.get("invariants") or {}
@@ -540,6 +562,9 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
         bot = {}
     if not isinstance(bot, dict):
         bot = {}
+    for rec in ok:
+        rec["slug"] = github_slug(rec["path"])
+        rec["ci"] = _ci(rec["path"], rec["slug"], bot)
 
     flows, journeys = [], []
     for rec in ok:
@@ -615,7 +640,7 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
     if prs:
         prs_data = []
         for rec in ok:
-            slug = github_slug(rec["path"])
+            slug = rec["slug"]
             if not slug:
                 rec["prs_error"] = "no GitHub origin"
                 continue
@@ -636,6 +661,8 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
             prs_data.extend({"repo": rec["name"], **p} for p in feed)
         prs_data.sort(key=lambda p: p.get("updated_at") or "", reverse=True)
     data["prs"] = prs_data
+    data["settings"] = {"prs": prs, "github_token": bool(os.environ.get("GITHUB_TOKEN")),
+                        "alert_webhook": bool(alert_webhook)}
 
     data["digest"] = digest_text(data, url)
 

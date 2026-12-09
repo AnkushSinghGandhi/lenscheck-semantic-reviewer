@@ -254,7 +254,9 @@ def make_handler(cfg):
                     can = not groups or bool(have & set(groups))
                     if not can:
                         _restrict_pii(data)
-                    data["viewer"] = {"pii": can, "pii_groups": groups}
+                    data["viewer"] = {"pii": can, "pii_groups": groups,
+                                      "token": bool(cfg.get("token")),
+                                      "sso": bool(cfg.get("trust_proxy"))}
                     return self._json(200, data)
                 if path == "/api/config":
                     return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],

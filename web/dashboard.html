@@ -240,7 +240,7 @@
     <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
-    <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">About this data</span></button>
+    <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">Settings</span></button>
   </nav>
 
   <main id="main">
@@ -450,13 +450,27 @@
       <div class="card" id="howSent"></div>
     </section>
 
-    <!-- ================= ABOUT ================= -->
+    <!-- ================= SETTINGS ================= -->
     <section class="sec" id="s-settings" hidden aria-labelledby="h-settings">
       <div class="head"><div>
-        <h1 id="h-settings">About this data</h1>
-        <p>What produced this dashboard, and how to regenerate it.</p>
+        <h1 id="h-settings">Settings</h1>
+        <p>How each repo is reviewed, who can see what, and whether the data is fresh. Read-only: these live in each repo's workflow file and your worker's flags, so a change goes through code review.</p>
       </div></div>
-      <div id="aboutBody"></div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="ch"><div><h2>Repositories</h2></div></div>
+        <div class="tw"><table class="t" id="setRepos"></table></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="ch"><div><h2>Schedule &amp; runs</h2></div></div><dl class="kv" id="kvRuns"></dl></div>
+        <div class="card"><div class="ch"><div><h2>Access</h2></div></div><dl class="kv" id="kvAccess"></dl></div>
+        <div class="card"><div class="ch"><div><h2>GitHub</h2></div></div><dl class="kv" id="kvGitHub"></dl></div>
+        <div class="card"><div class="ch"><div><h2>Health</h2></div></div><dl class="kv" id="kvHealth"></dl></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="ch"><div><h2>Refresh the data</h2></div></div>
+        <p class="note">Regenerate the file this page reads, then reload:</p>
+        <p><code>lenscheck dashboard refresh . --backfill 12</code></p>
+      </div>
     </section>
   </main>
 </div>
@@ -1284,34 +1298,82 @@ function ago(iso){
 }
 function localTime(iso){const t=Date.parse(iso);return t?new Date(t).toLocaleString():"unknown"}
 function shortSha(s){return s?String(s).slice(0,7):"—"}
-function renderAbout(){
-  const b=$("#aboutBody");b.textContent="";
-  const dl=el("dl",{class:"kv"},
-    el("dt",null,"Generated"),el("dd",null,localTime(D.generated_at)+" ("+ago(D.generated_at)+")"),
-    el("dt",null,"Tool version"),el("dd",null,D.tool_version||"unknown"),
-    el("dt",null,"Unit"),el("dd",null,unitLabel()));
-  b.append(el("div",{class:"card",style:"margin-bottom:14px"},
-    el("div",{class:"ch"},el("div",null,el("h2",null,"Generated data"))),dl));
+function renderSettings(){
+  const repos=D.repos||[];
+  const settings=D.settings||{};
+  const viewer=D.viewer||{};
+  const groups=viewer.pii_groups||[];
+  const okCount=repos.filter(r=>!r.error).length;
 
-  const t=el("table",{class:"t"});
-  t.append(el("thead",null,el("tr",null,["Source","Commit","Dirty","Error"].map(h=>el("th",{scope:"col"},h)))));
-  t.append(el("tbody",null,(D.repos||[]).map(r=>{
-    const parts=[];
-    if(r.flows_error)parts.push("flows: "+r.flows_error);
-    if(r.prs_error)parts.push("PRs: "+r.prs_error);
-    return el("tr",null,
-      el("td",{class:"mono"},r.name),
-      el("td",null,el("code",null,shortSha(r.commit))),
-      el("td",null,r.error?"—":(r.dirty?"dirty":"clean")),
-      el("td",{class:r.error?"bad":"rmeta"},r.error||(parts.length?parts.join(" · "):"—")));
-  })));
-  b.append(el("div",{class:"card",style:"margin-bottom:14px"},
-    el("div",{class:"ch"},el("div",null,el("h2",null,"Sources"))),el("div",{class:"tw"},t)));
+  const t=$("#setRepos");
+  if(t){
+    t.textContent="";
+    t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Commit","Status"]
+      .map(h=>el("th",{scope:"col"},h)))));
+    const tb=el("tbody");
+    repos.forEach(r=>{
+      const ci=r.ci||{};
+      const runner=r.error?el("span",{class:"rmeta"},"—"):ci.runner==="actions"
+        ?el("div",null,el("span",{class:"chip"},"Actions"),
+            ci.workflow?el("div",{class:"rmeta"},String(ci.workflow)):null)
+        :ci.runner==="both"
+        ?el("div",null,el("span",{class:"chip"},"Actions + bot"),
+            el("div",{class:"bad"},"two comments per PR — keep one"))
+        :ci.runner==="bot"
+        ?el("div",null,el("span",{class:"chip"},"Server bot"),
+            ci.polled_at?el("div",{class:"rmeta"},"polled "+ago(ci.polled_at)):null)
+        :el("span",{class:"rmeta"},"Off");
+      const gate=r.error?el("span",{class:"rmeta"},"—")
+        :(ci.runner==="actions"||ci.runner==="both")?(ci.fail_on||"workflow default")
+        :(ci.fail_on||"—");
+      const inv=r.error?el("span",{class:"rmeta"},"—")
+        :r.invariants?String(r.invariants.confirmed)+" confirmed"
+        :"none — run lenscheck invariants";
+      const status=r.error?el("span",{class:"bad"},String(r.error))
+        :(()=>{const parts=[ci.poll_error,r.flows_error,r.prs_error].filter(Boolean);
+          return parts.length?el("span",null,parts.join(" · ")):el("span",null,r.dirty?"dirty":"clean")})();
+      tb.append(el("tr",null,
+        el("td",{class:"mono"},String(r.name||"")),
+        el("td",null,runner),
+        el("td",null,gate),
+        el("td",null,inv),
+        el("td",null,el("code",null,shortSha(r.commit))),
+        el("td",null,status)));
+    });
+    if(!repos.length)tb.append(el("tr",null,el("td",{colspan:"6",class:"note"},"No repositories.")));
+    t.append(tb);
+  }
 
-  b.append(el("div",{class:"card"},
-    el("div",{class:"ch"},el("div",null,el("h2",null,"Refresh the data"))),
-    el("p",{class:"note"},"Regenerate the file this page reads, then reload:"),
-    el("p",null,el("code",null,"lenscheck dashboard refresh . --backfill 12"))));
+  const polls=repos.map(r=>(r.ci&&r.ci.polled_at)||null).filter(Boolean).sort();
+  const lastPoll=polls.length?polls[polls.length-1]:null;
+  const trend=D.trend||[];
+  const ageMs=Date.now()-Date.parse(D.generated_at);
+  const noOrigin=repos.filter(r=>!r.error&&!r.slug).map(r=>r.name);
+
+  function fill(id,rows){
+    const dl=$("#"+id);if(!dl)return;
+    dl.textContent="";
+    rows.forEach(([k,v])=>dl.append(el("dt",null,k),el("dd",null,v)));
+  }
+  fill("kvRuns",[
+    ["Last refresh",localTime(D.generated_at)+" ("+ago(D.generated_at)+")"],
+    ["Last PR poll",lastPoll?ago(lastPoll):"never — run lenscheck dashboard poll"],
+    ["Trend",trend.length?trend.length+" points since "+trend[0].date:"no history yet"],
+    ["Tool version",D.tool_version||"unknown"]]);
+  fill("kvAccess",[
+    ["Sign-in",viewer.sso?"SSO proxy (X-Forwarded-Groups)":"none — anyone who can reach this server"],
+    ["API token",viewer.token?"required":"off"],
+    ["Personal data detail",groups.length?"only: "+groups.join(", "):"everyone"],
+    ["You",viewer.pii?"can see personal-data detail":"🔒 counts only"]]);
+  fill("kvGitHub",[
+    ["PR feed",settings.prs?"last "+settings.prs+" PRs per repo":"off — add --prs 30 to refresh"],
+    ["Token at refresh",settings.github_token?"set":"not set — private repos need GITHUB_TOKEN"],
+    ["Slack alerts",settings.alert_webhook?"on":"off"],
+    ["Repos without a GitHub origin",noOrigin.length?noOrigin.join(", "):"none"]]);
+  fill("kvHealth",[
+    ["Repos analysed",okCount+" of "+repos.length],
+    ["Data age",ago(D.generated_at)+(ageMs>24*3600*1000?" · stale":"")],
+    ["Recent alerts",String((D.alerts||[]).length)]]);
 }
 
 /* ---------------- render ---------------- */
@@ -1329,7 +1391,7 @@ function render(){
   const rl=$("#repoFilterLbl");if(rl)rl.textContent=entityLabel();
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   populateEntitySelect();
-  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderAbout();
+  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
   go(location.hash.slice(1)||"overview");
 }
 

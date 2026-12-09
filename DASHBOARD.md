@@ -40,7 +40,7 @@ one. Past weeks are cached under `snapshots/` and never recomputed.
 | Invariants | each confirmed rule × repo: held, or how many endpoints break it | `.lenscheck/invariants.json` |
 | Flow catalog | every route, task, command and signal; **Trace →** opens `/flow` for it | `flow --catalog` |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
-| About this data | when it was built, which commit of each repo, errors | — |
+| Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
 ## Commands
 
@@ -100,5 +100,5 @@ the server strips the per-endpoint PII detail from the JSON for everyone else; c
 
 `dashboard.json` (schema 1) is plain JSON, safe to read from your own tools: `totals`, `repos[]`
 (counts, apps, risky endpoints, invariants status, errors), `tables[]`, `api_links[]`, `egress[]`,
-`pii[]`, `flows[]`, `journeys[]`, `prs[]` (or `null` when the feed is off, each with its `review`), `trend[]`,
-`digest`, `alerts[]`.
+`pii[]`, `flows[]`, `journeys[]`, `prs[]` (or `null` when the feed is off, each with its `review`),
+`settings`, `trend[]`, `digest`, `alerts[]`.

@@ -261,3 +261,41 @@ def test_poll_records_a_repo_it_could_not_read_and_dry_runs_record_nothing(tmp_p
     assert not (tmp_path / "dry" / "bot-reviews.json").exists()
 
 
+ACTION = "on: pull_request\njobs:\n  r:\n    steps:\n      - uses: acme/lenscheck-semantic-reviewer@v3\n" \
+         "        with:\n          fail_on: violation\n"
+REUSABLE = "on: pull_request\njobs:\n  review:\n    uses: acme/acme-lenscheck-ci/.github/workflows/review.yml@main\n"
+
+
+def test_settings_show_how_each_repo_is_reviewed(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    shop, out = _gh_shop(tmp_path), tmp_path / "out"
+    _write(shop, ".github/workflows/ci.yml", "on: push\njobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n")
+    data = dashboard.refresh([str(shop)], str(out))
+    assert data["repos"][0]["slug"] == "acme/shop"
+    assert data["repos"][0]["ci"] == {"runner": None, "workflow": None, "fail_on": None,
+                                      "polled_at": None, "poll_error": None}
+    assert data["settings"] == {"prs": 0, "github_token": False, "alert_webhook": False}
+
+    _write(shop, ".github/workflows/review.yml", ACTION)
+    ci = dashboard.refresh([str(shop)], str(out))["repos"][0]["ci"]
+    assert (ci["runner"], ci["workflow"], ci["fail_on"]) == ("actions", ".github/workflows/review.yml", "violation")
+
+    (out / "bot-reviews.json").write_text(json.dumps({"reviews": {}, "repos": {
+        "acme/shop": {"polled_at": "2026-12-09T00:00:00Z", "fail_on": "crit", "error": None}}}))
+    ci = dashboard.refresh([str(shop)], str(out))["repos"][0]["ci"]
+    assert ci["runner"] == "both" and ci["polled_at"] == "2026-12-09T00:00:00Z"   # two runners → two comments
+
+    _write(shop, ".github/workflows/review.yml", REUSABLE)     # gate lives in the called workflow
+    ci = dashboard.refresh([str(shop)], str(out))["repos"][0]["ci"]
+    assert (ci["runner"], ci["fail_on"]) == ("both", None)
+
+    os.remove(shop / ".github" / "workflows" / "review.yml")
+    ci = dashboard.refresh([str(shop)], str(out), alert_webhook="https://hooks.example/x")["repos"][0]["ci"]
+    assert (ci["runner"], ci["workflow"], ci["fail_on"]) == ("bot", None, "crit")
+
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    s = dashboard.refresh([str(shop)], str(out), prs=5, fetch=_fetch(),
+                          alert_webhook="https://hooks.example/x")["settings"]
+    assert s == {"prs": 5, "github_token": True, "alert_webhook": True}
+
+
