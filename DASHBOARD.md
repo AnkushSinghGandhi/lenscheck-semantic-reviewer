@@ -58,7 +58,8 @@ lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on v
 - `digest` — print the weekly summary; `--slack` posts it. Schedule it weekly.
 - `poll` — the PR bot for repos **without GitHub Actions**: reviews each new PR push once, posts the
   sticky comment and the `lenscheck:*` label, and sets a `lenscheck` commit status. Require that status
-  in branch protection to block merges. `--dry-run` prints everything and posts nothing.
+  in branch protection to block merges. `--dry-run` prints everything and posts nothing. It also writes
+  `bot-reviews.json` (the per-PR findings the PR feed shows).
 
 Output goes to `--out`, default `$LENSCHECK_DASHBOARD_DIR` or `~/.cache/lenscheck/dashboard`;
 `lenscheck serve` reads the same place.
@@ -99,5 +100,5 @@ the server strips the per-endpoint PII detail from the JSON for everyone else; c
 
 `dashboard.json` (schema 1) is plain JSON, safe to read from your own tools: `totals`, `repos[]`
 (counts, apps, risky endpoints, invariants status, errors), `tables[]`, `api_links[]`, `egress[]`,
-`pii[]`, `flows[]`, `journeys[]`, `prs[]` (or `null` when the feed is off), `trend[]`,
+`pii[]`, `flows[]`, `journeys[]`, `prs[]` (or `null` when the feed is off, each with its `review`), `trend[]`,
 `digest`, `alerts[]`.

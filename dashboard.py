@@ -210,23 +210,26 @@ def github_slug(path):
 
 
 def _gate(slug, sha, fetch):
-    """Lenscheck's gate state for one commit: status API first, else the Actions check-run."""
+    """Lenscheck's gate state for one commit: status API first, else the Actions check-run.
+
+    Returns `(check, runner)`: the state plus who ran it (`bot` for a commit status, `actions` for a
+    check-run), or `(None, None)` when neither is found."""
     data = fetch(f"https://api.github.com/repos/{slug}/commits/{sha}/status")
     for st in data.get("statuses") or []:
         if st.get("context") == "lenscheck":
             state = st.get("state")
             if state == "pending":
-                return "running"
-            return "pass" if state == "success" else "blocked"
+                return "running", "bot"
+            return ("pass" if state == "success" else "blocked"), "bot"
     runs = fetch(f"https://api.github.com/repos/{slug}/commits/{sha}/check-runs?per_page=100")
     for run in runs.get("check_runs") or []:
         if "lenscheck" in (run.get("name") or "").lower():
             if run.get("status") != "completed":
-                return "running"
+                return "running", "actions"
             if run.get("conclusion") in ("success", "neutral", "skipped"):
-                return "pass"
-            return "blocked"
-    return None
+                return "pass", "actions"
+            return "blocked", "actions"
+    return None, None
 
 
 def pr_feed(slug, limit, fetch):
@@ -240,11 +243,14 @@ def pr_feed(slug, limit, fetch):
             if name in labels:
                 sev = SEV_KEY[emoji]
                 break
+        head = p.get("head") or {}
         state = "merged" if p.get("merged_at") else p.get("state")
-        check = _gate(slug, p["head"]["sha"], fetch) if state == "open" else None
+        check, runner = _gate(slug, head.get("sha"), fetch) if state == "open" else (None, None)
         out.append({"number": p.get("number"), "title": p.get("title"),
                     "url": p.get("html_url"), "author": (p.get("user") or {}).get("login"),
-                    "state": state, "sev": sev, "check": check,
+                    "state": state, "sev": sev, "check": check, "runner": runner,
+                    "head": head.get("ref"), "base": (p.get("base") or {}).get("ref"),
+                    "sha": head.get("sha"),
                     "created_at": p.get("created_at"), "updated_at": p.get("updated_at"),
                     "merged_at": p.get("merged_at")})
     return out
@@ -424,6 +430,18 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
             state = json.load(f)
     except (OSError, ValueError):
         state = {}
+    bot_path = os.path.join(out, "bot-reviews.json")
+    try:
+        with open(bot_path, encoding="utf-8") as f:
+            bot = json.load(f)
+    except (OSError, ValueError):
+        bot = {"repos": {}, "reviews": {}}
+    if not isinstance(bot, dict):
+        bot = {"repos": {}, "reviews": {}}
+    bot.setdefault("repos", {})
+    bot.setdefault("reviews", {})
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
     results = []
     for path in specs:
@@ -435,8 +453,11 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
         try:
             prs = fetch(f"https://api.github.com/repos/{slug}/pulls?state=open&per_page=50")
         except Exception as e:
+            bot["repos"][slug] = {"polled_at": now, "fail_on": fail_on,
+                                  "error": f"{type(e).__name__}: {e}"}
             print(f"skip {name}: {type(e).__name__}: {e}", file=sys.stderr)
             continue
+        bot["repos"][slug] = {"polled_at": now, "fail_on": fail_on, "error": None}
         inv = os.path.join(path, ".lenscheck", "invariants.json")
         inv = inv if os.path.exists(inv) else None
         for pr in prs:
@@ -460,9 +481,27 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                 continue
             if not dry:
                 state[key] = sha
+                rc = (res.get("review") or {}).get("changes") or []
+                counts = {k: 0 for k in ("crit", "high", "med", "low")}
+                for c in rc:
+                    sev = SEV_KEY.get(c.get("sev"))
+                    if sev in counts:
+                        counts[sev] += 1
+                bot["reviews"][key] = {
+                    "sha": sha, "reviewed_at": now, "blocked": blocked, "counts": counts,
+                    "changes": [{"sev": SEV_KEY.get(c.get("sev")), "kind": c.get("kind"),
+                                 "route": c.get("route"), "why": c.get("why")} for c in rc[:5]],
+                    "flow": rc[0].get("flow") if rc else None,
+                }
             results.append({"repo": name, "number": number, "sha": sha, "blocked": blocked})
     if not dry:
+        # shortcut: keeps the newest 500 reviews, move to a real store if the feed needs more history
+        if len(bot["reviews"]) > 500:
+            bot["reviews"] = dict(sorted(bot["reviews"].items(),
+                                         key=lambda kv: kv[1].get("reviewed_at") or "",
+                                         reverse=True)[:500])
         _write_json(state_path, state)
+        _write_json(bot_path, bot)
     return results
 
 
@@ -493,6 +532,14 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
 
     ok = [r for r in repos if not r.get("error")]
     unit = "repo" if len(ok) >= 2 else "app"
+
+    try:
+        with open(os.path.join(out, "bot-reviews.json"), encoding="utf-8") as f:
+            bot = json.load(f)
+    except (OSError, ValueError):
+        bot = {}
+    if not isinstance(bot, dict):
+        bot = {}
 
     flows, journeys = [], []
     for rec in ok:
@@ -577,6 +624,15 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
             except Exception as e:
                 rec["prs_error"] = f"{type(e).__name__}: {e}"
                 continue
+            for p in feed:
+                rv = (bot.get("reviews") or {}).get(f"{slug}#{p.get('number')}")
+                if rv and rv.get("sha") == p.get("sha"):
+                    p["review"] = {k: rv.get(k) for k in
+                                   ("reviewed_at", "blocked", "counts", "changes", "flow")}
+                    if p.get("runner") is None:
+                        p["runner"] = "bot"
+                else:
+                    p["review"] = None
             prs_data.extend({"repo": rec["name"], **p} for p in feed)
         prs_data.sort(key=lambda p: p.get("updated_at") or "", reverse=True)
     data["prs"] = prs_data
