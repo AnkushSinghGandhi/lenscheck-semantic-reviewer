@@ -140,10 +140,12 @@ def make_handler(cfg):
 
         def _who(self):
             ident = access_mod.identity(self.headers, cfg.get("trust_proxy"))
-            m = access_mod.mapping(self._access_section(), cfg.get("pii_groups") or [],
+            section = self._access_section()
+            m = access_mod.mapping(section, cfg.get("pii_groups") or [],
                                    cfg.get("admin_groups") or [])
             roles = access_mod.roles(ident["groups"], m)
-            return {**ident, "roles": roles, "caps": access_mod.caps(roles)}
+            return {**ident, "roles": roles,
+                    "caps": access_mod.caps(roles, legacy=section is None)}
 
         def _redirect(self, location):
             try:
@@ -335,6 +337,7 @@ def make_handler(cfg):
                     http = cfg.get("policy_http")
                     out = {"source": src or None, "kind": None, "policy": None, "sha": None,
                            "error": None, "can_edit": False, "can_edit_access": False,
+                           "can_accept": False,
                            "editor": who["email"] or who["user"], "pending": [],
                            "history_url": None, "allowed_orgs": cfg.get("allowed_orgs") or []}
                     if not src:
@@ -342,6 +345,7 @@ def make_handler(cfg):
                         return self._json(200, out)
                     out["can_edit"] = "propose_rules" in caps
                     out["can_edit_access"] = "edit_access" in caps
+                    out["can_accept"] = "accept_findings" in caps
                     try:
                         s = policy_mod.parse_source(src)
                     except Exception as e:
@@ -540,8 +544,8 @@ def make_handler(cfg):
                         return self._json(403, {"error": "missing X-Lenscheck header"})
                     who = self._who()
                     caps = who["caps"]
-                    if "propose_rules" not in caps:
-                        return self._json(403, {"error": "proposing rule changes needs the lead or admin role"})
+                    if not caps:
+                        return self._json(403, {"error": "no Lenscheck role for you here — ask an admin"})
                     src = cfg.get("policy")
                     if not src:
                         return self._json(404, {"error": "no branch rules configured — set LENSCHECK_POLICY"})
@@ -578,10 +582,42 @@ def make_handler(cfg):
                         cur = {}
                     except OSError as e:
                         return self._json(502, {"error": f"could not read the current rules: {e}"})
-                    if (new.get("access") != cur.get("access")
-                            or new.get("monitor") != cur.get("monitor")) and "edit_access" not in caps:
+                    rules = any(new.get(k) != cur.get(k) for k in ("version", "default", "repos"))
+                    admin_part = (new.get("access") != cur.get("access")
+                                  or new.get("monitor") != cur.get("monitor"))
+                    acc_part = new.get("accepted") != cur.get("accepted")
+                    if not (rules or admin_part or acc_part):
+                        rules = True            # an empty edit still needs the rule-proposing role
+                    if rules and "propose_rules" not in caps:
+                        return self._json(403, {"error": "proposing rule changes needs the lead or admin role"})
+                    if admin_part and "edit_access" not in caps:
                         return self._json(403, {"error": "changing roles or monitored repos needs the admin role"})
+                    if acc_part and "accept_findings" not in caps:
+                        return self._json(403, {"error": "accepting findings needs the lead, security or admin role"})
+
                     editor = who["email"] or who["user"] or "dashboard"
+                    today = datetime.now(timezone.utc).date().isoformat()
+                    cur_acc = {}
+                    for e in cur.get("accepted") or []:
+                        if isinstance(e, dict):
+                            cur_acc[(str(e.get("repo", "")).lower(), e.get("rule"), e.get("route"))] = e
+                    for entry in new.get("accepted") or []:
+                        if not isinstance(entry, dict):
+                            continue
+                        key = (str(entry.get("repo", "")).lower(), entry.get("rule"), entry.get("route"))
+                        old = cur_acc.get(key)
+                        if old is None or (old.get("reason"), old.get("until")) != (entry.get("reason"),
+                                                                                    entry.get("until")):
+                            entry["by"], entry["at"] = editor, today
+                        else:
+                            if "by" in old:
+                                entry["by"] = old["by"]
+                            else:
+                                entry.pop("by", None)
+                            if "at" in old:
+                                entry["at"] = old["at"]
+                            else:
+                                entry.pop("at", None)
                     try:
                         res = policy_mod.save(src, new, sha, editor, http=http)
                     except policy_mod.Conflict as e:
@@ -614,6 +650,9 @@ def _restrict_risky(data):
     """Drop per-endpoint review detail; counts and risky_total stay."""
     for r in data.get("repos") or []:
         r["risky"] = []
+        for f in (r.get("invariants") or {}).get("findings") or []:
+            if "routes" in f:
+                f["routes"] = []
     for p in data.get("prs") or []:
         review = p.get("review")
         if isinstance(review, dict):

@@ -116,6 +116,7 @@
   .sev.med{background:color-mix(in srgb,var(--med) 14%,transparent);border-color:color-mix(in srgb,var(--med) 40%,transparent)}
   .sev.low,.st.pass,.st.ok{background:color-mix(in srgb,var(--low) 14%,transparent);border-color:color-mix(in srgb,var(--low) 40%,transparent)}
   .st.adv,.st.none{background:var(--card)}
+  .st+.st{margin-left:6px}
   .counts{display:inline-flex;gap:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
 
   .detail td{background:var(--card)}
@@ -414,6 +415,7 @@
         <div class="ch"><div><h2>Rule status by unit</h2><p class="sub">Default branch state</p></div></div>
         <div class="tw"><table class="t" id="invTable"></table></div>
         <p class="note" id="invNote" hidden>none found</p>
+        <div id="invDetail"></div><div id="invMsg" role="status" aria-live="polite"></div>
       </div>
     </section>
 
@@ -476,6 +478,7 @@
         <div class="card" id="polMonitor"></div>
         <div class="card" id="polRoles"></div>
       </div>
+      <div class="card" id="polAccepted" style="margin-bottom:14px"></div>
       <div class="grid g2">
         <div class="card"><div class="ch"><div><h2>Schedule &amp; runs</h2></div></div><dl class="kv" id="kvRuns"></dl></div>
         <div class="card"><div class="ch"><div><h2>Access</h2></div></div><dl class="kv" id="kvAccess"></dl></div>
@@ -621,6 +624,7 @@ let mxKind="all", piiFilter="all";
 let flowKind="all", flowEnt="all", flowQ="";
 let prRepo="all", prSev="all", prCheck="all", prState="open", prQ="";
 let P=null, EDIT=null, DRAFT=null, MON=null;
+let INVSEL=null;
 const FAIL_LABEL={off:"Off",none:"Comment only",violation:"Block on rule break",crit:"Block on 🔴"};
 const RUNNER_LABEL={actions:"Actions",bot:"Server bot",off:"Off"};
 const POL_PATTERN=/^[A-Za-z0-9._\/*?-]{1,200}$/;
@@ -1181,14 +1185,116 @@ function renderPII(){
 }
 
 /* ---------------- invariants ---------------- */
+const VIOL_KINDS=["NEW VIOLATION","STILL-VIOLATING","WEAKENING","STILL-OUT"];
 function invCell(repoName,stmt){
   const r=OK_REPOS.find(x=>x.name===repoName);
   if(!r||!r.invariants)return el("span",{class:"st none"},"—");
-  const f=(r.invariants.findings||[]).find(x=>x.stmt===stmt);
-  if(!f)return el("span",{class:"st ok"},"ok");
-  if(f.kind==="STILL-VIOLATING"||f.kind==="STILL-OUT"||f.kind==="NEW VIOLATION"||f.kind==="WEAKENING")
-    return el("span",{class:"st new"},"viol:"+(f.count||0));
-  return el("span",{class:"st ok"},"ok");
+  const fs=(r.invariants.findings||[]).filter(x=>x.stmt===stmt);
+  if(!fs.length)return el("span",{class:"st ok"},"ok");
+  const viol=fs.filter(x=>VIOL_KINDS.includes(x.kind)).reduce((a,x)=>a+(x.count||0),0);
+  const acc=fs.filter(x=>x.kind==="ACCEPTED").reduce((a,x)=>a+(x.count||0),0);
+  if(!viol&&!acc)return el("span",{class:"st ok"},"ok");
+  const box=el("span");
+  if(viol)box.append(el("button",{class:"st new",type:"button",
+    "aria-label":"Show the "+viol+" violations of "+stmt+" in "+repoName,
+    onclick:()=>{INVSEL={repo:repoName,stmt};renderInvDetail()}},"viol:"+viol));
+  if(acc)box.append(el("button",{class:"st ok",type:"button",
+    "aria-label":"Show the accepted findings of "+stmt+" in "+repoName,
+    onclick:()=>{INVSEL={repo:repoName,stmt};renderInvDetail()}},"✅ "+acc+" accepted"));
+  return box;
+}
+function canAcceptHere(repo,finding){
+  return !!(P&&P.policy&&P.can_accept&&finding&&finding.id&&repo&&repo.slug);
+}
+function acceptedKey(e,slug,rule,route){
+  return String(e&&e.repo||"").toLowerCase()===String(slug||"").toLowerCase()
+    &&e.rule===rule&&e.route===route;
+}
+function renderInvDetail(){
+  const box=$("#invDetail");if(!box)return;
+  box.textContent="";
+  if(!INVSEL)return;
+  const repoName=INVSEL.repo,stmt=INVSEL.stmt;
+  const repo=OK_REPOS.find(x=>x.name===repoName);
+  const fs=repo&&repo.invariants&&Array.isArray(repo.invariants.findings)
+    ?repo.invariants.findings.filter(x=>x.stmt===stmt):[];
+  box.append(el("h3",null,stmt+" · "+repoName," ",
+    el("button",{class:"btn",type:"button",onclick:()=>{INVSEL=null;renderInvDetail()}},"Close")));
+
+  let formHolder=null;
+  function closeForm(){if(formHolder){formHolder.remove();formHolder=null}}
+  function openAcceptForm(row,f,rt){
+    closeForm();
+    const reason=el("input",{class:"inp",type:"text","aria-label":"Why is this acceptable?",
+      placeholder:"Why is this acceptable?"});
+    const until=el("input",{class:"inp",type:"date","aria-label":"Accepted until"});
+    const save=el("button",{class:"btn pri",type:"button",disabled:true},
+      P&&P.kind==="github"?"Save as PR":"Save");
+    reason.addEventListener("input",()=>{save.disabled=!reason.value.trim()});
+    save.addEventListener("click",()=>{
+      const text=reason.value.trim();if(!text)return;
+      const next=clone(P.policy);
+      next.accepted=(next.accepted||[]).filter(e=>!acceptedKey(e,repo.slug,f.id,rt.route));
+      const entry={repo:repo.slug,rule:f.id,route:rt.route,reason:text};
+      if(until.value)entry.until=until.value;
+      next.accepted.push(entry);
+      savePolicy(next,save,$("#invMsg"));
+    });
+    const cancel=el("button",{class:"btn",type:"button",onclick:()=>{closeForm()}},"Cancel");
+    const form=el("div",{class:"prow"},reason,until,save,cancel);
+    row.after(form);
+    formHolder=form;
+  }
+
+  let hasViolRows=false,acceptButtons=0;
+  fs.filter(f=>VIOL_KINDS.includes(f.kind)).forEach(f=>{
+    const routes=f.routes||[];
+    if((f.count||0)>0&&!routes.length){
+      box.append(el("p",{class:"note"},"🔒 Endpoint detail is for engineers and security."));
+      return;
+    }
+    routes.forEach(rt=>{
+      hasViolRows=true;
+      const row=el("div",{class:"prow"});
+      row.append(el("code",null,rt.route||""),el("span",null,rt.why||""),
+        el("span",{class:"rmeta"},rt.loc||""));
+      if(canAcceptHere(repo,f)){
+        acceptButtons++;
+        row.append(el("button",{class:"btn",type:"button",onclick:()=>openAcceptForm(row,f,rt)},"Accept"));
+      }
+      box.append(row);
+    });
+  });
+
+  fs.filter(f=>f.kind==="ACCEPTED").forEach(f=>{
+    const routes=f.routes||[];
+    if((f.count||0)>0&&!routes.length){
+      box.append(el("p",{class:"note"},"🔒 Endpoint detail is for engineers and security."));
+      return;
+    }
+    routes.forEach(rt=>{
+      const row=el("div",{class:"prow"});
+      row.append(el("code",null,rt.route||""),el("span",{class:"rmeta"},rt.why||""));
+      if(canAcceptHere(repo,f)){
+        const btn=el("button",{class:"btn",type:"button"},"Revoke");
+        btn.addEventListener("click",()=>{
+          const next=clone(P.policy);
+          next.accepted=(next.accepted||[]).filter(e=>!acceptedKey(e,repo.slug,f.id,rt.route));
+          savePolicy(next,btn,$("#invMsg"));
+        });
+        row.append(btn);
+      }
+      box.append(row);
+    });
+  });
+
+  if(hasViolRows&&!acceptButtons){
+    let note="";
+    if(!(P&&P.policy))note="To accept findings, configure a rules file (LENSCHECK_POLICY).";
+    else if(!P.can_accept)note="Only lead, security and admin can accept findings.";
+    else if(!repo||!repo.slug)note="This repo has no GitHub origin, so its findings can't be accepted.";
+    if(note)box.append(el("p",{class:"note"},note));
+  }
 }
 function renderInv(){
   const t=$("#invTable"),note=$("#invNote");
@@ -1347,19 +1453,19 @@ async function loadPolicy(){
     r=await fetch(polUrl());
   }catch(e){
     P={error:String((e&&e.message)||e)};
-    MON=null;renderPolicy();return;
+    MON=null;renderPolicy();renderInv();renderAccepted();return;
   }
   let j=null;
   try{j=await r.json()}catch(e){}
   if(!r.ok)P={error:(j&&j.error)||("HTTP "+r.status)};
   else P=j;
   MON=(P&&P.policy&&Array.isArray(P.policy.monitor))?clone(P.policy.monitor):null;
-  renderPolicy();
+  renderPolicy();renderInv();renderAccepted();
 }
 
-async function savePolicy(next,btn){
+async function savePolicy(next,btn,msgEl){
   if(btn)btn.disabled=true;
-  const msg=$("#polMsg");
+  const msg=msgEl||$("#polMsg");
   if(msg)msg.textContent="";
   let r=null;
   try{
@@ -1665,6 +1771,53 @@ function renderPolicy(){
       roles.append(el("p",{class:"note"},"Only admins change roles."));
     }
   }
+  renderAccepted();
+}
+
+function renderAccepted(){
+  const box=$("#polAccepted");if(!box)return;
+  box.textContent="";
+  box.append(el("h2",null,"Accepted findings"));
+  box.append(el("p",{class:"note"},
+    "Findings someone accepted, with why. They don't count as violations until their date passes."));
+  const pol=P&&P.policy;
+  if(!pol){box.append(el("p",{class:"note"},"Needs the rules file."));return}
+  const entries=pol.accepted||[];
+  if(!entries.length){box.append(el("p",{class:"note"},"Nothing accepted."));return}
+  const today=new Date().toISOString().slice(0,10);
+  const t=el("table",{class:"t"});
+  t.append(el("thead",null,el("tr",null,["Repo","Rule","Route","Reason","By","Until",""]
+    .map(h=>el("th",{scope:"col"},h)))));
+  const tb=el("tbody");
+  entries.forEach(e=>{
+    let untilCell;
+    if(e.until){
+      untilCell=el("span",null,e.until);
+      if(String(e.until)<today)untilCell.append(el("span",{class:"bad"}," expired — counts again"));
+    }else{
+      untilCell=el("span",null,"—");
+    }
+    const last=el("td");
+    if(P.can_accept){
+      const btn=el("button",{class:"btn",type:"button","aria-label":"Revoke "+(e.route||"")},"Revoke");
+      btn.addEventListener("click",()=>{
+        const next=clone(P.policy);
+        next.accepted=(next.accepted||[]).filter(x=>!acceptedKey(x,e.repo,e.rule,e.route));
+        savePolicy(next,btn,$("#polMsg"));
+      });
+      last.append(btn);
+    }
+    tb.append(el("tr",null,
+      el("td",{class:"mono"},e.repo||""),
+      el("td",null,e.rule||""),
+      el("td",null,el("code",null,e.route||"")),
+      el("td",null,e.reason||""),
+      el("td",null,e.by||""),
+      el("td",null,untilCell),
+      last));
+  });
+  t.append(tb);
+  box.append(el("div",{class:"tw"},t));
 }
 
 function renderSettings(){

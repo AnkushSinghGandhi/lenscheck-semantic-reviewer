@@ -143,6 +143,7 @@ Settings has three editors, all reading and writing the policy file through `GET
 | Branch rules: runner, ordered branch rules, "Test a branch" | `lead`, `admin` |
 | Monitored repos: the optional top-level `"monitor": ["owner/name", …]` list | `admin` |
 | Roles: the groups in each role | `admin` |
+| Accepted findings: Invariants → `viol:N` → **Accept** / **Revoke** ([details](RULES.md#accepting-a-finding)) | `lead`, `security`, `admin` |
 
 - With a `github:` source, **Save opens a pull request** on the policy file; it applies once merged (the
   bot on its next poll, Actions on the next push). With a `file:` source it saves the file directly.

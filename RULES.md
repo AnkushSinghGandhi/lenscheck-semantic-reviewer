@@ -80,7 +80,7 @@ its data has a new owner.
 
 **How to fix:** add authentication (a login decorator, an authenticated permission class) to the
 endpoint. If the endpoint must be public (a signup form, a webhook), verify the caller another way
-(a signature, a captcha) and keep it as a confirmed baseline exception with a reason.
+(a signature, a captcha) and [accept the finding](#accepting-a-finding) with that reason.
 
 ### pii-egress-authed
 
@@ -110,8 +110,8 @@ group of 4 or more) is authenticated, as it has been in the repo's history.
 
 **Why it matters:** one open endpoint in an otherwise authenticated area is usually an oversight.
 
-**How to fix:** add the authentication the rest of the group uses, or confirm the endpoint as a
-baseline exception with a reason.
+**How to fix:** add the authentication the rest of the group uses, or
+[accept the finding](#accepting-a-finding) with a reason.
 
 ---
 
@@ -146,4 +146,24 @@ it's unexpected.
   `external/cwe/cwe-<n>` tags.
 - **SonarQube:** run `lenscheck review … --sarif lenscheck.sarif` before the scanner and set
   `sonar.sarifReportPaths=lenscheck.sarif`. SonarQube can't mark imported issues as false positives,
-  so accept them in Lenscheck (a baseline exception) instead.
+  so accept them in Lenscheck instead (below).
+
+## Accepting a finding
+
+When an invariant violation is intended (a public signup form, a signed webhook) or wrong, accept it instead
+of living with a red check. From the dashboard: Invariants → click a `viol:N` cell → **Accept** on the route,
+with a reason (required) and, optionally, an "accepted until" date. It lands in the policy file's `accepted`
+list (a pull request for a GitHub rules file):
+
+```json
+"accepted": [{"repo": "acme/shop", "rule": "auth-before-write", "route": "api/signup/",
+              "reason": "public signup, rate-limited at the proxy", "by": "ana@acme.dev",
+              "at": "2026-12-09", "until": "2027-03-31"}]
+```
+
+- An accepted finding doesn't count as a violation and doesn't block (`--fail-on violation`); `--fail-on crit`
+  still blocks a PR's own 🔴 changes. It stays visible as `✅ ACCEPTED` with its reason in the PR comment and
+  on the dashboard, and the dashboard's open-write count drops.
+- In SARIF it keeps its identity (`inv::<id>::<route>`) and is marked suppressed with the reason as justification.
+- After `until` it counts again on its own. **Revoke** (Invariants or Settings → Accepted findings) removes it.
+- Lead, security and admin may accept. The server records who and when (`by`, `at`); the page can't set them.

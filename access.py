@@ -38,6 +38,10 @@ def roles(groups, m):
     return [r for r in ROLES if any(g == "*" or g in groups for g in m.get(r) or [])]
 
 
-def caps(roles):
-    """The union of the capabilities of `roles`, sorted."""
-    return sorted({c for r in roles for c in CAPS.get(r, ())})
+def caps(roles, legacy=False):
+    """The union of the capabilities of `roles`, sorted. Without a roles section only a break-glass
+    admin may propose, edit access or accept findings."""
+    out = {c for r in roles for c in CAPS.get(r, ())}
+    if legacy and "admin" not in roles:
+        out -= {"propose_rules", "edit_access", "accept_findings"}
+    return sorted(out)

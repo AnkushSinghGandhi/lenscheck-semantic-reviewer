@@ -344,8 +344,8 @@ lenscheck review . --sarif lenscheck.sarif        # before the scanner
 sonar-scanner -Dsonar.sarifReportPaths=lenscheck.sarif
 ```
 
-SonarQube can't mark imported issues as false positives, so accept those in Lenscheck (a baseline
-exception) instead. Each invariant alert keeps one identity (`inv::<id>::<route>`), so it stays the same
+SonarQube can't mark imported issues as false positives, so accept those in Lenscheck instead
+([accepting a finding](RULES.md#accepting-a-finding)). Each invariant alert keeps one identity (`inv::<id>::<route>`), so it stays the same
 alert in code scanning when it goes from new to pre-existing.
 
 ---
