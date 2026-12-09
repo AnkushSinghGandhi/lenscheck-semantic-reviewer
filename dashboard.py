@@ -25,6 +25,7 @@ import flow
 import gitutil
 import invariants
 import map_repo
+import policy as policy_mod
 import provenance
 from ci import post_review
 from diff_pr import CRIT, HIGH, MED, LOW
@@ -415,6 +416,17 @@ def gate(res, fail_on):
     return violations
 
 
+def _set_status(slug, sha, state, desc, dry):
+    """Set the `lenscheck` commit status (print only in a dry run)."""
+    if dry:
+        print(f"[dry-run] status repos/{slug}/statuses/{sha}: {state} (Lenscheck: {desc})")
+        return
+    r = post_review.gh_api([f"repos/{slug}/statuses/{sha}", "-f", f"state={state}",
+                            "-f", "context=lenscheck", "-f", f"description=Lenscheck: {desc}"])
+    if r.returncode != 0:            # surface it, so poll retries this head instead of marking it done
+        raise RuntimeError(f"setting the lenscheck status failed: {r.stderr.strip()[-200:]}")
+
+
 def _post_github(slug, number, sha, res, blocked, dry):
     """Post the sticky review + label and set the `lenscheck` commit status."""
     fd, path = tempfile.mkstemp(prefix="lenscheck-review-", suffix=".md")
@@ -430,21 +442,17 @@ def _post_github(slug, number, sha, res, blocked, dry):
     post_review.post_label(slug, number, res.get("review") or {}, dry)
     state = "failure" if blocked else "success"
     desc = "blocked" if blocked else "passed"
-    if dry:
-        print(f"[dry-run] status repos/{slug}/statuses/{sha}: {state} (Lenscheck: {desc})")
-        return
-    r = post_review.gh_api([f"repos/{slug}/statuses/{sha}", "-f", f"state={state}",
-                            "-f", "context=lenscheck", "-f", f"description=Lenscheck: {desc}"])
-    if r.returncode != 0:            # surface it, so poll retries this head instead of marking it done
-        raise RuntimeError(f"setting the lenscheck status failed: {r.stderr.strip()[-200:]}")
+    _set_status(slug, sha, state, desc, dry)
 
 
-def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fetch=None):
+def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fetch=None,
+         policy=None, status=None):
     """Review each new open-PR head once; post the review and record the sha in `bot-state.json`."""
     if review is None:
         import diff_pr
         review = diff_pr.run_review
     post = post or _post_github
+    status = status or _set_status
     fetch = fetch or digest.github_get
     state_path = os.path.join(out, "bot-state.json")
     try:
@@ -464,6 +472,24 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
     bot.setdefault("reviews", {})
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    pol = None
+    if policy:
+        lg = os.path.join(out, "policy.last-good.json")
+        try:
+            pol, _ = policy_mod.load(policy)
+            bot["policy_error"] = None
+            if not dry:
+                _write_json(lg, pol)
+        except Exception as e:
+            bot["policy_error"] = f"{type(e).__name__}: {e}"
+            print(f"warning: policy {policy} unreadable: {type(e).__name__}: {e}", file=sys.stderr)
+            try:
+                with open(lg, encoding="utf-8") as f:
+                    candidate = json.load(f)
+                if policy_mod.validate(candidate) == []:
+                    pol = candidate
+            except (OSError, ValueError):
+                pol = None
 
     results = []
     for path in specs:
@@ -471,6 +497,9 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
         slug = github_slug(path)
         if not slug:
             print(f"skip {name}: no GitHub origin", file=sys.stderr)
+            continue
+        if pol and policy_mod.resolve(pol, slug, None)["runner"] != "bot":
+            bot["repos"].pop(slug, None)          # Actions (or nobody) owns it now: not a bot repo
             continue
         try:
             prs = fetch(f"https://api.github.com/repos/{slug}/pulls?state=open&per_page=50")
@@ -487,22 +516,36 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                 continue
             number = pr.get("number")
             sha = (pr.get("head") or {}).get("sha")
+            base = (pr.get("base") or {}).get("ref")
             key = f"{slug}#{number}"
-            if state.get(key) == sha:
+            eff = policy_mod.resolve(pol, slug, base)["fail_on"] if pol else fail_on
+            mark = f"{sha}|{base}|{eff}"
+            if state.get(key) == mark:
+                continue
+            if eff == "off":
+                try:
+                    status(slug, sha, "success", f"off for {base}", dry)
+                except Exception as e:
+                    print(f"warning: status for {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
+                    continue
+                if not dry:
+                    state[key] = mark
+                results.append({"repo": name, "number": number, "sha": sha,
+                                "blocked": False, "off": True})
                 continue
             try:
                 res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv)
             except Exception as e:
                 print(f"warning: review of {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
                 continue
-            blocked = gate(res, fail_on)
+            blocked = gate(res, eff)
             try:
                 post(slug, number, sha, res, blocked, dry)
             except Exception as e:           # not recorded → retried next poll; other PRs still go out
                 print(f"warning: posting {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
                 continue
             if not dry:
-                state[key] = sha
+                state[key] = mark
                 rc = (res.get("review") or {}).get("changes") or []
                 counts = {k: 0 for k in ("crit", "high", "med", "low")}
                 for c in rc:
@@ -717,6 +760,8 @@ def main(argv=None):
     pb.add_argument("--out", default=default_out(), help="output directory")
     pb.add_argument("--fail-on", choices=["violation", "crit", "none"], default="violation",
                     help="what blocks the PR (default: violation)")
+    pb.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
+                    help="branch rules source: file:PATH or github:OWNER/REPO/PATH@REF")
     pb.add_argument("--dry-run", action="store_true", help="print instead of posting")
 
     args = ap.parse_args(argv)
@@ -741,7 +786,7 @@ def main(argv=None):
             specs += digest._read_repo_list(args.repos_file)
         if not specs:
             specs = ["."]
-        results = poll(specs, args.out, fail_on=args.fail_on, dry=args.dry_run)
+        results = poll(specs, args.out, fail_on=args.fail_on, dry=args.dry_run, policy=args.policy)
         slugs = {os.path.basename(os.path.abspath(s)): github_slug(s) for s in specs}
         for res in results:
             slug = slugs.get(res["repo"]) or res["repo"]

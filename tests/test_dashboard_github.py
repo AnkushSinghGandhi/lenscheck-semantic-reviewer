@@ -299,3 +299,58 @@ def test_settings_show_how_each_repo_is_reviewed(tmp_path, monkeypatch):
     assert s == {"prs": 5, "github_token": True, "alert_webhook": True}
 
 
+def _policy_file(path, rules, runner="bot"):
+    path.write_text(json.dumps({"version": 1,
+                                "default": {"runner": "actions", "rules": [{"base": "*", "fail_on": "none"}]},
+                                "repos": {"acme/shop": {"runner": runner, "rules": rules}}}))
+    return f"file:{path}"
+
+
+def test_poll_follows_the_branch_rules(tmp_path):
+    shop, out = _gh_shop(tmp_path), str(tmp_path / "out")
+    reviews, posts, statuses = [], [], []
+
+    def review(url, pr=None, invariants_path=None):
+        reviews.append(pr)
+        return _reviewer(url, pr, invariants_path)
+    kw = dict(review=review, post=lambda slug, n, sha, res, blocked, dry: posts.append((n, blocked)),
+              status=lambda slug, sha, state, desc, dry: statuses.append((sha, state, desc)), fetch=_fetch())
+
+    off = _policy_file(tmp_path / "p1.json", [{"base": "base_feat", "fail_on": "violation"},
+                                              {"base": "*", "fail_on": "off"}])
+    res = dashboard.poll([str(shop)], out, policy=off, **kw)          # PR #7 targets main → off
+    assert reviews == [] and posts == [] and statuses == [("aaa", "success", "off for main")]
+    assert res[0]["off"] is True and res[0]["blocked"] is False
+    dashboard.poll([str(shop)], out, policy=off, **kw)
+    assert len(statuses) == 1                                         # recorded: no status spam every poll
+
+    crit = _policy_file(tmp_path / "p2.json", [{"base": "main", "fail_on": "crit"}, {"base": "*", "fail_on": "off"}])
+    dashboard.poll([str(shop)], out, policy=crit, **kw)               # the rule changed → reviewed now
+    assert reviews == [7] and posts == [(7, True)]                    # CHANGES has a 🔴, crit blocks it
+
+    actions = _policy_file(tmp_path / "p3.json", [{"base": "*", "fail_on": "violation"}], runner="actions")
+    assert dashboard.poll([str(shop)], str(tmp_path / "o2"), policy=actions, **kw) == []
+    assert reviews == [7]                                             # Actions owns the repo → the bot stays out
+    assert "acme/shop" not in json.loads((tmp_path / "o2" / "bot-reviews.json").read_text())["repos"]
+
+
+def test_poll_keeps_the_last_good_policy_when_the_file_breaks(tmp_path):
+    shop, out = _gh_shop(tmp_path), tmp_path / "out"
+    p = tmp_path / "p.json"
+    src = _policy_file(p, [{"base": "*", "fail_on": "off"}])
+    reviewed = []
+
+    def review(*a, **k):
+        reviewed.append(1)
+        return _reviewer(*a, **k)
+    kw = dict(review=review, post=lambda *a: None, status=lambda *a: None, fetch=_fetch())
+
+    dashboard.poll([str(shop)], str(out), policy=src, **kw)
+    assert (out / "policy.last-good.json").exists() and reviewed == []
+    p.write_text("{broken")
+    dashboard.poll([str(shop)], str(out), policy=src, **kw)
+    assert reviewed == []                                             # still off, from the last good copy
+    assert json.loads((out / "bot-reviews.json").read_text())["policy_error"]
+
+    dashboard.poll([str(shop)], str(tmp_path / "fresh"), policy=src, fail_on="violation", **kw)
+    assert reviewed == [1]                                            # no good copy yet → the old --fail-on behaviour
