@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 
 FAIL_ON = ("off", "none", "violation", "crit")
 RUNNERS = ("actions", "bot", "off")
+ROLES = ("viewer", "engineer", "security", "lead", "admin")
 MAX_BYTES = 64 * 1024
 BRANCH_PREFIX = "lenscheck-policy/"
 API = "https://api.github.com/"
@@ -87,7 +88,7 @@ def validate(pol):
     if pol.get("version") != 1:
         errors.append("version: must be 1")
     for k in pol:
-        if k not in ("version", "default", "repos"):
+        if k not in ("version", "default", "repos", "access"):
             errors.append(f"policy: unknown key '{k}'")
     default = pol.get("default")
     if not isinstance(default, dict):
@@ -109,6 +110,23 @@ def validate(pol):
                 continue
             seen.add(low)
             _check_entry(f"repos.{key}", entry, errors)
+    if "access" in pol:
+        access = pol["access"]
+        if not isinstance(access, dict):
+            errors.append("access: must be an object")
+        else:
+            for k, val in access.items():
+                if k not in ROLES:
+                    errors.append(f"access: unknown role '{k}'")
+                    continue
+                if not isinstance(val, list):
+                    errors.append(f"access.{k}: must be a list of group names")
+                    continue
+                for i, g in enumerate(val):
+                    if (not isinstance(g, str) or not 0 < len(g) <= 200 or g != g.strip()
+                            or "," in g or any(ord(c) < 32 for c in g)):
+                        errors.append(f"access.{k}[{i}]: group must be 1-200 characters, "
+                                      "no commas or surrounding spaces")
     return errors
 
 
