@@ -229,6 +229,8 @@
 <nav class="top">
   <div class="brand"><span aria-hidden="true">🔍</span><span class="g">Lenscheck</span><small>dashboard</small></div>
   <span class="domain" id="orgName">dashboard</span>
+  <span id="crumb" hidden></span>
+  <select id="scopeSel" class="inp" aria-label="Repository" hidden></select>
   <span class="spacer"></span>
   <span class="who" id="userChip"></span>
   <button class="btn" id="themeBtn" type="button" aria-label="Toggle theme">☀</button>
@@ -266,10 +268,6 @@
           <button type="button" data-v="7" aria-pressed="false">7 days</button>
           <button type="button" data-v="30" aria-pressed="true">30 days</button>
           <button type="button" data-v="90" aria-pressed="false">90 days</button>
-        </div>
-        <div id="repoFilterWrap" style="display:flex;align-items:center;gap:10px">
-          <span class="fl" id="repoFilterLbl">Repository</span>
-          <select id="repoSel" aria-label="Entity"></select>
         </div>
       </div>
 
@@ -356,6 +354,9 @@
         <h1 id="reposTitle">Repositories</h1>
         <p>Every monitored unit the engine mapped. Open one in <code>lenscheck serve</code> for its full review.</p>
       </div></div>
+      <div class="filters" role="group" aria-label="Repository filters">
+        <input class="inp" id="repoQ" type="search" placeholder="Search by name" aria-label="Search repositories">
+      </div>
       <div class="cards" id="repoCards"></div>
     </section>
 
@@ -371,13 +372,16 @@
           <button type="button" data-v="multi" aria-pressed="false">🔴 Multi-writer</button>
           <button type="button" data-v="pc" aria-pressed="false">🟡 Producer → consumer</button>
         </div>
+        <input class="inp" id="tableQ" type="search" placeholder="Search table or unit" aria-label="Search shared tables">
         <div class="legend" aria-label="Legend">
           <span><span class="sw" style="background:var(--write)"></span>W writes</span>
           <span><span class="sw" style="background:var(--read)"></span>R reads</span>
           <span>· not touched</span>
         </div>
       </div>
+      <div id="sharedScopeNote"></div>
       <div class="card"><div class="tw"><table class="mx" id="matrix"></table></div><p class="note" id="moreTables" hidden></p></div>
+      <p class="note" id="tableNoMatch" hidden>No matches.</p>
 
       <div class="card" style="margin-top:14px">
         <div class="ch"><div><h2>Egress destinations</h2><p class="sub">External destinations data or calls leave through</p></div></div>
@@ -401,8 +405,10 @@
           <button type="button" data-v="all" aria-pressed="true">All</button>
           <button type="button" data-v="open" aria-pressed="false">❌ Open only</button>
         </div>
+        <input class="inp" id="piiQ" type="search" placeholder="Search route, handler, app, repo or table" aria-label="Search PII inventory">
       </div>
       <div id="piiBody"></div>
+      <p class="note" id="piiNoMatch" hidden>No matches.</p>
     </section>
 
     <!-- ================= INVARIANTS ================= -->
@@ -411,9 +417,13 @@
         <h1 id="h-inv">Invariants</h1>
         <p>Confirmed rules applied to each unit. Debt that existed at bootstrap is grandfathered, so only new breaks fire.</p>
       </div></div>
+      <div class="filters" role="group" aria-label="Invariant filters">
+        <input class="inp" id="invQ" type="search" placeholder="Search rule" aria-label="Search invariants">
+      </div>
       <div class="card">
         <div class="ch"><div><h2>Rule status by unit</h2><p class="sub">Default branch state</p></div></div>
         <div class="tw"><table class="t" id="invTable"></table></div>
+        <p class="note" id="invNoMatch" hidden>No matches.</p>
         <p class="note" id="invNote" hidden>none found</p>
         <div id="invDetail"></div><div id="invMsg" role="status" aria-live="polite"></div>
       </div>
@@ -466,7 +476,9 @@
       </div></div>
       <div class="card" style="margin-bottom:14px">
         <div class="ch"><div><h2>Repositories</h2></div></div>
+        <div class="prow"><input class="inp" id="setRepoQ" type="search" placeholder="Search repos" aria-label="Search repositories"></div>
         <div class="tw"><table class="t" id="setRepos"></table></div>
+        <p class="note" id="setRepoNoMatch" hidden>No matches.</p>
       </div>
       <div class="card" style="margin-bottom:14px">
         <div class="ch"><div><h2>Branch rules</h2><p class="sub" id="polSub"></p></div></div>
@@ -475,10 +487,19 @@
         <div id="polMsg" role="status" aria-live="polite"></div>
       </div>
       <div class="grid g2" style="margin-bottom:14px">
-        <div class="card" id="polMonitor"></div>
+        <div class="card" id="polMonitor">
+          <h2>Monitored repos</h2>
+          <input class="inp" id="monQ" type="search" placeholder="Search repos" aria-label="Search monitored repos">
+          <div id="monBody"></div>
+        </div>
         <div class="card" id="polRoles"></div>
       </div>
-      <div class="card" id="polAccepted" style="margin-bottom:14px"></div>
+      <div class="card" id="polAccepted" style="margin-bottom:14px">
+        <h2>Accepted findings</h2>
+        <p class="note">Findings someone accepted, with why. They don't count as violations until their date passes.</p>
+        <input class="inp" id="accQ" type="search" placeholder="Search repo, rule, route or reason" aria-label="Search accepted findings">
+        <div id="accBody"></div>
+      </div>
       <div class="grid g2">
         <div class="card"><div class="ch"><div><h2>Schedule &amp; runs</h2></div></div><dl class="kv" id="kvRuns"></dl></div>
         <div class="card"><div class="ch"><div><h2>Access</h2></div></div><dl class="kv" id="kvAccess"></dl></div>
@@ -618,6 +639,7 @@ const SEV={crit:{i:"🔴",l:"Critical"},high:{i:"🟠",l:"High"},med:{i:"🟡",l
 const sevBadge=s=>SEV[s]?el("span",{class:"sev "+s},SEV[s].i+" "+SEV[s].l):el("span",{class:"chip"},String(s||""));
 
 let D=null;
+let RAW=null, SCOPE="all";
 let UNIT="app", NAME="dashboard", TOTALS={}, ENT=[], DATES=[], OK_REPOS=[], TABLES=[], EGRESS=[], PII=[], LINKS=[], INVROWS=[], INVCOLS=[];
 const state={range:30,repo:"all",section:"overview"};
 let mxKind="all", piiFilter="all";
@@ -688,6 +710,42 @@ function buildInv(){
   INVROWS=Object.keys(seen);
 }
 
+/* The full response stays in RAW; D is the view. A picked repo becomes a synthetic
+   single-repo dataset so the existing "unit == app" path renders it. */
+function scopedData(raw, name){
+  if(!raw||raw.unit!=="repo")return raw;
+  const rec=(raw.repos||[]).find(r=>r&&r.name===name&&!r.error);
+  if(!rec)return raw;
+  const c=rec.counts||{};
+  return Object.assign({}, raw, {
+    unit:"app",
+    name:name,
+    repos:[rec],
+    totals:{repos:1,endpoints:rec.total||0,crit:c.crit||0,high:c.high||0,med:c.med||0,low:c.low||0,
+      open_writes:rec.open_writes||0,pii:rec.pii_count||0},
+    tables:rec.app_tables||[],
+    api_links:[],
+    task_links:[],
+    egress:(raw.egress||[]).filter(e=>(e.repos||[]).includes(name)),
+    pii:(raw.pii||[]).filter(x=>x.repo===name),
+    flows:(raw.flows||[]).filter(x=>x.repo===name),
+    journeys:(raw.journeys||[]).filter(x=>x.repo===name),
+    prs:raw.prs==null?raw.prs:raw.prs.filter(p=>p.repo===name),
+    trend:(raw.trend||[]).map(p=>{
+      const r=p.repos&&p.repos[name];
+      return {date:p.date,totals:r?Object.assign({},r):{},repos:r?{[name]:r}:{}};
+    })
+  });
+}
+function matchQ(q, ...parts){
+  const s=String(q==null?"":q).trim().toLowerCase();
+  if(!s)return true;
+  const hay=[];
+  const push=v=>{if(v==null)return;if(Array.isArray(v))v.forEach(push);else hay.push(String(v).toLowerCase())};
+  parts.forEach(push);
+  return hay.join(" ").includes(s);
+}
+
 /* ---------------- loading states ---------------- */
 function showMessage(title,...lines){
   const main=$("#main");if(!main)return;
@@ -732,12 +790,52 @@ async function load(){
     showMessage("Could not load dashboard data",el("p",{class:"note"},"HTTP "+r.status));
     return;
   }
-  try{D=await r.json()}catch(e){
+  try{RAW=await r.json()}catch(e){
     showMessage("Could not read dashboard data",el("p",{class:"note"},String((e&&e.message)||e)));
     return;
   }
+  SCOPE=new URLSearchParams(location.search).get("repo")||"all";
+  applyScope();
+}
+
+function applyScope(){
+  D=SCOPE==="all"?RAW:scopedData(RAW,SCOPE);
+  if(SCOPE!=="all"&&D===RAW)SCOPE="all";
   adapt(D);
   render();
+  renderScopeBar();
+}
+
+function setScope(name){
+  SCOPE=name||"all";
+  const rq=$("#repoQ");if(rq)rq.value="";
+  const params=new URLSearchParams(location.search);
+  if(SCOPE==="all")params.delete("repo");else params.set("repo",SCOPE);
+  const qs=params.toString();
+  history.replaceState(null,"",location.pathname+(qs?"?"+qs:"")+location.hash);
+  applyScope();
+}
+
+function renderScopeBar(){
+  const sel=$("#scopeSel"),crumb=$("#crumb");
+  const on=!!(RAW&&RAW.unit==="repo");
+  if(sel)sel.hidden=!on;
+  if(crumb)crumb.hidden=!on;
+  if(!on){if(sel)sel.textContent="";if(crumb)crumb.textContent="";return}
+  if(crumb){
+    crumb.textContent="";
+    if(SCOPE==="all")crumb.append(document.createTextNode("All repos"));
+    else{
+      crumb.append(el("button",{class:"btn",type:"button",onclick:()=>setScope("all")},"All repos"));
+      crumb.append(document.createTextNode(" › "+SCOPE));
+    }
+  }
+  if(sel){
+    sel.textContent="";
+    sel.append(el("option",{value:"all"},"All repos"));
+    (RAW.repos||[]).filter(r=>r&&!r.error).map(r=>r.name).sort().forEach(n=>sel.append(el("option",{value:n},n)));
+    sel.value=SCOPE;
+  }
 }
 
 /* ---------------- overview ---------------- */
@@ -1032,14 +1130,15 @@ function renderDigestLines(text){
 }
 /* ---------------- digest & alerts ---------------- */
 function renderAlerts(){
+  const R=RAW||D;
   const db=$("#digestBody");if(db)db.textContent="";
   if(db){
-    if(D&&D.digest){
+    if(R&&R.digest){
       db.append(el("div",{class:"slack"},
         el("div",{class:"av"},"🔍"),
         el("div",null,
           el("div",{class:"hd"},el("b",null,"Lenscheck"),el("span",{class:"app"},"APP")),
-          renderDigestLines(D.digest))));
+          renderDigestLines(R.digest))));
     }else{
       db.append(el("p",{class:"note"},"Run lenscheck dashboard refresh to build the digest."));
     }
@@ -1047,7 +1146,7 @@ function renderAlerts(){
   const af=$("#alertsFeed");
   if(af){
     af.textContent="";
-    const list=(D&&Array.isArray(D.alerts))?D.alerts.slice(0,20):[];
+    const list=(R&&Array.isArray(R.alerts))?R.alerts.slice(0,20):[];
     list.forEach(a=>af.append(el("li",null,
       el("span",{class:"fi"},"🚨"),
       el("div",{class:"fb"},
@@ -1071,7 +1170,8 @@ function renderAlerts(){
 function renderRepos(){
   const title=$("#reposTitle");if(title)title.textContent=unitLabel();
   const box=$("#repoCards");box.textContent="";
-  ENT.slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
+  const q=$("#repoQ")?$("#repoQ").value:"";
+  ENT.filter(e=>matchQ(q,e.id)).slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
     box.append(el("div",{class:"card rc"},
       el("div",{class:"top"},
         el("div",null,el("div",{class:"rname mono"},e.id),el("div",{class:"rmeta"},e.endpoints.toLocaleString()+" endpoints")),
@@ -1083,7 +1183,9 @@ function renderRepos(){
       el("div",{class:"meta"},
         el("span",{class:"chip"},"Open writes: "+e.open),
         el("span",{class:"chip"},"PII: "+e.pii),
-        UNIT==="repo"?el("span",{class:"chip"},e.inv?"✓ Invariants bootstrapped":"— No invariants yet"):null)));
+        UNIT==="repo"?el("span",{class:"chip"},e.inv?"✓ Invariants bootstrapped":"— No invariants yet"):null),
+      UNIT==="repo"?el("div",{class:"acts"},
+        el("button",{class:"btn",type:"button",onclick:()=>setScope(e.id)},"Open →")):null));
   });
   if(UNIT==="repo"||((D.repos||[]).some(r=>r.error))){
     (D.repos||[]).filter(r=>r.error).forEach(r=>{
@@ -1093,14 +1195,31 @@ function renderRepos(){
         el("p",{class:"note",style:"color:var(--crit)"},r.error||"unknown error")));
     });
   }
-  if(!box.children.length)box.append(el("p",{class:"note"},"none found"));
+  if(!box.children.length)box.append(el("p",{class:"note"},q?"No matches.":"none found"));
 }
 
 /* ---------------- shared tables ---------------- */
 function tableKind(t){return t.w.length>=2?"multi":t.w.length===1?"pc":"ro"}
 function renderShared(){
+  const sn=$("#sharedScopeNote");
+  if(sn){
+    sn.textContent="";
+    if(SCOPE!=="all"&&RAW&&RAW.unit==="repo"){
+      const rec=(RAW.repos||[]).find(r=>r&&r.name===SCOPE);
+      const n=(RAW.tables||[]).filter(t=>t&&t.shared&&(t.units||[]).includes(SCOPE)).length;
+      if(n>0){
+        const p=el("p",{class:"note"},SCOPE+" shares "+n+" table(s) with other repos ");
+        p.append(el("button",{class:"btn",type:"button",onclick:()=>{setScope("all");go("shared")}},"See all repos"));
+        sn.append(p);
+      }
+      if(rec&&!("app_tables" in rec))
+        sn.append(el("p",{class:"note"},"Refresh the dashboard to see this repo's app-level shared tables."));
+    }
+  }
   const m=$("#matrix");m.textContent="";
-  const filtered=TABLES.filter(t=>mxKind==="all"||tableKind(t)===mxKind);
+  const tq=$("#tableQ")?$("#tableQ").value:"";
+  const filtered=TABLES.filter(t=>(mxKind==="all"||tableKind(t)===mxKind)&&matchQ(tq,t.t,t.units));
+  const nm=$("#tableNoMatch");if(nm)nm.hidden=!(tq&&!filtered.length);
   const shown=filtered.slice(0,60),more=filtered.length-shown.length;
   const present=new Set();
   shown.forEach(t=>{t.w.forEach(x=>present.add(x));t.r.forEach(x=>present.add(x))});
@@ -1130,7 +1249,7 @@ function renderShared(){
     tr.append(el("td",{class:"n"},String(t.w.length)),el("td",{class:"n"},String(t.r.length)));
     tb.append(tr);
   });
-  if(!shown.length)tb.append(el("tr",null,el("td",{colspan:String(cols.length+3),class:"note"},"none found")));
+  if(!shown.length&&!tq)tb.append(el("tr",null,el("td",{colspan:String(cols.length+3),class:"note"},"none found")));
   m.append(tb);
   const mt=$("#moreTables");mt.hidden=more<=0;mt.textContent=more>0?("+"+more+" more shared tables"):"";
 
@@ -1157,6 +1276,7 @@ function renderPII(){
   const body=$("#piiBody");body.textContent="";
   const locked=!!(D.viewer&&D.viewer.pii===false);
   $("#piiFilter").hidden=locked;
+  const pnm=$("#piiNoMatch");if(pnm)pnm.hidden=true;
   if(locked){   // the server already left the detail out; say who can see it
     const g=(D.viewer.pii_groups||[]).join(", ");
     body.append(el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"🔒 Per-endpoint PII detail is restricted"),
@@ -1169,7 +1289,9 @@ function renderPII(){
     el("div",{class:"card tile"},el("div",{class:"label"},"Without authentication"),el("div",{class:"val"},String(openAll.length)),el("div",{class:"delta"},"tags include open")),
     el("div",{class:"card tile"},el("div",{class:"label"},"Egress destinations"),el("div",{class:"val"},String(EGRESS.length)))));
 
-  const list=piiFilter==="open"?openAll:PII;
+  const pq=$("#piiQ")?$("#piiQ").value:"";
+  const list=(piiFilter==="open"?openAll:PII).filter(p=>matchQ(pq,p.route,p.handler,p.app,p.repo,p.tables));
+  if(pnm)pnm.hidden=!(pq&&!list.length);
   const card=el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"Where personal data goes"))));
   const t=el("table",{class:"t"});
   t.append(el("thead",null,el("tr",null,[entityLabel(),"Endpoint","Kind","Auth","Severity","Why","Location"].map(h=>el("th",{scope:"col"},h)))));
@@ -1186,7 +1308,7 @@ function renderPII(){
       el("td",null,p.why||""),
       el("td",{class:"mono"},p.loc||"")));
   });
-  if(!list.length)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},"none found")));
+  if(!list.length&&!pq)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},"none found")));
   t.append(tb);
   card.append(el("div",{class:"tw"},t));
   body.append(card);
@@ -1305,13 +1427,16 @@ function renderInvDetail(){
   }
 }
 function renderInv(){
-  const t=$("#invTable"),note=$("#invNote");
+  const t=$("#invTable"),note=$("#invNote"),nm=$("#invNoMatch");
   t.textContent="";
-  if(!INVROWS.length){t.hidden=true;note.hidden=false;return}
+  const q=$("#invQ")?$("#invQ").value:"";
+  const rows=INVROWS.filter(stmt=>matchQ(q,stmt));
+  if(nm)nm.hidden=!(q&&!rows.length);
+  if(!rows.length){t.hidden=true;note.hidden=!!q;return}
   t.hidden=false;note.hidden=true;
   t.append(el("thead",null,el("tr",null,el("th",{scope:"col"},"Rule"),
     INVCOLS.map(c=>el("th",{scope:"col"},c)))));
-  t.append(el("tbody",null,INVROWS.map(stmt=>el("tr",null,
+  t.append(el("tbody",null,rows.map(stmt=>el("tr",null,
     el("td",null,el("code",null,stmt)),
     INVCOLS.map(c=>el("td",null,invCell(c,stmt)))))));
 }
@@ -1514,9 +1639,10 @@ async function savePolicy(next,btn,msgEl){
 }
 
 function renderPolicy(){
-  const sub=$("#polSub"), body=$("#polBody"), ed=$("#polEditor"), mon=$("#polMonitor"), roles=$("#polRoles");
-  if(!sub||!body||!ed||!mon||!roles)return;
-  sub.textContent="";body.textContent="";ed.textContent="";mon.textContent="";roles.textContent="";
+  const R=RAW||D;
+  const sub=$("#polSub"), body=$("#polBody"), ed=$("#polEditor"), monBody=$("#monBody"), roles=$("#polRoles");
+  if(!sub||!body||!ed||!monBody||!roles)return;
+  sub.textContent="";body.textContent="";ed.textContent="";monBody.textContent="";roles.textContent="";
   const pol=P&&P.policy;
   // with roles in the rules file, personal data goes by role, not by LENSCHECK_PII_GROUPS alone
   const kvPii=$("#kvPii");
@@ -1571,7 +1697,7 @@ function renderPolicy(){
     if(P.can_edit){
       const row=el("div",{class:"prow"});
       const seen={},slugs=[];
-      ((D&&D.repos)||[]).forEach(r=>{const s=r&&r.slug;if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
+      ((R&&R.repos)||[]).forEach(r=>{const s=r&&r.slug;if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
       (MON||[]).forEach(s=>{if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
       const existing=Object.keys(pol.repos||{}).map(k=>k.toLowerCase());
       const sel=el("select",{"aria-label":"Repo to add rules for"});
@@ -1702,23 +1828,25 @@ function renderPolicy(){
   }
 
   /* ---- monitored repos ---- */
-  mon.append(el("h2",null,"Monitored repos"));
   if(!pol){
-    mon.append(el("p",{class:"note"},"Needs the rules file."));
+    monBody.append(el("p",{class:"note"},"Needs the rules file."));
   }else{
-    mon.append(el("p",{class:"note"},"The repos the dashboard analyzes."));
+    monBody.append(el("p",{class:"note"},"The repos the dashboard analyzes."));
     if(MON===null){
-      mon.append(el("p",{class:"note"},"Not set — refresh analyzes the repos it is given."));
+      monBody.append(el("p",{class:"note"},"Not set — refresh analyzes the repos it is given."));
     }else{
+      const mq=$("#monQ")?$("#monQ").value:"";
+      const list=MON.filter(slug=>matchQ(mq,slug));
       const ul=el("ul");
-      MON.forEach(slug=>{
+      list.forEach(slug=>{
         const li=el("li",null,el("span",null,slug));
         if(P.can_edit_access)li.append(" ",el("button",{class:"btn",type:"button","aria-label":"Stop monitoring "+slug,onclick:()=>{
           MON=MON.filter(s=>s!==slug);renderPolicy();
         }},"✕"));
         ul.append(li);
       });
-      mon.append(ul);
+      if(!list.length)ul.append(el("li",null,el("span",{class:"note"},mq?"No matches.":"Nothing monitored.")));
+      monBody.append(ul);
     }
     if(P.can_edit_access){
       const inp=el("input",{class:"inp",type:"text","aria-label":"Repo to monitor",placeholder:"owner/name"});
@@ -1733,15 +1861,15 @@ function renderPolicy(){
         }
         bad.textContent="";MON=cur.concat([slug]);renderPolicy();
       }},"Add");
-      mon.append(el("div",{class:"prow"},inp,add),bad);
+      monBody.append(el("div",{class:"prow"},inp,add),bad);
       const orig=Array.isArray(pol.monitor)?pol.monitor:null;
       if(JSON.stringify(MON)!==JSON.stringify(orig)){
         const save=el("button",{class:"btn pri",type:"button"},saveLabel());
         save.addEventListener("click",()=>{const next=clone(P.policy);next.monitor=MON;savePolicy(next,save)});
-        mon.append(el("div",{class:"prow"},save));
+        monBody.append(el("div",{class:"prow"},save));
       }
     }else{
-      mon.append(el("p",{class:"note"},"Only admins change this list."));
+      monBody.append(el("p",{class:"note"},"Only admins change this list."));
     }
   }
 
@@ -1789,15 +1917,13 @@ function renderPolicy(){
 }
 
 function renderAccepted(){
-  const box=$("#polAccepted");if(!box)return;
+  const box=$("#accBody");if(!box)return;
   box.textContent="";
-  box.append(el("h2",null,"Accepted findings"));
-  box.append(el("p",{class:"note"},
-    "Findings someone accepted, with why. They don't count as violations until their date passes."));
   const pol=P&&P.policy;
   if(!pol){box.append(el("p",{class:"note"},"Needs the rules file."));return}
-  const entries=pol.accepted||[];
-  if(!entries.length){box.append(el("p",{class:"note"},"Nothing accepted."));return}
+  const q=$("#accQ")?$("#accQ").value:"";
+  const entries=(pol.accepted||[]).filter(e=>matchQ(q,e.repo,e.rule,e.route,e.reason));
+  if(!entries.length){box.append(el("p",{class:"note"},q?"No matches.":"Nothing accepted."));return}
   const today=new Date().toISOString().slice(0,10);
   const t=el("table",{class:"t"});
   t.append(el("thead",null,el("tr",null,["Repo","Rule","Route","Reason","By","Until",""]
@@ -1834,56 +1960,65 @@ function renderAccepted(){
   box.append(el("div",{class:"tw"},t));
 }
 
+function renderSetRepos(){
+  const R=RAW||D;
+  const repos=(R&&R.repos)||[];
+  const q=$("#setRepoQ")?$("#setRepoQ").value:"";
+  const t=$("#setRepos"),nm=$("#setRepoNoMatch");
+  if(!t)return;
+  t.textContent="";
+  t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Commit","Status"]
+    .map(h=>el("th",{scope:"col"},h)))));
+  const tb=el("tbody");
+  const list=repos.filter(r=>matchQ(q,r.name));
+  list.forEach(r=>{
+    const ci=r.ci||{};
+    const runner=r.error?el("span",{class:"rmeta"},"—"):ci.runner==="actions"
+      ?el("div",null,el("span",{class:"chip"},"Actions"),
+          ci.workflow?el("div",{class:"rmeta"},String(ci.workflow)):null)
+      :ci.runner==="both"
+      ?el("div",null,el("span",{class:"chip"},"Actions + bot"),
+          el("div",{class:"bad"},"two comments per PR — keep one"))
+      :ci.runner==="bot"
+      ?el("div",null,el("span",{class:"chip"},"Server bot"),
+          ci.polled_at?el("div",{class:"rmeta"},"polled "+ago(ci.polled_at)):null)
+      :el("span",{class:"rmeta"},"Off");
+    const gate=r.error?el("span",{class:"rmeta"},"—")
+      :(ci.runner==="actions"||ci.runner==="both")?(ci.fail_on||"workflow default")
+      :(ci.fail_on||"—");
+    const inv=r.error?el("span",{class:"rmeta"},"—")
+      :r.invariants?String(r.invariants.confirmed)+" confirmed"
+      :"none — run lenscheck invariants";
+    const status=r.error?el("span",{class:"bad"},String(r.error))
+      :(()=>{const parts=[ci.poll_error,r.flows_error,r.prs_error].filter(Boolean);
+        return parts.length?el("span",null,parts.join(" · ")):el("span",null,r.dirty?"dirty":"clean")})();
+    tb.append(el("tr",null,
+      el("td",{class:"mono"},String(r.name||"")),
+      el("td",null,runner),
+      el("td",null,gate),
+      el("td",null,inv),
+      el("td",null,el("code",null,shortSha(r.commit))),
+      el("td",null,status)));
+  });
+  if(!list.length&&!q)tb.append(el("tr",null,el("td",{colspan:"6",class:"note"},"No repositories.")));
+  t.append(tb);
+  if(nm)nm.hidden=!(q&&!list.length);
+}
+
 function renderSettings(){
-  const repos=D.repos||[];
-  const settings=D.settings||{};
-  const viewer=D.viewer||{};
+  const R=RAW||D;
+  const repos=R.repos||[];
+  const settings=R.settings||{};
+  const viewer=D.viewer||R.viewer||{};
   const groups=viewer.pii_groups||[];
   const okCount=repos.filter(r=>!r.error).length;
 
-  const t=$("#setRepos");
-  if(t){
-    t.textContent="";
-    t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Commit","Status"]
-      .map(h=>el("th",{scope:"col"},h)))));
-    const tb=el("tbody");
-    repos.forEach(r=>{
-      const ci=r.ci||{};
-      const runner=r.error?el("span",{class:"rmeta"},"—"):ci.runner==="actions"
-        ?el("div",null,el("span",{class:"chip"},"Actions"),
-            ci.workflow?el("div",{class:"rmeta"},String(ci.workflow)):null)
-        :ci.runner==="both"
-        ?el("div",null,el("span",{class:"chip"},"Actions + bot"),
-            el("div",{class:"bad"},"two comments per PR — keep one"))
-        :ci.runner==="bot"
-        ?el("div",null,el("span",{class:"chip"},"Server bot"),
-            ci.polled_at?el("div",{class:"rmeta"},"polled "+ago(ci.polled_at)):null)
-        :el("span",{class:"rmeta"},"Off");
-      const gate=r.error?el("span",{class:"rmeta"},"—")
-        :(ci.runner==="actions"||ci.runner==="both")?(ci.fail_on||"workflow default")
-        :(ci.fail_on||"—");
-      const inv=r.error?el("span",{class:"rmeta"},"—")
-        :r.invariants?String(r.invariants.confirmed)+" confirmed"
-        :"none — run lenscheck invariants";
-      const status=r.error?el("span",{class:"bad"},String(r.error))
-        :(()=>{const parts=[ci.poll_error,r.flows_error,r.prs_error].filter(Boolean);
-          return parts.length?el("span",null,parts.join(" · ")):el("span",null,r.dirty?"dirty":"clean")})();
-      tb.append(el("tr",null,
-        el("td",{class:"mono"},String(r.name||"")),
-        el("td",null,runner),
-        el("td",null,gate),
-        el("td",null,inv),
-        el("td",null,el("code",null,shortSha(r.commit))),
-        el("td",null,status)));
-    });
-    if(!repos.length)tb.append(el("tr",null,el("td",{colspan:"6",class:"note"},"No repositories.")));
-    t.append(tb);
-  }
+  renderSetRepos();
 
   const polls=repos.map(r=>(r.ci&&r.ci.polled_at)||null).filter(Boolean).sort();
   const lastPoll=polls.length?polls[polls.length-1]:null;
-  const trend=D.trend||[];
-  const ageMs=Date.now()-Date.parse(D.generated_at);
+  const trend=R.trend||[];
+  const ageMs=Date.now()-Date.parse(R.generated_at);
   const noOrigin=repos.filter(r=>!r.error&&!r.slug).map(r=>r.name);
 
   function fill(id,rows){
@@ -1892,10 +2027,10 @@ function renderSettings(){
     rows.forEach(([k,v])=>dl.append(el("dt",null,k),el("dd",null,v)));
   }
   fill("kvRuns",[
-    ["Last refresh",localTime(D.generated_at)+" ("+ago(D.generated_at)+")"],
+    ["Last refresh",localTime(R.generated_at)+" ("+ago(R.generated_at)+")"],
     ["Last PR poll",lastPoll?ago(lastPoll):"never — run lenscheck dashboard poll"],
     ["Trend",trend.length?trend.length+" points since "+trend[0].date:"no history yet"],
-    ["Tool version",D.tool_version||"unknown"]]);
+    ["Tool version",R.tool_version||"unknown"]]);
   fill("kvAccess",[
     ["Sign-in",viewer.sso?"SSO proxy (X-Forwarded-Groups)":"none — anyone who can reach this server"],
     ["API token",viewer.token?"required":"off"],
@@ -1909,18 +2044,12 @@ function renderSettings(){
     ["Repos without a GitHub origin",noOrigin.length?noOrigin.join(", "):"none"]]);
   fill("kvHealth",[
     ["Repos analysed",okCount+" of "+repos.length],
-    ["Data age",ago(D.generated_at)+(ageMs>24*3600*1000?" · stale":"")],
-    ["Recent alerts",String((D.alerts||[]).length)]]);
+    ["Data age",ago(R.generated_at)+(ageMs>24*3600*1000?" · stale":"")],
+    ["Recent alerts",String((R.alerts||[]).length)]]);
   loadPolicy();
 }
 
 /* ---------------- render ---------------- */
-function populateEntitySelect(){
-  const sel=$("#repoSel");sel.textContent="";
-  sel.append(el("option",{value:"all"},"All "+unitPlural()));
-  ENT.forEach(e=>sel.append(el("option",{value:e.id},e.id)));
-  state.repo="all";sel.value="all";
-}
 function render(){
   document.title="Lenscheck dashboard";
   const org=$("#orgName");if(org)org.textContent=NAME;
@@ -1949,10 +2078,7 @@ function render(){
     }
   }
   const nav=$("#entNavLbl");if(nav)nav.textContent=unitLabel();
-  const wrap=$("#repoFilterWrap");if(wrap)wrap.style.display=UNIT!=="repo"?"none":"flex";
-  const rl=$("#repoFilterLbl");if(rl)rl.textContent=entityLabel();
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
-  populateEntitySelect();
   renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
   go(location.hash.slice(1)||"overview");
 }
@@ -1967,7 +2093,7 @@ function segWire(id,fn){$$("#"+id+" button").forEach(b=>b.addEventListener("clic
   $$("#"+id+" button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));fn(b.dataset.v)}))}
 
 segWire("range",v=>{state.range=+v;renderOverview()});
-$("#repoSel").addEventListener("change",e=>{state.repo=e.target.value;renderOverview()});
+$("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
 segWire("mxKind",v=>{mxKind=v;renderShared()});
 segWire("piiFilter",v=>{piiFilter=v;renderPII()});
 segWire("prSev",v=>{prSev=v;renderPRs()});
@@ -1977,6 +2103,13 @@ $("#prCheck").addEventListener("change",e=>{prCheck=e.target.value;renderPRs()})
 $("#prQ").addEventListener("input",e=>{prQ=e.target.value;renderPRs()});
 $("#flowQ").addEventListener("input",e=>{flowQ=e.target.value;renderFlow()});
 $("#flowEnt").addEventListener("change",e=>{flowEnt=e.target.value;renderFlow()});
+$("#repoQ").addEventListener("input",()=>renderRepos());
+$("#tableQ").addEventListener("input",()=>renderShared());
+$("#piiQ").addEventListener("input",()=>renderPII());
+$("#invQ").addEventListener("input",()=>renderInv());
+$("#setRepoQ").addEventListener("input",()=>renderSetRepos());
+$("#accQ").addEventListener("input",()=>renderAccepted());
+$("#monQ").addEventListener("input",()=>renderPolicy());
 
 $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const id=b.dataset.tv,on=b.getAttribute("aria-pressed")!=="true";
