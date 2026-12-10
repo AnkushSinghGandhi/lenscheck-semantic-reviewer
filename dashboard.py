@@ -361,7 +361,8 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                 tod = now.hour * 3600 + now.minute * 60 + now.second
                 start = 4 * 3600 + 30 * 60
                 if now.weekday() == 0 and start <= tod < start + poll_every:
-                    main(["digest", "--out", out])
+                    main(["digest", "--out", out] + (["--slack", alert_webhook] if alert_webhook else [])
+                         + (["--url", url] if url else []))
         if once:
             return 0
         tick += 1
