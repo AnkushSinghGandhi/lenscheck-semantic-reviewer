@@ -22,6 +22,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extractor import analyze_repo, to_dict    # noqa: E402
+from extractor.analyzer import RepoIndex        # noqa: E402
 from gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
 import enforce as enforce_mod                  # noqa: E402
@@ -698,33 +699,37 @@ def _anchor(c):
     return f"{ep.file}:{ep.line}" if ep is not None else ""
 
 
-def _verdict(changes, findings, contradictions):
+def _verdict(changes, findings, contradictions, guards=()):
     """(emoji, headline, reason line) — the one-glance answer at the top of the comment."""
     alerts = [f for f in findings if f.get("kind") in ("NEW VIOLATION", "WEAKENING")]
     crit = [c for c in changes if c["sev"] == CRIT]
     high = [c for c in changes if c["sev"] == HIGH]
     med = [c for c in changes if c["sev"] == MED]
+    loose = [g for g in guards if g.get("kind") in ("removed", "widened")]   # advisory, 🟠-worthy
+    gchanged = [g for g in guards if g.get("kind") == "changed"]
     bits = []
     if alerts:
         bits.append(f"{len(alerts)} invariant alert" + ("s" if len(alerts) != 1 else ""))
     if contradictions:
         bits.append(f"{len(contradictions)} intent mismatch" + ("es" if len(contradictions) != 1 else ""))
+    if guards:
+        bits.append(f"{len(guards)} guard change" + ("s" if len(guards) != 1 else ""))
     sev = [f"{len(crit)} 🔴" for _ in [0] if crit] + [f"{len(high)} 🟠" for _ in [0] if high]
     if sev:
         bits.append(" / ".join(sev) + " change" + ("s" if len(crit) + len(high) != 1 else ""))
     total = len(changes)
     if alerts or crit or contradictions:
         return CRIT, "Behavior change needs review", " · ".join(bits)
-    if high:
+    if high or loose:
         return HIGH, "Check these behavior changes", " · ".join(bits)
-    if med:
-        return MED, "New behavior — give it a look", f"{total} behavior change" + ("s" if total != 1 else "")
+    if med or gchanged:
+        return MED, "New behavior — give it a look", " · ".join(bits) or f"{total} behavior change" + ("s" if total != 1 else "")
     tail = (f"{total} refactor / low-risk change" + ("s" if total != 1 else "")) if total else "no behavior changes"
     return LOW, "Looks safe — no risky behavior change", tail
 
 
-def _top_findings(changes, findings, contradictions, n=3):
-    """What to look at first: intent mismatches, then invariant alerts, then changes worst-first."""
+def _top_findings(changes, findings, contradictions, guards=(), n=3):
+    """What to look at first: intent mismatches, then invariant alerts, then weakened guards, then changes."""
     out = []
     for c in contradictions:                     # `why` already reads "claims X, but does Y `route` @ `loc`"
         out.append(f'🔴 intent — {_short(c.get("why", ""), 150)}')
@@ -736,6 +741,10 @@ def _top_findings(changes, findings, contradictions, n=3):
         txt = f'{f.get("sev", CRIT)} {f.get("stmt", "")}'
         txt += f" — `{route}`" if route else ""
         txt += f" — verify `{where}`" if where else ""
+        out.append(txt)
+    for g in guards:
+        txt = f'{g.get("sev", MED)} {g.get("text", "")} on `{g.get("route", "")}`'
+        txt += f" — verify `{g['loc']}`" if g.get("loc") else ""
         out.append(txt)
     order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
     for c in sorted(changes, key=lambda c: order.get(c["sev"], 9)):
@@ -750,13 +759,14 @@ def _top_findings(changes, findings, contradictions, n=3):
 def render(changes, meta):
     findings = meta.get("findings") or []
     contradictions = meta.get("contradictions") or []
-    emoji, headline, reason = _verdict(changes, findings, contradictions)
+    guards = meta.get("guards") or []
+    emoji, headline, reason = _verdict(changes, findings, contradictions, guards)
     L = [f"# Semantic Review — {meta['title']}",
          f"\n`{meta['base']}` → `{meta['head']}`  |  line diff: {meta['shortstat']}\n",
          f"### {emoji} {headline}"]
     if reason:
         L.append(reason + "\n")
-    tops = _top_findings(changes, findings, contradictions)
+    tops = _top_findings(changes, findings, contradictions, guards)
     if tops:
         L.append("**Review these first**")
         L += [f"{i}. {t}" for i, t in enumerate(tops, 1)]
@@ -776,6 +786,14 @@ def _body(changes, meta):
     L = []
     if meta.get("summary"):
         L.append(f"> **{meta['summary']}**\n")
+    guards = meta.get("guards") or []
+    if guards:
+        L.append("## ⚠ Guard changes")
+        L.append("_A condition protecting a sensitive step changed. Advisory — check it; it does not block._\n")
+        for g in guards:
+            loc = f" — `{g['loc']}`" if g.get("loc") else ""
+            L.append(f"- {g.get('sev', MED)} {g.get('text', '')} on `{g.get('route', '')}`{loc}")
+        L.append("")
     if meta.get("intent_section"):
         L.append(meta["intent_section"])
     if meta.get("deps_section"):
@@ -1100,6 +1118,14 @@ def build_sarif(review):
         emit(rid, d.get("sev", MED), text, path, None, False,
              f"dep::{d['name']}::{d.get('new', '')}")
 
+    for g in review.get("guards", []):           # guard-weakened (advisory)
+        rid = "lenscheck/guard-weakened"
+        rule(rid, "Lenscheck guard weakened on a sensitive step", "guard-weakened")
+        p, ln = _split_where(g.get("loc", ""))
+        in_diff = bool(p and ln is not None and ln in changed.get(p, ()))
+        emit(rid, g.get("sev", MED), f"{g.get('route', '')}: {g.get('text', '')}", p, ln, in_diff,
+             f"guard::{g.get('route', '')}::{g.get('op', '')}", status=g.get("kind"))
+
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
@@ -1256,6 +1282,45 @@ def list_commits(repo, n=50):
     return out
 
 
+def _app(path):
+    """The app a file belongs to, so a changed service reaches the controllers in its app.
+    `…/apps/articles/services/x.py` → `…/apps/articles`; otherwise the first two path segments."""
+    parts = path.split("/")
+    if "apps" in parts:
+        i = parts.index("apps")
+        return "/".join(parts[:i + 2])
+    return "/".join(parts[:2])
+
+
+def _guard_findings(base_eps, head_eps, base_index, head_index, changed_files):
+    """Advisory guard-weakened findings. A loosened guard is a logic-only change `diff` can't see — and
+    it often lives in a service the handler calls — so this traces every endpoint in a changed app and
+    compares its guards base vs head."""
+    import guards
+    changed_apps = {_app(f) for f in changed_files}
+    bmap = {e.route: e for e in base_eps}
+    out = []
+    for ep in head_eps:
+        base_ep = bmap.get(ep.route)
+        if base_ep is None or (ep.file not in changed_files and _app(ep.file) not in changed_apps):
+            continue
+        gf = guards.compare(ep.route, guards.op_guards(base_ep, base_index),
+                            guards.op_guards(ep, head_index))
+        for f in gf:
+            f["loc"] = f"{ep.file}:{ep.line}"
+        out += gf
+    return out
+
+
+def gate_counts(res):
+    """What `--fail-on` counts: confirmed-invariant violations and 🔴 changes. Guard findings are
+    advisory and deliberately excluded, so a weakened guard never blocks a merge on its own."""
+    findings = res.get("findings") or []
+    changes = res.get("changes") or []
+    return {"violations": sum(1 for f in findings if f["kind"] in ("NEW VIOLATION", "WEAKENING")),
+            "crit_changes": sum(1 for c in changes if c["sev"] == CRIT)}
+
+
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
                crossrepo=None, runtime=None, accepted=None):
     """Full review pipeline as a function (used by the CLI and the web service).
@@ -1286,11 +1351,15 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     b, h, ttl = resolve_refs(repo, merge, base, head)
     title = title or ttl
     shortstat = sh("git", "-C", repo, "diff", "--shortstat", b, h)
+    changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
     tb, th = tempfile.mkdtemp(), tempfile.mkdtemp()
     try:
         export(repo, b, tb)
         export(repo, h, th)
-        base_eps, head_eps = analyze_repo(tb), analyze_repo(th)
+        base_index, head_index = RepoIndex(tb), RepoIndex(th)
+        base_eps = analyze_repo(tb, index=base_index)
+        head_eps = analyze_repo(th, index=head_index)
+        guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
     finally:
         shutil.rmtree(tb, ignore_errors=True)
         shutil.rmtree(th, ignore_errors=True)
@@ -1300,7 +1369,6 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                                        accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
     changes = diff(base_eps, head_eps)
-    changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
     contradictions = intent_contradictions(title, changes, findings, body=body)
     deps_findings = dependency_findings(repo, b, h)
     egress_groups = shared_external_destinations(head_eps)
@@ -1315,12 +1383,13 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
-                findings=findings,
+                findings=findings, guards=guard_findings,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
                 summary=intent_summary(changes, findings))
     review = build_review(changes, findings, meta, changed)
+    review["guards"] = guard_findings
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:

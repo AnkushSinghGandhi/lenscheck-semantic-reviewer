@@ -126,6 +126,23 @@ group of 4 or more) is authenticated, as it has been in the repo's history.
 
 **How to fix:** fix the description, or split the behavior change into its own PR.
 
+### guard-weakened
+
+**What:** the condition protecting a sensitive step (a DB write, an external call, a task dispatch) was
+loosened between the base and the PR. Three shapes: **removed** (the guard is gone), **widened** (it admits
+more than before — `status == "paid"` → `status in ("paid", "refunded")`, an `and` conjunct dropped, `>` → `>=`,
+or reduced to `if True`), and **changed** (swapped for a different condition, direction unknown).
+
+**Why it matters:** these are the bugs a line-by-line scanner and a plain diff both miss, because the facts
+(which table, what auth) don't change — only the condition does. A loosened refund guard lets an
+already-refunded order be refunded again; a dropped `is_staff` conjunct lets non-admins through.
+
+**Advisory:** a guard change is a thing to *check*, not a proven bug, so it never blocks a merge. 🟠 for a
+removed or widened guard on a write/external call, 🟡 for a swap. A guard that got *stricter* is not flagged.
+
+**How to fix:** confirm the new condition is intended. If it's a bug, restore the check. If it's intended,
+nothing to record — this is advisory and doesn't gate.
+
 ### dependency-capability
 
 **What:** a bumped dependency can now do something the old version couldn't: network calls, spawning
