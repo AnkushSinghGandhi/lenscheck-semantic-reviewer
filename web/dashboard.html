@@ -1,0 +1,2144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lenscheck dashboard</title>
+<script>(function(){var t=null;try{t=localStorage.getItem("lenscheck.theme")}catch(e){}if(t!=="light"&&t!=="dark"){t=(window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark"}document.documentElement.setAttribute("data-theme",t)})();</script>
+<style>
+  /* Lenscheck tokens (same as web/app.html) + chart roles validated with the dataviz six checks */
+  :root{--bg:#0a0d13;--panel:#141922;--sidebar:#0d1119;--card:#11151d;--line:#232a36;
+    --fg:#e6edf3;--mut:#8b93a3;--faint:#5b6473;
+    --crit:#f85149;--high:#db8f2b;--med:#d0b429;--low:#3fb950;--link:#7aa2ff;--purple:#bc8cff;
+    --acc:#7c74f0;--acc2:#6d64f5;
+    --read:#1c5cab;--write:#6da7ec;--readtxt:#ffffff;--writetxt:#0b0b0b;
+    --hover:rgba(255,255,255,.04);--shadow:0 10px 28px rgba(0,0,0,.5);color-scheme:dark}
+  :root[data-theme="light"]{--bg:#f5f6f9;--panel:#ffffff;--sidebar:#eef0f4;--card:#ffffff;--line:#e2e5ec;
+    --fg:#1b2130;--mut:#5b6572;--faint:#98a1ad;
+    --crit:#d1242f;--high:#b06a00;--med:#8a7200;--low:#1a7f37;--link:#2f5bd8;--purple:#7c3aed;
+    --acc:#6d64f5;--acc2:#5a50e8;
+    --read:#86b6ef;--write:#256abf;--readtxt:#0b0b0b;--writetxt:#ffffff;
+    --hover:rgba(0,0,0,.035);--shadow:0 10px 28px rgba(20,24,40,.14);color-scheme:light}
+
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--fg);min-height:100vh;
+    font:14px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+  button,select,input{font:inherit;color:inherit}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+  :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  /* ---- top nav ---- */
+  nav.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:14px;height:54px;padding:0 18px;
+    background:var(--panel);border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:800;letter-spacing:.3px;white-space:nowrap}
+  .brand .g{background:linear-gradient(90deg,var(--acc),var(--purple),var(--link));-webkit-background-clip:text;
+    background-clip:text;color:transparent}
+  .brand small{color:var(--mut);font-weight:400;font-size:12.5px}
+  .domain{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--mut);border:1px solid var(--line);
+    border-radius:999px;padding:3px 10px;white-space:nowrap}
+  .spacer{flex:1}
+  .btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);
+    background:var(--card);cursor:pointer;white-space:nowrap}
+  .btn:hover{border-color:var(--acc)}
+  .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+  .btn[disabled]{opacity:.5;cursor:not-allowed}
+  select,.inp{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-width:100%}
+  .inp{min-width:0}
+
+  /* ---- shell ---- */
+  .shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:calc(100vh - 54px)}
+  .side{background:var(--sidebar);border-right:1px solid var(--line);padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+  .side .grp{font-size:11.5px;color:var(--faint);padding:12px 10px 4px}
+  .nav-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:8px;
+    border:1px solid transparent;background:none;cursor:pointer;color:var(--fg)}
+  .nav-item:hover{background:var(--hover)}
+  .nav-item[aria-current="page"]{background:color-mix(in srgb,var(--acc) 16%,transparent);
+    border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+  .nav-item .ico{width:20px;text-align:center}
+  .nav-item .lbl{flex:1}
+  .chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;
+    border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+  .chip.lock{color:var(--high);border-color:color-mix(in srgb,var(--high) 45%,transparent)}
+  .who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+
+  main{padding:22px 26px 64px;min-width:0}
+  [hidden]{display:none!important}  /* class display rules (.seg, .card…) must not resurrect hidden nodes */
+  .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:14px}
+  .head h1{margin:0;font-size:22px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .head p{margin:4px 0 0;color:var(--mut);max-width:76ch}
+  .filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 16px}
+  .filters .fl{font-size:12.5px;color:var(--mut)}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+  .seg button{border:0;background:none;padding:6px 12px;cursor:pointer;color:var(--mut);white-space:nowrap}
+  .seg button+button{border-left:1px solid var(--line)}
+  .seg button[aria-pressed="true"]{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--fg);font-weight:600}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+  .card h2{margin:0;font-size:14.5px}
+  .card .sub{margin:2px 0 0;color:var(--mut);font-size:12.5px}
+  .ch{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+  .tvb{font-size:12px;padding:4px 10px}
+  .grid{display:grid;gap:14px;margin-bottom:14px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g32{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start}
+  .note{color:var(--mut);font-size:12.5px}
+
+  /* ---- figures ---- */
+  .tiles{display:grid;grid-template-columns:minmax(230px,1.4fr) repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
+  .tiles.t6{grid-template-columns:minmax(190px,1.2fr) repeat(5,minmax(0,1fr))}  /* + the PR tile */
+  .tile .label{font-size:12.5px;color:var(--mut)}
+  .tile .val{font-size:26px;font-weight:650;margin-top:2px;line-height:1.15}
+  .tile .delta{font-size:12.5px;margin-top:4px;color:var(--mut)}
+  .tile.hero .val{font-size:52px;line-height:1.05}
+  .tiles.t3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .good{color:var(--low)} .bad{color:var(--crit)}
+
+  /* ---- tables ---- */
+  .tw{overflow-x:auto;position:relative}  /* positioned, so .sr spans inside stay clipped by the scroll box */
+  table.t{width:100%;border-collapse:collapse;font-size:13px}
+  .t th{text-align:left;font-weight:600;font-size:12px;color:var(--mut);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+  .t td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+  .t tbody tr:last-child td{border-bottom:0}
+  .t .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .t tbody tr:hover{background:var(--hover)}
+  .t tr.detail:hover{background:none}
+  .rname{font-weight:600}
+  .rmeta{color:var(--mut);font-size:12px}
+  .xbtn{border:1px solid var(--line);background:var(--card);border-radius:6px;width:26px;height:26px;cursor:pointer;line-height:1}
+
+  .sev,.st{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;
+    border:1px solid var(--line);white-space:nowrap}
+  .sev.crit,.st.blocked,.st.new{background:color-mix(in srgb,var(--crit) 14%,transparent);border-color:color-mix(in srgb,var(--crit) 40%,transparent)}
+  .sev.high,.st.gf{background:color-mix(in srgb,var(--high) 14%,transparent);border-color:color-mix(in srgb,var(--high) 40%,transparent)}
+  .sev.med{background:color-mix(in srgb,var(--med) 14%,transparent);border-color:color-mix(in srgb,var(--med) 40%,transparent)}
+  .sev.low,.st.pass,.st.ok{background:color-mix(in srgb,var(--low) 14%,transparent);border-color:color-mix(in srgb,var(--low) 40%,transparent)}
+  .st.adv,.st.none{background:var(--card)}
+  .st+.st{margin-left:6px}
+  .counts{display:inline-flex;gap:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  .detail td{background:var(--card)}
+  .dgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;padding:6px 2px}
+  .dgrid h3{margin:0 0 6px;font-size:12.5px;color:var(--mut);font-weight:600}
+  .dgrid ul{margin:0;padding-left:18px}
+  .dgrid li{margin:3px 0}
+  .flowlist{margin:0;padding-left:18px}
+
+  /* ---- charts ---- */
+  .chart{position:relative;min-height:60px}
+  .chart svg{display:block;max-width:100%;height:auto;overflow:visible}
+  .bars g{outline:none}
+  .bars g:hover path,.bars g:focus path{filter:brightness(1.18)}
+  .bars g:focus text:first-child{text-decoration:underline}
+  #tip{position:fixed;z-index:60;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:8px 10px;box-shadow:var(--shadow);font-size:12.5px;min-width:120px;max-width:280px;opacity:0;transition:opacity .08s;left:0;top:0}
+  #tip .tt{color:var(--mut);font-size:11.5px;margin-bottom:4px}
+  #tip .row{display:flex;align-items:center;gap:8px}
+  #tip .key{width:14px;height:2px;border-radius:2px;flex:none}
+  #tip b{font-size:14px}
+  #tip .tl{color:var(--mut)}
+
+  /* ---- shared-tables matrix ---- */
+  table.mx{border-collapse:separate;border-spacing:2px;font-size:12.5px}
+  .mx th{font-weight:600;color:var(--mut);font-size:11.5px;padding:4px 6px;white-space:nowrap;text-align:center}
+  .mx th.rowh{text-align:left;position:sticky;left:0;background:var(--panel);z-index:1;padding-right:12px}
+  .mx th.rowh .tn{color:var(--fg);font-family:ui-monospace,Menlo,monospace;font-size:12.5px;margin-right:8px}
+  .mx td.c{width:44px;min-width:44px;height:30px;text-align:center;border-radius:4px;font-weight:700;font-size:12px}
+  .mx td.c.r{background:var(--read);color:var(--readtxt)}
+  .mx td.c.w{background:var(--write);color:var(--writetxt)}
+  .mx td.c.e{color:var(--faint);font-weight:400}
+  .mx td.c:hover,.mx td.c:focus{outline:2px solid var(--fg);outline-offset:-2px}
+  .mx td.n{color:var(--mut);font-variant-numeric:tabular-nums;text-align:right;padding:0 8px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:12.5px;color:var(--mut)}
+  .legend .sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+
+  /* ---- cards / misc ---- */
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+  .rc .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+  .rc .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+  .rc .stats div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+  .rc .stats b{display:block;font-size:16px}
+  .rc .stats span{font-size:11.5px;color:var(--mut)}
+  .rc .meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+  .rc .acts{display:flex;flex-wrap:wrap;gap:6px}
+  .kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;font-size:13px}
+  .kv dt{color:var(--mut)} .kv dd{margin:0}
+  .prow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+  .prow .inp{flex:1 1 180px;min-width:0}
+  #polEditor h3{margin:8px 0 6px;font-size:13px}
+  #polMsg:empty{display:none}
+  .locked{border:1px dashed var(--line);border-radius:12px;padding:48px 20px;text-align:center;color:var(--mut)}
+  .locked .big{font-size:34px}
+  .rule{border-left:3px solid var(--crit);padding-left:12px}
+  .rule code{color:var(--fg)}
+  .kind{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mut)}
+  .tbls{display:inline-flex;flex-wrap:wrap;gap:4px}
+  .tbls code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11.5px}
+  .feed{list-style:none;margin:0;padding:0}
+  .feed li{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .feed li:last-child{border-bottom:0}
+  .feed .fi{flex:none;width:20px;text-align:center}
+  .feed .fb{flex:1;min-width:0}
+  .feed .ft{font-weight:600;overflow-wrap:anywhere}
+  .feed .fm{color:var(--mut);font-size:12px}
+  .feed .fa{flex:none}
+  .slack{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--card);display:flex;gap:12px}
+  .slack .av{width:36px;height:36px;border-radius:8px;flex:none;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--acc),var(--purple));color:#fff;font-size:18px}
+  .slack .hd{font-size:13px} .slack .hd b{margin-right:6px} .slack .hd .app{font-size:10.5px;border:1px solid var(--line);
+    border-radius:4px;padding:0 4px;color:var(--mut);margin-right:6px}
+  .slack .bd{margin-top:4px;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
+  .det{overflow-wrap:anywhere;max-width:340px}
+
+  @media (max-width:1180px){
+    .tiles,.tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles .hero{grid-column:1/-1}
+    .g32{grid-template-columns:1fr}
+  }
+  @media (max-width:860px){
+    .shell{grid-template-columns:1fr;grid-template-rows:auto 1fr}  /* else a short section stretches the nav row */
+    .side{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 16px;gap:6px;
+      position:sticky;top:54px;z-index:20}
+    .side .grp,.nav-item .chip{display:none}
+    .nav-item{width:auto;white-space:nowrap;padding:6px 10px}
+    main{padding:16px 16px 56px}
+    .g2,.dgrid,.tiles.t3{grid-template-columns:1fr}
+    .domain{display:none}
+    nav.top{padding:0 16px;gap:10px}
+  }
+  @media (max-width:520px){
+    .brand small{display:none}
+    .tile.hero .val{font-size:44px}
+    /* stack each entrypoint into a mini card: 4 columns can't fit a phone */
+    #flowList thead{display:none}
+    #flowList tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+    #flowList td{display:block;border:0;padding:3px 0;width:auto}
+  }
+  /* fixed columns: long routes wrap instead of pushing "Trace →" out of the card */
+  #flowList .t{table-layout:fixed;width:100%}
+  #flowList th:nth-child(1){width:84px}
+  #flowList th:nth-child(3){width:30%}
+  #flowList th:nth-child(4){width:96px}
+  #flowList code{word-break:break-all}
+  #flowQ{flex:1 1 240px;max-width:360px}
+</style>
+</head>
+<body>
+
+<nav class="top">
+  <div class="brand"><span aria-hidden="true">🔍</span><span class="g">Lenscheck</span><small>dashboard</small></div>
+  <span class="domain" id="orgName">dashboard</span>
+  <span id="crumb" hidden></span>
+  <select id="scopeSel" class="inp" aria-label="Repository" hidden></select>
+  <span class="spacer"></span>
+  <span class="who" id="userChip"></span>
+  <button class="btn" id="themeBtn" type="button" aria-label="Toggle theme">☀</button>
+</nav>
+
+<div class="shell">
+  <nav class="side" aria-label="Sections">
+    <div class="grp">Overview</div>
+    <button class="nav-item" data-s="overview"><span class="ico">📊</span><span class="lbl">Overview</span></button>
+    <button class="nav-item" data-s="prs"><span class="ico">☑</span><span class="lbl">PR feed</span></button>
+    <div class="grp">Code</div>
+    <button class="nav-item" data-s="repos"><span class="ico">🗺</span><span class="lbl" id="entNavLbl">Repositories</span></button>
+    <button class="nav-item" data-s="shared"><span class="ico">🔀</span><span class="lbl">Shared tables</span></button>
+    <button class="nav-item" data-s="pii"><span class="ico">🛡</span><span class="lbl">PII inventory</span></button>
+    <button class="nav-item" data-s="inv"><span class="ico">📏</span><span class="lbl">Invariants</span></button>
+    <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
+    <div class="grp">Admin</div>
+    <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
+    <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">Settings</span></button>
+  </nav>
+
+  <main id="main">
+
+    <!-- ================= OVERVIEW ================= -->
+    <section class="sec" id="s-overview" aria-labelledby="h-overview">
+      <div class="head">
+        <div>
+          <h1 id="h-overview">Overview</h1>
+          <p>Risk across all <span id="ovUnit">repositories</span>, from the same engine the PR check runs. Worst first.</p>
+        </div>
+      </div>
+      <div class="filters" role="group" aria-label="Overview filters">
+        <span class="fl">Range</span>
+        <div class="seg" id="range">
+          <button type="button" data-v="7" aria-pressed="false">7 days</button>
+          <button type="button" data-v="30" aria-pressed="true">30 days</button>
+          <button type="button" data-v="90" aria-pressed="false">90 days</button>
+        </div>
+      </div>
+
+      <div class="tiles" id="tiles"></div>
+
+      <p class="note" id="trendNote" hidden>One data point so far — run <code>lenscheck dashboard refresh --backfill 12</code> to fill the trend from git history</p>
+
+      <div class="grid g2" id="trendGrid">
+        <figure class="card" style="margin:0">
+          <div class="ch">
+            <div><h2>🔴 Critical findings open</h2><p class="sub" id="critSub"></p></div>
+            <button class="btn tvb" type="button" data-tv="c-crit" aria-pressed="false">Table view</button>
+          </div>
+          <div class="chart" id="c-crit"></div><div class="tw" id="c-crit-tv" hidden></div>
+        </figure>
+        <figure class="card" style="margin:0">
+          <div class="ch">
+            <div><h2>🟠 High findings open</h2><p class="sub" id="highSub"></p></div>
+            <button class="btn tvb" type="button" data-tv="c-high" aria-pressed="false">Table view</button>
+          </div>
+          <div class="chart" id="c-high"></div><div class="tw" id="c-high-tv" hidden></div>
+        </figure>
+      </div>
+
+      <figure class="card" style="margin:0 0 14px" id="barCard">
+        <div class="ch">
+          <div><h2>🔴 Open critical findings by entity</h2><p class="sub">Today, worst first</p></div>
+          <button class="btn tvb" type="button" data-tv="c-bar" aria-pressed="false">Table view</button>
+        </div>
+        <div class="chart bars" id="c-bar"></div><div class="tw" id="c-bar-tv" hidden></div>
+        <p class="note" id="barNote" hidden>Comparison hidden while one entity is selected. Pick “All” to compare.</p>
+      </figure>
+
+      <div id="prActivity"></div>
+
+      <div class="card">
+        <div class="ch"><div><h2>Scoreboard</h2><p class="sub">Default branch state · sorted by 🔴 then 🟠</p></div></div>
+        <div class="tw"><table class="t" id="scoreboard"></table></div>
+      </div>
+    </section>
+
+    <!-- ================= PR FEED ================= -->
+    <section class="sec" id="s-prs" hidden aria-labelledby="h-prs">
+      <div class="head"><div>
+        <h1 id="h-prs">PR feed</h1>
+        <p>Recent pull requests with Lenscheck's verdict: the severity label it applied and whether its gate blocked the merge.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="PR filters">
+        <div id="prRepoWrap" style="display:flex;align-items:center;gap:10px">
+          <span class="fl" id="prRepoLbl">Repository</span>
+          <select id="prRepo" aria-label="Repository"></select>
+        </div>
+        <span class="fl">Severity</span>
+        <div class="seg" id="prSev">
+          <button type="button" data-v="all" aria-pressed="true">All</button>
+          <button type="button" data-v="crit" aria-pressed="false">🔴</button>
+          <button type="button" data-v="high" aria-pressed="false">🟠</button>
+          <button type="button" data-v="med" aria-pressed="false">🟡</button>
+          <button type="button" data-v="low" aria-pressed="false">🟢</button>
+        </div>
+        <span class="fl">Check</span>
+        <select id="prCheck" aria-label="Check">
+          <option value="all">All</option>
+          <option value="blocked">⛔ Blocked</option>
+          <option value="pass">✅ Passed</option>
+          <option value="running">⏳ Running</option>
+          <option value="none">— No check</option>
+        </select>
+        <div id="prStateWrap" style="display:flex;align-items:center;gap:10px">
+          <span class="fl">State</span>
+          <div class="seg" id="prState">
+            <button type="button" data-v="open" aria-pressed="true">Open</button>
+            <button type="button" data-v="all" aria-pressed="false">All</button>
+          </div>
+        </div>
+        <input class="inp" id="prQ" type="search" placeholder="Search title, branch or author">
+      </div>
+      <div id="prBody"></div>
+    </section>
+
+    <!-- ================= REPOS / APPS ================= -->
+    <section class="sec" id="s-repos" hidden aria-labelledby="h-repos">
+      <div class="head"><div>
+        <h1 id="reposTitle">Repositories</h1>
+        <p>Every monitored unit the engine mapped. Open one in <code>lenscheck serve</code> for its full review.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Repository filters">
+        <input class="inp" id="repoQ" type="search" placeholder="Search by name" aria-label="Search repositories">
+      </div>
+      <div class="cards" id="repoCards"></div>
+    </section>
+
+    <!-- ================= SHARED TABLES ================= -->
+    <section class="sec" id="s-shared" hidden aria-labelledby="h-shared">
+      <div class="head"><div>
+        <h1 id="h-shared">Shared tables</h1>
+        <p>Database tables touched by more than one unit. 🔴 multi-writer means those units must agree on schema and write logic. 🟡 producer → consumer means the writer owns the shape.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Shared table filters">
+        <div class="seg" id="mxKind">
+          <button type="button" data-v="all" aria-pressed="true">All tables</button>
+          <button type="button" data-v="multi" aria-pressed="false">🔴 Multi-writer</button>
+          <button type="button" data-v="pc" aria-pressed="false">🟡 Producer → consumer</button>
+        </div>
+        <input class="inp" id="tableQ" type="search" placeholder="Search table or unit" aria-label="Search shared tables">
+        <div class="legend" aria-label="Legend">
+          <span><span class="sw" style="background:var(--write)"></span>W writes</span>
+          <span><span class="sw" style="background:var(--read)"></span>R reads</span>
+          <span>· not touched</span>
+        </div>
+      </div>
+      <div id="sharedScopeNote"></div>
+      <div class="card"><div class="tw"><table class="mx" id="matrix"></table></div><p class="note" id="moreTables" hidden></p></div>
+      <p class="note" id="tableNoMatch" hidden>No matches.</p>
+
+      <div class="card" style="margin-top:14px">
+        <div class="ch"><div><h2>Egress destinations</h2><p class="sub">External destinations data or calls leave through</p></div></div>
+        <div class="tw"><table class="t" id="egress"></table></div>
+      </div>
+
+      <div class="card" style="margin-top:14px" id="xcallsCard">
+        <div class="ch"><div><h2>Cross-service API calls</h2><p class="sub">Service A calls a route that service B serves</p></div></div>
+        <div class="tw"><table class="t" id="xcalls"></table></div>
+      </div>
+    </section>
+
+    <!-- ================= PII ================= -->
+    <section class="sec" id="s-pii" hidden aria-labelledby="h-pii">
+      <div class="head"><div>
+        <h1 id="h-pii">PII inventory</h1>
+        <p>Every endpoint that reads personal data, and where that data leaves the system. Built for privacy reviews (GDPR, DPDP).</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="PII filters">
+        <div class="seg" id="piiFilter">
+          <button type="button" data-v="all" aria-pressed="true">All</button>
+          <button type="button" data-v="open" aria-pressed="false">❌ Open only</button>
+        </div>
+        <input class="inp" id="piiQ" type="search" placeholder="Search route, handler, app, repo or table" aria-label="Search PII inventory">
+      </div>
+      <div id="piiBody"></div>
+      <p class="note" id="piiNoMatch" hidden>No matches.</p>
+    </section>
+
+    <!-- ================= INVARIANTS ================= -->
+    <section class="sec" id="s-inv" hidden aria-labelledby="h-inv">
+      <div class="head"><div>
+        <h1 id="h-inv">Invariants</h1>
+        <p>Confirmed rules applied to each unit. Debt that existed at bootstrap is grandfathered, so only new breaks fire.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Invariant filters">
+        <input class="inp" id="invQ" type="search" placeholder="Search rule" aria-label="Search invariants">
+      </div>
+      <div class="card">
+        <div class="ch"><div><h2>Rule status by unit</h2><p class="sub">Default branch state</p></div></div>
+        <div class="tw"><table class="t" id="invTable"></table></div>
+        <p class="note" id="invNoMatch" hidden>No matches.</p>
+        <p class="note" id="invNote" hidden>none found</p>
+        <div id="invDetail"></div><div id="invMsg" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ================= FLOW CATALOG ================= -->
+    <section class="sec" id="s-flow" hidden aria-labelledby="h-flow">
+      <div class="head"><div>
+        <h1 id="h-flow">Flow catalog</h1>
+        <p>Every entrypoint (HTTP route, Celery task, management command, signal) grouped by <span id="flowUnit">repository</span>. Trace one to see its ordered steps, branches and tables. Useful for onboarding.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Flow filters">
+        <input class="inp" id="flowQ" type="search" placeholder="Search route, handler, summary or table" aria-label="Search entrypoints">
+        <div class="seg" id="flowKind"></div>
+        <select id="flowEnt" aria-label="Entity"></select>
+      </div>
+      <div class="grid g32">
+        <div class="card" id="flowList"></div>
+        <div class="card">
+          <div class="ch"><div><h2>Saved journeys</h2><p class="sub">Multi-step walkthroughs saved for this repository</p></div></div>
+          <ul class="feed" id="journeys"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DIGEST & ALERTS ================= -->
+    <section class="sec" id="s-alerts" hidden aria-labelledby="h-alerts">
+      <div class="head"><div>
+        <h1 id="h-alerts">Digest &amp; alerts</h1>
+        <p>What the Slack channel receives: a weekly digest, and an alert whenever a refresh finds a new 🔴 endpoint or invariant violation.</p>
+      </div></div>
+      <div class="grid g2">
+        <div class="card">
+          <div class="ch"><div><h2>Weekly digest preview</h2><p class="sub">Exactly what <code>lenscheck dashboard digest</code> posts</p></div></div>
+          <div id="digestBody"></div>
+        </div>
+        <div class="card">
+          <div class="ch"><div><h2>Recent alerts</h2></div></div>
+          <ul class="feed" id="alertsFeed"></ul>
+        </div>
+      </div>
+      <div class="card" id="howSent"></div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section class="sec" id="s-settings" hidden aria-labelledby="h-settings">
+      <div class="head"><div>
+        <h1 id="h-settings">Settings</h1>
+        <p>How each repo is reviewed, who can see what, and whether the data is fresh. Branch rules, monitored repos and roles are changed here and proposed as a pull request on the rules file (or saved straight to a local file), so every change is reviewed and kept in history.</p>
+      </div></div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="ch"><div><h2>Repositories</h2></div></div>
+        <div class="prow"><input class="inp" id="setRepoQ" type="search" placeholder="Search repos" aria-label="Search repositories"></div>
+        <div class="tw"><table class="t" id="setRepos"></table></div>
+        <p class="note" id="setRepoNoMatch" hidden>No matches.</p>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="ch"><div><h2>Branch rules</h2><p class="sub" id="polSub"></p></div></div>
+        <div id="polBody"></div>
+        <div id="polEditor" hidden></div>
+        <div id="polMsg" role="status" aria-live="polite"></div>
+      </div>
+      <div class="grid g2" style="margin-bottom:14px">
+        <div class="card" id="polMonitor">
+          <h2>Monitored repos</h2>
+          <input class="inp" id="monQ" type="search" placeholder="Search repos" aria-label="Search monitored repos">
+          <div id="monBody"></div>
+        </div>
+        <div class="card" id="polRoles"></div>
+      </div>
+      <div class="card" id="polAccepted" style="margin-bottom:14px">
+        <h2>Accepted findings</h2>
+        <p class="note">Findings someone accepted, with why. They don't count as violations until their date passes.</p>
+        <input class="inp" id="accQ" type="search" placeholder="Search repo, rule, route or reason" aria-label="Search accepted findings">
+        <div id="accBody"></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="ch"><div><h2>Schedule &amp; runs</h2></div></div><dl class="kv" id="kvRuns"></dl></div>
+        <div class="card"><div class="ch"><div><h2>Access</h2></div></div><dl class="kv" id="kvAccess"></dl></div>
+        <div class="card"><div class="ch"><div><h2>GitHub</h2></div></div><dl class="kv" id="kvGitHub"></dl></div>
+        <div class="card"><div class="ch"><div><h2>Health</h2></div></div><dl class="kv" id="kvHealth"></dl></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="ch"><div><h2>Refresh the data</h2></div></div>
+        <p class="note">Regenerate the file this page reads, then reload:</p>
+        <p><code>lenscheck dashboard refresh . --backfill 12</code></p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="tip" aria-hidden="true"></div>
+
+<script>
+(function(){
+"use strict";
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+
+/* DOM helpers: data strings always go in via textContent, never markup */
+function el(tag,attrs,...kids){
+  const n=document.createElement(tag);
+  if(attrs)for(const k in attrs){const v=attrs[k];if(v==null||v===false)continue;
+    if(k==="class")n.className=v;else if(k==="text")n.textContent=v;else if(k==="style")n.style.cssText=v;
+    else if(k.slice(0,2)==="on")n.addEventListener(k.slice(2),v);else n.setAttribute(k,v===true?"":v)}
+  for(const c of kids.flat()){if(c==null||c===false)continue;n.appendChild(typeof c==="object"?c:document.createTextNode(String(c)))}
+  return n;
+}
+const NS="http://www.w3.org/2000/svg";
+function sv(tag,attrs,style){const n=document.createElementNS(NS,tag);if(attrs)for(const k in attrs)n.setAttribute(k,attrs[k]);if(style)Object.assign(n.style,style);return n}
+function stext(x,y,txt,style,anchor){const t=sv("text",{x:x,y:y,"text-anchor":anchor||"start"},style);t.textContent=txt;return t}
+
+/* ---------------- tooltip ---------------- */
+const tipEl=$("#tip");
+const tip={
+  show(x,y,title,rows){
+    tipEl.textContent="";tipEl.append(el("div",{class:"tt",text:title}));
+    rows.forEach(r=>tipEl.append(el("div",{class:"row"},el("span",{class:"key",style:"background:var("+r.c+")"}),el("b",{text:String(r.v)}),el("span",{class:"tl",text:r.l}))));
+    tipEl.style.opacity="1";
+    const w=tipEl.offsetWidth,h=tipEl.offsetHeight;let L=x+14,T=y-h-10;
+    if(L+w>innerWidth-8)L=Math.max(8,x-w-14);if(T<8)T=y+16;
+    tipEl.style.left=L+"px";tipEl.style.top=T+"px";
+  },
+  hide(){tipEl.style.opacity="0"}
+};
+
+/* ---------------- charts ---------------- */
+function niceStep(max,count){const raw=max/count;const mag=Math.pow(10,Math.floor(Math.log10(raw||1)));const n=raw/mag;
+  return Math.max(1,(n<=1?1:n<=2?2:n<=5?5:10)*mag)}
+
+function lineChart(host,o){
+  host.textContent="";
+  const W=Math.max(260,Math.floor(host.clientWidth||600)),H=210,m={t:12,r:46,b:26,l:36};
+  const pw=W-m.l-m.r,ph=H-m.t-m.b,n=o.values.length;
+  const vmax=Math.max.apply(null,o.values.concat([1])),step=niceStep(vmax,4),top=Math.ceil(vmax/step)*step;
+  const X=i=>m.l+(n===1?pw/2:i*pw/(n-1)), Y=v=>m.t+ph-(v/top)*ph;
+  const svg=sv("svg",{viewBox:"0 0 "+W+" "+H,width:W,height:H,role:"img",tabindex:"0",
+    "aria-label":o.name+": "+o.values[n-1]+" now, "+o.values[0]+" on "+fmtD(o.dates[0])+". Use arrow keys to step through days."});
+  for(let v=0;v<=top;v+=step){const y=Y(v);
+    svg.append(sv("line",{x1:m.l,x2:W-m.r,y1:y,y2:y},{stroke:v===0?"var(--faint)":"var(--line)",strokeWidth:"1"}));
+    svg.append(stext(m.l-8,y+4,String(v),{fill:"var(--mut)",fontSize:"11px",fontVariantNumeric:"tabular-nums"},"end"))}
+  [0,Math.floor((n-1)/2),n-1].forEach((i,k)=>svg.append(stext(X(i),H-6,fmtD(o.dates[i]),{fill:"var(--mut)",fontSize:"11px"},k===0?"start":k===2?"end":"middle")));
+  let d="";o.values.forEach((v,i)=>{d+=(i?"L":"M")+X(i).toFixed(1)+","+Y(v).toFixed(1)});
+  svg.append(sv("path",{d:d+"L"+X(n-1).toFixed(1)+","+Y(0)+"L"+X(0).toFixed(1)+","+Y(0)+"Z"},{fill:"var("+o.colorVar+")",fillOpacity:".1",stroke:"none"}));
+  svg.append(sv("path",{d:d},{fill:"none",stroke:"var("+o.colorVar+")",strokeWidth:"2",strokeLinejoin:"round",strokeLinecap:"round"}));
+  const ex=X(n-1),ey=Y(o.values[n-1]);
+  svg.append(sv("circle",{cx:ex,cy:ey,r:4},{fill:"var("+o.colorVar+")",stroke:"var(--panel)",strokeWidth:"2"}));
+  svg.append(stext(ex+9,ey+4,String(o.values[n-1]),{fill:"var(--fg)",fontSize:"12px",fontWeight:"600"}));
+  const cross=sv("line",{y1:m.t,y2:m.t+ph,x1:0,x2:0},{stroke:"var(--mut)",strokeWidth:"1",opacity:"0"});
+  const hd=sv("circle",{r:4,cx:0,cy:0},{fill:"var("+o.colorVar+")",stroke:"var(--panel)",strokeWidth:"2",opacity:"0"});
+  const hit=sv("rect",{x:m.l-8,y:0,width:pw+16,height:H},{fill:"transparent",cursor:"crosshair"});
+  svg.append(cross,hd,hit);
+  let cur=-1;
+  function show(i,cx,cy){cur=i;const x=X(i),y=Y(o.values[i]);
+    cross.setAttribute("x1",x);cross.setAttribute("x2",x);cross.style.opacity="1";
+    hd.setAttribute("cx",x);hd.setAttribute("cy",y);hd.style.opacity="1";
+    const r=svg.getBoundingClientRect();
+    tip.show(cx!=null?cx:r.left+x*(r.width/W),cy!=null?cy:r.top+y*(r.height/H),fmtD(o.dates[i]),[{v:o.values[i],l:o.name,c:o.colorVar}])}
+  function hide(){cross.style.opacity="0";hd.style.opacity="0";tip.hide();cur=-1}
+  hit.addEventListener("pointermove",e=>{const r=svg.getBoundingClientRect();const px=(e.clientX-r.left)*(W/r.width);
+    show(Math.max(0,Math.min(n-1,Math.round((px-m.l)/pw*(n-1)))),e.clientX,e.clientY)});
+  hit.addEventListener("pointerleave",hide);
+  svg.addEventListener("focus",()=>show(n-1));svg.addEventListener("blur",hide);
+  svg.addEventListener("keydown",e=>{const c=cur<0?n-1:cur;
+    if(e.key==="ArrowLeft"){show(Math.max(0,c-1));e.preventDefault()}
+    else if(e.key==="ArrowRight"){show(Math.min(n-1,c+1));e.preventDefault()}
+    else if(e.key==="Escape")hide()});
+  host.append(svg);
+}
+
+function fitLabel(s,px){const max=Math.max(4,Math.floor(px/7.1));return s.length>max?s.slice(0,max-1)+"…":s}
+function barChart(host,rows,o){
+  host.textContent="";
+  const W=Math.max(260,Math.floor(host.clientWidth||600)),rowH=30,bar=16,labelW=Math.min(200,Math.round(W*.4)),rPad=40,m={t:4,b:4};
+  const H=m.t+rows.length*rowH+m.b,pw=W-labelW-rPad,vmax=Math.max.apply(null,rows.map(r=>r.value).concat([1]));
+  const svg=sv("svg",{viewBox:"0 0 "+W+" "+H,width:W,height:H,role:"group","aria-label":o.name+" by entity"});
+  svg.append(sv("line",{x1:labelW,x2:labelW,y1:m.t,y2:H-m.b},{stroke:"var(--faint)",strokeWidth:"1"}));
+  rows.forEach((r,i)=>{
+    const y=m.t+i*rowH,by=y+(rowH-bar)/2,w=r.value/vmax*pw,x0=labelW;
+    const g=sv("g",{tabindex:"0",role:"img","aria-label":r.label+": "+r.value+" "+o.unit});
+    g.append(stext(labelW-10,y+rowH/2+4,fitLabel(r.label,labelW-14),{fill:"var(--fg)",fontSize:"12.5px"},"end"));
+    if(w>0){const rr=Math.min(4,w);
+      g.append(sv("path",{d:"M"+x0+","+by+"H"+(x0+w-rr)+"Q"+(x0+w)+","+by+" "+(x0+w)+","+(by+rr)+"V"+(by+bar-rr)+"Q"+(x0+w)+","+(by+bar)+" "+(x0+w-rr)+","+(by+bar)+"H"+x0+"Z"},{fill:"var("+o.colorVar+")"}))}
+    g.append(stext(x0+w+6,y+rowH/2+4,String(r.value),{fill:"var(--fg)",fontSize:"12px",fontWeight:"600",fontVariantNumeric:"tabular-nums"}));
+    const hit=sv("rect",{x:0,y:y,width:W,height:rowH},{fill:"transparent"});g.append(hit);
+    const showT=(cx,cy)=>tip.show(cx,cy,r.label,[{v:r.value,l:o.name,c:o.colorVar}]);
+    hit.addEventListener("pointermove",e=>showT(e.clientX,e.clientY));hit.addEventListener("pointerleave",()=>tip.hide());
+    g.addEventListener("focus",()=>{const b=g.getBoundingClientRect();showT(b.left+labelW+w,b.top+8)});g.addEventListener("blur",()=>tip.hide());
+    svg.append(g);
+  });
+  host.append(svg);
+}
+
+function spark(values){
+  const W=84,H=22,n=values.length,max=Math.max.apply(null,values.concat([1]));
+  const X=i=>2+i*(W-8)/(n-1),Y=v=>H-4-(v/max)*(H-8);
+  let d="";values.forEach((v,i)=>{d+=(i?"L":"M")+X(i).toFixed(1)+","+Y(v).toFixed(1)});
+  const s=sv("svg",{viewBox:"0 0 "+W+" "+H,width:W,height:H,"aria-hidden":"true"});
+  s.append(sv("path",{d:d},{fill:"none",stroke:"var(--mut)",strokeWidth:"1.5",strokeLinejoin:"round",strokeLinecap:"round"}));
+  s.append(sv("circle",{cx:X(n-1),cy:Y(values[n-1]),r:2.8},{fill:"var(--acc)"}));
+  return s;
+}
+function dataTable(head,rows,numCols){
+  const t=el("table",{class:"t"});
+  t.append(el("thead",null,el("tr",null,head.map((h,i)=>el("th",{class:numCols.includes(i)?"num":null,scope:"col"},h)))));
+  t.append(el("tbody",null,rows.map(r=>el("tr",null,r.map((c,i)=>el("td",{class:numCols.includes(i)?"num":null},c))))));
+  return t;
+}
+
+/* ---------------- data ---------------- */
+const TOKEN=new URLSearchParams(location.search).get("token")||"";
+const fmtD=d=>d.toLocaleDateString("en-US",{month:"short",day:"numeric"});
+const SEV={crit:{i:"🔴",l:"Critical"},high:{i:"🟠",l:"High"},med:{i:"🟡",l:"Medium"},low:{i:"🟢",l:"Low"}};
+const sevBadge=s=>SEV[s]?el("span",{class:"sev "+s},SEV[s].i+" "+SEV[s].l):el("span",{class:"chip"},String(s||""));
+
+let D=null;
+let RAW=null, SCOPE="all";
+let UNIT="app", NAME="dashboard", TOTALS={}, ENT=[], DATES=[], OK_REPOS=[], TABLES=[], EGRESS=[], PII=[], LINKS=[], INVROWS=[], INVCOLS=[];
+const state={range:30,repo:"all",section:"overview"};
+let mxKind="all", piiFilter="all";
+let flowKind="all", flowEnt="all", flowQ="";
+let prRepo="all", prSev="all", prCheck="all", prState="open", prQ="";
+let P=null, EDIT=null, DRAFT=null, MON=null;
+let INVSEL=null;
+const FAIL_LABEL={off:"Off",none:"Comment only",violation:"Block on rule break",crit:"Block on 🔴"};
+const RUNNER_LABEL={actions:"Actions",bot:"Server bot",off:"Off"};
+const POL_PATTERN=/^[A-Za-z0-9._\/*?-]{1,200}$/;
+const SLUG=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+function globMatch(branch,pattern){
+  const src=String(pattern==null?"":pattern).replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".");
+  return new RegExp("^"+src+"$").test(String(branch||""));
+}
+function polUrl(){return "api/policy"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")}
+function clone(x){return JSON.parse(JSON.stringify(x))}
+const TV={};
+/* older servers/data carry no caps: allow everything as before */
+function can(c){const v=D&&D.viewer;return !v||!Array.isArray(v.caps)||v.caps.includes(c)}
+
+const unitLabel=()=>UNIT==="repo"?"Repositories":"Apps";
+const entityLabel=()=>UNIT==="repo"?"Repository":"App";
+const unitPlural=()=>UNIT==="repo"?"repos":"apps";
+const methodsText=m=>Array.isArray(m)?m.join(", "):(m||"");
+
+function adapt(d){
+  UNIT=d.unit||"app";
+  NAME=d.name||"dashboard";
+  TOTALS=d.totals||{};
+  const trend=d.trend||[];
+  OK_REPOS=(d.repos||[]).filter(r=>!r.error);
+  if(UNIT==="repo"){
+    ENT=OK_REPOS.map(r=>{
+      const c=r.counts||{};
+      const f=(r.invariants&&r.invariants.findings)||[];
+      return {id:r.name,endpoints:r.total||0,crit:c.crit||0,high:c.high||0,med:c.med||0,low:c.low||0,
+        open:r.open_writes||0,pii:r.pii_count||0,rules:(r.invariants&&r.invariants.rules)||0,
+        viol:f.filter(x=>x.kind==="STILL-VIOLATING"||x.kind==="STILL-OUT").reduce((a,x)=>a+(x.count||0),0),
+        inv:!!r.invariants};
+    });
+    ENT.forEach(e=>{
+      e.critS=trend.map(p=>p.repos&&p.repos[e.id]?p.repos[e.id].crit:null);
+      e.highS=trend.map(p=>p.repos&&p.repos[e.id]?p.repos[e.id].high:null);
+    });
+  } else {
+    const repo=OK_REPOS[0];
+    ENT=((repo&&repo.apps)||[]).map(a=>{
+      const c=a.counts||{};
+      return {id:a.app,endpoints:a.total||0,crit:c.crit||0,high:c.high||0,med:c.med||0,low:c.low||0,
+        open:a.open_writes||0,pii:a.pii_count||0,critS:null,highS:null};
+    });
+  }
+  DATES=trend.map(p=>new Date(p.date+"T00:00:00"));
+  TABLES=(d.tables||[]).filter(t=>t.shared)
+    .map(t=>({t:t.table,w:t.writers||[],r:t.readers||[],kind:t.kind,units:t.units||[]}));
+  TABLES.sort((a,b)=>b.units.length-a.units.length||String(a.t).localeCompare(String(b.t)));
+  EGRESS=d.egress||[];
+  PII=d.pii||[];
+  LINKS=UNIT==="repo"?(d.api_links||[]):[];
+  buildInv();
+}
+
+function buildInv(){
+  INVCOLS=UNIT==="repo"?OK_REPOS.map(r=>r.name):OK_REPOS.slice(0,1).map(r=>r.name);
+  const seen={};
+  OK_REPOS.forEach(r=>{if(!r.invariants)return;(r.invariants.findings||[]).forEach(f=>{if(f.stmt)seen[f.stmt]=true})});
+  INVROWS=Object.keys(seen);
+}
+
+/* The full response stays in RAW; D is the view. A picked repo becomes a synthetic
+   single-repo dataset so the existing "unit == app" path renders it. */
+function scopedData(raw, name){
+  if(!raw||raw.unit!=="repo")return raw;
+  const rec=(raw.repos||[]).find(r=>r&&r.name===name&&!r.error);
+  if(!rec)return raw;
+  const c=rec.counts||{};
+  return Object.assign({}, raw, {
+    unit:"app",
+    name:name,
+    repos:[rec],
+    totals:{repos:1,endpoints:rec.total||0,crit:c.crit||0,high:c.high||0,med:c.med||0,low:c.low||0,
+      open_writes:rec.open_writes||0,pii:rec.pii_count||0},
+    tables:rec.app_tables||[],
+    api_links:[],
+    task_links:[],
+    egress:(raw.egress||[]).filter(e=>(e.repos||[]).includes(name)),
+    pii:(raw.pii||[]).filter(x=>x.repo===name),
+    flows:(raw.flows||[]).filter(x=>x.repo===name),
+    journeys:(raw.journeys||[]).filter(x=>x.repo===name),
+    prs:raw.prs==null?raw.prs:raw.prs.filter(p=>p.repo===name),
+    trend:(raw.trend||[]).map(p=>{
+      const r=p.repos&&p.repos[name];
+      return {date:p.date,totals:r?Object.assign({},r):{},repos:r?{[name]:r}:{}};
+    })
+  });
+}
+function matchQ(q, ...parts){
+  const s=String(q==null?"":q).trim().toLowerCase();
+  if(!s)return true;
+  const hay=[];
+  const push=v=>{if(v==null)return;if(Array.isArray(v))v.forEach(push);else hay.push(String(v).toLowerCase())};
+  parts.forEach(push);
+  return hay.join(" ").includes(s);
+}
+
+/* ---------------- loading states ---------------- */
+function showMessage(title,...lines){
+  const main=$("#main");if(!main)return;
+  const shell=$(".shell");if(shell)shell.style.gridTemplateColumns="1fr";
+  const side=$(".side");if(side)side.style.display="none";
+  main.textContent="";
+  const card=el("div",{class:"card",style:"max-width:680px;margin:40px auto"});
+  card.append(el("h2",null,title));
+  lines.forEach(l=>card.append(l));
+  main.append(card);
+}
+
+function showNoData(){
+  showMessage("No dashboard data yet",
+    el("p",{class:"note"},"Generate the file this page reads, then reload:"),
+    el("p",null,el("code",null,"lenscheck dashboard refresh . --backfill 12")),
+    el("p",{class:"note"},"then reload this page."));
+}
+
+async function load(){
+  let r;
+  try{
+    r=await fetch("api/dashboard"+(TOKEN?"?token="+encodeURIComponent(TOKEN):""));
+  }catch(e){
+    showMessage("Could not load dashboard data",el("p",{class:"note"},String((e&&e.message)||e)));
+    return;
+  }
+  if(r.status===401){
+    showMessage("Add ?token=… to the URL",
+      el("p",{class:"note"},"The dashboard data is protected. Append your token to this page's address, then reload."));
+    return;
+  }
+  if(r.status===403){
+    let msg="";
+    try{const j=await r.json();msg=(j&&j.error)||""}catch(e){}
+    showMessage("You're signed in, but have no Lenscheck role",
+      el("p",{class:"note"},(msg||"Access denied.")+" Ask a Lenscheck admin to add your team."));
+    return;
+  }
+  if(r.status===404){showNoData();return}
+  if(!r.ok){
+    showMessage("Could not load dashboard data",el("p",{class:"note"},"HTTP "+r.status));
+    return;
+  }
+  try{RAW=await r.json()}catch(e){
+    showMessage("Could not read dashboard data",el("p",{class:"note"},String((e&&e.message)||e)));
+    return;
+  }
+  SCOPE=new URLSearchParams(location.search).get("repo")||"all";
+  applyScope();
+}
+
+function applyScope(){
+  D=SCOPE==="all"?RAW:scopedData(RAW,SCOPE);
+  if(SCOPE!=="all"&&D===RAW)SCOPE="all";
+  adapt(D);
+  render();
+  renderScopeBar();
+}
+
+function setScope(name){
+  SCOPE=name||"all";
+  const rq=$("#repoQ");if(rq)rq.value="";
+  const params=new URLSearchParams(location.search);
+  if(SCOPE==="all")params.delete("repo");else params.set("repo",SCOPE);
+  const qs=params.toString();
+  history.replaceState(null,"",location.pathname+(qs?"?"+qs:"")+location.hash);
+  applyScope();
+}
+
+function renderScopeBar(){
+  const sel=$("#scopeSel"),crumb=$("#crumb");
+  const on=!!(RAW&&RAW.unit==="repo");
+  if(sel)sel.hidden=!on;
+  if(crumb)crumb.hidden=!on;
+  if(!on){if(sel)sel.textContent="";if(crumb)crumb.textContent="";return}
+  if(crumb){
+    crumb.textContent="";
+    if(SCOPE==="all")crumb.append(document.createTextNode("All repos"));
+    else{
+      crumb.append(el("button",{class:"btn",type:"button",onclick:()=>setScope("all")},"All repos"));
+      crumb.append(document.createTextNode(" › "+SCOPE));
+    }
+  }
+  if(sel){
+    sel.textContent="";
+    sel.append(el("option",{value:"all"},"All repos"));
+    (RAW.repos||[]).filter(r=>r&&!r.error).map(r=>r.name).sort().forEach(n=>sel.append(el("option",{value:n},n)));
+    sel.value=SCOPE;
+  }
+}
+
+/* ---------------- overview ---------------- */
+function rangeIdx(){
+  if(!DATES.length)return [];
+  const n=state.range,ref=DATES[DATES.length-1].getTime(),cut=ref-(n-1)*86400000;
+  let idx=DATES.map((d,i)=>i).filter(i=>DATES[i].getTime()>=cut);
+  if(!idx.length)idx=[DATES.length-1];
+  return idx;
+}
+function totalsAt(key,idx){return idx.map(i=>(D.trend[i].totals||{})[key]||0)}
+function deltaEl(d,n,downIsGood){
+  if(!d)return el("div",{class:"delta"},"No change vs "+n+" days ago");
+  const good=downIsGood?d<0:d>0;
+  return el("div",{class:"delta"},el("span",{class:good?"good":"bad"},(d<0?"▼ ":"▲ ")+Math.abs(d))," vs "+n+" days ago");
+}
+function renderOverview(){
+  const idx=rangeIdx(),dates=idx.map(i=>DATES[i]);
+  const critT=totalsAt("crit",idx),highT=totalsAt("high",idx);
+  const critD=critT.length>1?critT[critT.length-1]-critT[0]:0;
+  const highD=highT.length>1?highT[highT.length-1]-highT[0]:0;
+  const scope=state.repo!=="all"?state.repo:("across "+ENT.length+" "+unitPlural());
+
+  const tiles=$("#tiles");tiles.textContent="";
+  tiles.classList.toggle("t6",Array.isArray(D.prs)&&D.prs.length>0);
+  tiles.append(
+    el("div",{class:"card tile hero"},
+      el("div",{class:"label"},"Endpoints"),
+      el("div",{class:"val"},(TOTALS.endpoints||0).toLocaleString()),
+      el("div",{class:"delta"},scope)),
+    el("div",{class:"card tile"},
+      el("div",{class:"label"},"🔴 Critical findings"),
+      el("div",{class:"val"},String(TOTALS.crit||0)),
+      deltaEl(critD,state.range,true)),
+    el("div",{class:"card tile"},
+      el("div",{class:"label"},"🟠 High findings"),
+      el("div",{class:"val"},String(TOTALS.high||0)),
+      deltaEl(highD,state.range,true)),
+    el("div",{class:"card tile"},
+      el("div",{class:"label"},"Open writes"),
+      el("div",{class:"val"},String(TOTALS.open_writes||0)),
+      el("div",{class:"delta"},"unauthenticated DB writes")),
+    el("div",{class:"card tile"},
+      el("div",{class:"label"},"PII endpoints"),
+      el("div",{class:"val"},String(TOTALS.pii||0)),
+      el("div",{class:"delta"},"🔒 personal data")),
+    Array.isArray(D.prs)&&D.prs.length?el("div",{class:"card tile"},
+      el("div",{class:"label"},"PRs blocked (7 days)"),
+      el("div",{class:"val"},String(prBlocked7())),
+      el("div",{class:"delta"},"⛔ gate said no")):"");
+
+  const note=$("#trendNote"),grid=$("#trendGrid");
+  if((D.trend||[]).length<2){
+    grid.style.display="none";note.hidden=false;
+  }else{
+    grid.style.display="grid";note.hidden=true;
+    $("#critSub").textContent="Last "+state.range+" days · "+scope;
+    $("#highSub").textContent="Last "+state.range+" days · "+scope;
+    let critS={dates:dates,values:critT},highS={dates:dates,values:highT};
+    if(UNIT==="repo"&&state.repo!=="all"){
+      const pick=key=>{
+        const pairs=idx.map(i=>({d:DATES[i],v:(D.trend[i].repos&&D.trend[i].repos[state.repo])?D.trend[i].repos[state.repo][key]:null}))
+          .filter(p=>p.v!=null);
+        return pairs.length?{dates:pairs.map(p=>p.d),values:pairs.map(p=>p.v)}:null;
+      };
+      const cs=pick("crit");if(cs)critS=cs;
+      const hs=pick("high");if(hs)highS=hs;
+    }
+    lineChart($("#c-crit"),{values:critS.values,dates:critS.dates,colorVar:"--crit",name:"Critical findings"});
+    lineChart($("#c-high"),{values:highS.values,dates:highS.dates,colorVar:"--high",name:"High findings"});
+    TV["c-crit"]=()=>dataTable(["Date","🔴 Critical"],critS.dates.map((d,i)=>[fmtD(d),critS.values[i]]).reverse(),[1]);
+    TV["c-high"]=()=>dataTable(["Date","🟠 High"],highS.dates.map((d,i)=>[fmtD(d),highS.values[i]]).reverse(),[1]);
+  }
+
+  const all=state.repo==="all",bb=$("[data-tv='c-bar']");
+  if(!all){bb.setAttribute("aria-pressed","false");bb.textContent="Table view";$("#c-bar-tv").hidden=true}
+  bb.hidden=!all;$("#barNote").hidden=all;
+  $("#c-bar").hidden=!all||bb.getAttribute("aria-pressed")==="true";
+  const rows=ENT.slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).map(e=>({label:e.id,value:e.crit}));
+  if(all&&!$("#c-bar").hidden)barChart($("#c-bar"),rows,{colorVar:"--crit",name:"Critical findings",unit:"critical findings"});
+  TV["c-bar"]=()=>dataTable([entityLabel(),"🔴 Critical"],rows.map(r=>[r.label,r.value]),[1]);
+  ["c-crit","c-high","c-bar"].forEach(id=>{const tv=$("#"+id+"-tv");if(TV[id]&&!tv.hidden){tv.textContent="";tv.append(TV[id]())}});
+
+  const sb=$("#scoreboard");sb.textContent="";
+  const repoMode=UNIT==="repo";
+  const head=[UNIT==="repo"?"Repo":"App","🔴","🟠","🟡","Endpoints","Open writes","PII"];
+  if(repoMode)head.push("Rules","Violations");
+  if(repoMode)head.push(state.range+"-day 🔴 trend");
+  const numeric=new Set([1,2,3,4,5,6]);if(repoMode){numeric.add(7);numeric.add(8)}
+  sb.append(el("thead",null,el("tr",null,head.map((h,i)=>el("th",{scope:"col",class:numeric.has(i)?"num":null},h)))));
+  const tb=el("tbody");
+  ENT.slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
+    const tds=[el("td",null,el("div",{class:"rname"},e.id))];
+    [e.crit,e.high,e.med,e.endpoints,e.open,e.pii].forEach(v=>tds.push(el("td",{class:"num"},String(v))));
+    if(repoMode){
+      tds.push(el("td",{class:"num"},String(e.rules||0)),el("td",{class:"num"},String(e.viol||0)));
+      const s=idx.map(i=>e.critS?e.critS[i]:null).filter(v=>v!=null);
+      tds.push(el("td",null,s.length>=2?spark(s):el("span",{class:"rmeta"},"—")));
+    }
+    tb.append(el("tr",null,tds));
+  });
+  if(!ENT.length)tb.append(el("tr",null,el("td",{colspan:String(head.length),class:"note"},"none found")));
+  sb.append(tb);
+  renderPRActivity();
+}
+
+/* ---------------- PR feed ---------------- */
+function prBadge(check){
+  if(check==="blocked")return el("span",{class:"st new"},"⛔ Blocked");
+  if(check==="pass")return el("span",{class:"st ok"},"✅ Passed");
+  if(check==="running")return el("span",{class:"st gf"},"⏳ Running");
+  return el("span",{class:"rmeta"},"—");
+}
+function prSevCell(sev){return sev?sevBadge(sev):el("span",{class:"rmeta"},"—")}
+function countsCell(review){
+  if(!review||!review.counts)return el("span",{class:"rmeta"},"—");
+  const c=review.counts,wrap=el("span",{class:"counts"});
+  [["crit","🔴"],["high","🟠"],["med","🟡"],["low","🟢"]].forEach(([k,ico])=>{
+    const n=c[k]||0;if(n)wrap.append(el("span",null,ico+" "+n));
+  });
+  return wrap.childNodes.length?wrap:el("span",{class:"rmeta"},"—");
+}
+function runnerCell(runner){
+  if(runner==="bot")return el("span",{class:"chip"},"Server bot");
+  if(runner==="actions")return el("span",{class:"chip"},"Actions");
+  return el("span",{class:"rmeta"},"—");
+}
+function toggleDetail(btn,id){
+  const row=document.getElementById(id);if(!row)return;
+  const open=btn.getAttribute("aria-expanded")==="true";
+  btn.setAttribute("aria-expanded",String(!open));
+  btn.textContent=open?"▸":"▾";
+  row.hidden=open;
+}
+function detailBody(p){
+  if(!can("risky")&&p.review){
+    const box=el("div",{class:"dgrid"});
+    box.append(el("p",{class:"note"},"🔒 Endpoint detail is for engineers and security."));
+    const wrap=el("div",null,box);
+    wrap.append(el("p",null,el("a",{href:p.url,target:"_blank",rel:"noopener"},"Open on GitHub →")));
+    return wrap;
+  }
+  const box=el("div",{class:"dgrid"});
+  const left=el("div"),right=el("div");
+  left.append(el("h3",null,"Semantic changes"));
+  if(p.review){
+    const ch=p.review.changes||[];
+    if(ch.length){
+      const ul=el("ul");
+      ch.forEach(c=>{
+        const icon=(SEV[c.sev]&&SEV[c.sev].i)||"";
+        ul.append(el("li",null,icon+" "+String(c.kind||"")+" · "+String(c.route||"")+" — "+String(c.why||"")));
+      });
+      left.append(ul);
+    }else left.append(el("p",{class:"note"},"No semantic changes."));
+  }else{
+    left.append(el("p",{class:"note"},p.runner==="actions"
+      ?"Reviewed by GitHub Actions — the details are in the PR comment."
+      :"Not reviewed by the bot yet."));
+  }
+  right.append(el("h3",null,"Flow (after)"));
+  if(p.review&&p.review.flow){
+    const ul=el("ul",{class:"flowlist"});
+    String(p.review.flow).split(" → ").forEach(s=>ul.append(el("li",null,s)));
+    right.append(ul);
+  }else right.append(el("p",{class:"note"},"—"));
+  box.append(left,right);
+  const wrap=el("div",null,box);
+  const guards=(p.review&&p.review.guards)||[];
+  if(guards.length){                               // advisory: a condition protecting a sensitive step changed
+    wrap.append(el("h3",{style:"margin-top:12px"},"Guard changes"));
+    const ul=el("ul");
+    guards.forEach(g=>ul.append(el("li",null,String(g.sev||"")+" "+String(g.text||"")
+      +(g.route?" on "+String(g.route):"")+(g.loc?" — "+String(g.loc):""))));
+    wrap.append(ul);
+  }
+  wrap.append(el("p",null,el("a",{href:p.url,target:"_blank",rel:"noopener"},"Open on GitHub →")));
+  return wrap;
+}
+function prBlocked7(){
+  const list=D&&Array.isArray(D.prs)?D.prs:[];
+  if(!list.length)return 0;
+  const now=Date.parse(D.generated_at);if(!now)return 0;
+  const cut=now-7*86400000;
+  return list.filter(p=>{const t=Date.parse(p.updated_at);return p.check==="blocked"&&t&&t>=cut&&t<=now}).length;
+}
+function renderPRs(){
+  const body=$("#prBody");if(!body)return;
+  body.textContent="";
+  const off=D&&D.prs===null;
+  const list=D&&Array.isArray(D.prs)?D.prs:[];
+  const repoNames=[];
+  list.forEach(p=>{if(p.repo&&!repoNames.includes(p.repo))repoNames.push(p.repo)});
+  const sel=$("#prRepo"),wrap=$("#prRepoWrap");
+  if(sel){
+    sel.textContent="";
+    sel.append(el("option",{value:"all"},"All"));
+    repoNames.forEach(r=>sel.append(el("option",{value:r},r)));
+    if(prRepo!=="all"&&!repoNames.includes(prRepo))prRepo="all";
+    sel.value=prRepo;
+  }
+  if(wrap)wrap.style.display=repoNames.length<=1?"none":"flex";
+
+  const q=(prQ||"").trim().toLowerCase();
+  const rows=list.filter(p=>{
+    if(prState==="open"&&p.state!=="open")return false;
+    if(prSev!=="all"&&p.sev!==prSev)return false;
+    if(prCheck==="none"){if(p.check)return false}
+    else if(prCheck!=="all"&&p.check!==prCheck)return false;
+    if(prRepo!=="all"&&p.repo!==prRepo)return false;
+    if(q&&!(String(p.title||"").toLowerCase().includes(q)||String(p.author||"").toLowerCase().includes(q)
+      ||String(p.head||"").toLowerCase().includes(q)))return false;
+    return true;
+  });
+
+  if(off){
+    body.append(el("div",{class:"card"},
+      el("p",null,"PR feed is off."),
+      el("p",null,el("code",null,"lenscheck dashboard refresh … --prs 30")),
+      el("p",{class:"note"},"Private repos need GITHUB_TOKEN set where refresh runs.")));
+  }else if(!list.length){
+    body.append(el("p",{class:"note"},"No recent PRs found."));
+  }else{
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,
+      el("th",{scope:"col"},""),el("th",{scope:"col"},"Pull request"),
+      el("th",{scope:"col"},"Top severity"),el("th",{scope:"col"},"Findings"),
+      el("th",{scope:"col"},"Check"),el("th",{scope:"col"},"Runner"),
+      el("th",{class:"num",scope:"col"},"Updated"))));
+    const tb=el("tbody");
+    rows.forEach((p,i)=>{
+      const name=String(p.repo||"")+" #"+p.number+" · "+String(p.title||"");
+      let meta=p.head&&p.base?String(p.head)+" → "+String(p.base):"";
+      meta+=(meta?" · ":"")+String(p.author||"—")+" · "+String(p.state||"");
+      const detailId="prd-"+i;
+      const xb=el("button",{class:"xbtn",type:"button","aria-expanded":"false",
+        "aria-controls":detailId,"aria-label":"Show details for #"+p.number,text:"▸",
+        onclick:function(){toggleDetail(this,detailId)}});
+      tb.append(
+        el("tr",null,
+          el("td",null,xb),
+          el("td",null,
+            el("div",{class:"rname"},el("a",{href:p.url,target:"_blank",rel:"noopener"},name)),
+            el("div",{class:"rmeta mono"},meta)),
+          el("td",null,prSevCell(p.sev)),
+          el("td",null,countsCell(p.review)),
+          el("td",null,prBadge(p.check)),
+          el("td",null,runnerCell(p.runner)),
+          el("td",{class:"num"},ago(p.updated_at))),
+        el("tr",{class:"detail",id:detailId,hidden:true},
+          el("td",{colspan:"7"},detailBody(p))));
+    });
+    if(!rows.length)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},"No PRs match these filters.")));
+    t.append(tb);
+    body.append(el("div",{class:"card"},el("div",{class:"tw"},t)));
+  }
+  (D.repos||[]).filter(r=>r.prs_error).forEach(r=>{
+    body.append(el("p",{class:"note"},String(r.name)+": couldn't read PRs — "+String(r.prs_error)));
+  });
+}
+function renderPRActivity(){
+  const host=$("#prActivity");if(!host)return;
+  host.textContent="";
+  if(!D||!Array.isArray(D.prs)||!D.prs.length)return;
+  const rows=D.prs.filter(p=>UNIT!=="repo"||state.repo==="all"||p.repo===state.repo).slice(0,8);
+  const icon=c=>c==="blocked"?"⛔":c==="pass"?"✅":c==="running"?"⏳":"💬";
+  const card=el("div",{class:"card",style:"margin-bottom:14px"});
+  card.append(el("div",{class:"ch"},el("div",null,el("h2",null,"Recent PR activity"))));
+  const ul=el("ul",{class:"feed"});
+  rows.forEach(p=>{
+    ul.append(el("li",null,
+      el("span",{class:"fi"},icon(p.check)),
+      el("div",{class:"fb"},
+        el("div",{class:"ft"},el("a",{href:p.url,target:"_blank",rel:"noopener"},
+          String(p.repo||"")+" #"+p.number+" "+String(p.title||""))),
+        el("div",{class:"fm"},prSevCell(p.sev)," · ",String(p.state||"")," · ",ago(p.updated_at)))));
+  });
+  if(!rows.length)ul.append(el("li",null,el("span",{class:"note"},"No recent PRs.")));
+  card.append(ul);
+  host.append(card);
+}
+function renderDigestLines(text){
+  const bd=el("div",{class:"bd"});
+  String(text).split(/\r?\n/).forEach((ln,i)=>{
+    if(i)bd.append(el("br"));
+    const href=ln.match(/^<(https?:\/\/[^|>]+)\|([^>]+)>$/);
+    if(href){bd.append(el("a",{href:href[1],target:"_blank",rel:"noopener"},href[2]));return}
+    // Slack bolds *…* anywhere in a line: odd split parts are the bold ones
+    ln.split(/\*([^*]+)\*/).forEach((part,j)=>bd.append(j%2?el("b",null,part):document.createTextNode(part)));
+  });
+  return bd;
+}
+/* ---------------- digest & alerts ---------------- */
+function renderAlerts(){
+  const R=RAW||D;
+  const db=$("#digestBody");if(db)db.textContent="";
+  if(db){
+    if(R&&R.digest){
+      db.append(el("div",{class:"slack"},
+        el("div",{class:"av"},"🔍"),
+        el("div",null,
+          el("div",{class:"hd"},el("b",null,"Lenscheck"),el("span",{class:"app"},"APP")),
+          renderDigestLines(R.digest))));
+    }else{
+      db.append(el("p",{class:"note"},"Run lenscheck dashboard refresh to build the digest."));
+    }
+  }
+  const af=$("#alertsFeed");
+  if(af){
+    af.textContent="";
+    const list=(R&&Array.isArray(R.alerts))?R.alerts.slice(0,20):[];
+    list.forEach(a=>af.append(el("li",null,
+      el("span",{class:"fi"},"🚨"),
+      el("div",{class:"fb"},
+        el("div",{class:"ft"},String(a.text||"")),
+        el("div",{class:"fm"},ago(a.at))))));
+    if(!list.length)af.append(el("li",null,el("span",{class:"note"},"No alerts yet.")));
+  }
+  const how=$("#howSent");
+  if(how){
+    how.textContent="";
+    how.append(el("div",{class:"ch"},el("div",null,el("h2",null,"How it's sent"))));
+    [
+      ["lenscheck dashboard digest --slack $SLACK_WEBHOOK_URL","weekly (cron), posts the preview above"],
+      ["lenscheck dashboard refresh REPO… --alert-webhook $URL","every refresh, posts only what got worse"],
+      ["lenscheck dashboard poll REPO…","every few minutes: reviews new PR pushes, comments, labels and sets the lenscheck status (for repos without GitHub Actions)"]
+    ].forEach(([cmd,desc])=>how.append(el("p",null,el("code",null,cmd),el("span",{class:"note"}," — "+desc))));
+  }
+}
+
+/* ---------------- repos / apps ---------------- */
+function renderRepos(){
+  const title=$("#reposTitle");if(title)title.textContent=unitLabel();
+  const box=$("#repoCards");box.textContent="";
+  const q=$("#repoQ")?$("#repoQ").value:"";
+  ENT.filter(e=>matchQ(q,e.id)).slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
+    box.append(el("div",{class:"card rc"},
+      el("div",{class:"top"},
+        el("div",null,el("div",{class:"rname mono"},e.id),el("div",{class:"rmeta"},e.endpoints.toLocaleString()+" endpoints")),
+        e.crit?sevBadge("crit"):e.high?sevBadge("high"):sevBadge("low")),
+      el("div",{class:"stats"},
+        el("div",null,el("b",null,e.endpoints.toLocaleString()),el("span",null,"endpoints")),
+        el("div",null,el("b",null,"🔴 "+e.crit),el("span",null,"critical")),
+        el("div",null,el("b",null,"🟠 "+e.high),el("span",null,"high"))),
+      el("div",{class:"meta"},
+        el("span",{class:"chip"},"Open writes: "+e.open),
+        el("span",{class:"chip"},"PII: "+e.pii),
+        UNIT==="repo"?el("span",{class:"chip"},e.inv?"✓ Invariants bootstrapped":"— No invariants yet"):null),
+      UNIT==="repo"?el("div",{class:"acts"},
+        el("button",{class:"btn",type:"button",onclick:()=>setScope(e.id)},"Open →")):null));
+  });
+  if(UNIT==="repo"||((D.repos||[]).some(r=>r.error))){
+    (D.repos||[]).filter(r=>r.error).forEach(r=>{
+      box.append(el("div",{class:"card rc",style:"border-color:var(--crit)"},
+        el("div",{class:"rname mono"},r.name),
+        el("div",{class:"rmeta"},"Failed to analyze"),
+        el("p",{class:"note",style:"color:var(--crit)"},r.error||"unknown error")));
+    });
+  }
+  if(!box.children.length)box.append(el("p",{class:"note"},q?"No matches.":"none found"));
+}
+
+/* ---------------- shared tables ---------------- */
+function tableKind(t){return t.w.length>=2?"multi":t.w.length===1?"pc":"ro"}
+function renderShared(){
+  const sn=$("#sharedScopeNote");
+  if(sn){
+    sn.textContent="";
+    if(SCOPE!=="all"&&RAW&&RAW.unit==="repo"){
+      const rec=(RAW.repos||[]).find(r=>r&&r.name===SCOPE);
+      const n=(RAW.tables||[]).filter(t=>t&&t.shared&&(t.units||[]).includes(SCOPE)).length;
+      if(n>0){
+        const p=el("p",{class:"note"},SCOPE+" shares "+n+" table(s) with other repos ");
+        p.append(el("button",{class:"btn",type:"button",onclick:()=>{setScope("all");go("shared")}},"See all repos"));
+        sn.append(p);
+      }
+      if(rec&&!("app_tables" in rec))
+        sn.append(el("p",{class:"note"},"Refresh the dashboard to see this repo's app-level shared tables."));
+    }
+  }
+  const m=$("#matrix");m.textContent="";
+  const tq=$("#tableQ")?$("#tableQ").value:"";
+  const filtered=TABLES.filter(t=>(mxKind==="all"||tableKind(t)===mxKind)&&matchQ(tq,t.t,t.units));
+  const nm=$("#tableNoMatch");if(nm)nm.hidden=!(tq&&!filtered.length);
+  const shown=filtered.slice(0,60),more=filtered.length-shown.length;
+  const present=new Set();
+  shown.forEach(t=>{t.w.forEach(x=>present.add(x));t.r.forEach(x=>present.add(x))});
+  const cols=ENT.map(e=>e.id).filter(id=>present.has(id));
+  present.forEach(id=>{if(!cols.includes(id))cols.push(id)});
+  m.append(el("thead",null,el("tr",null,el("th",{class:"rowh",scope:"col"},"Table"),
+    cols.map(c=>el("th",{scope:"col",title:c},c)),el("th",{scope:"col"},"W"),el("th",{scope:"col"},"R"))));
+  const tb=el("tbody");
+  shown.forEach(t=>{
+    const k=tableKind(t);
+    const badge=k==="multi"?el("span",{class:"sev crit"},"🔴 Multi-writer"):k==="pc"?el("span",{class:"sev med"},"🟡 Producer → consumer"):el("span",{class:"st none"},"Read-only");
+    const tr=el("tr",null,el("th",{class:"rowh",scope:"row"},el("span",{class:"tn"},t.t),badge));
+    cols.forEach(c=>{
+      const w=t.w.includes(c),r=t.r.includes(c);
+      const cls=w?"c w":r?"c r":"c e",txt=w?"W":r?"R":"·";
+      const label=t.t+" · "+c+": "+(w?"writes":r?"reads":"not touched");
+      const td=el("td",{class:cls,tabindex:(w||r)?"0":null,"aria-label":label},txt);
+      if(w||r){
+        const show=(x,y)=>tip.show(x,y,t.t+" · "+c,[{v:w?"writes":"reads",l:"",c:w?"--write":"--read"}]);
+        td.addEventListener("pointermove",e=>show(e.clientX,e.clientY));
+        td.addEventListener("pointerleave",()=>tip.hide());
+        td.addEventListener("focus",()=>{const b=td.getBoundingClientRect();show(b.right,b.top)});
+        td.addEventListener("blur",()=>tip.hide());
+      }
+      tr.append(td);
+    });
+    tr.append(el("td",{class:"n"},String(t.w.length)),el("td",{class:"n"},String(t.r.length)));
+    tb.append(tr);
+  });
+  if(!shown.length&&!tq)tb.append(el("tr",null,el("td",{colspan:String(cols.length+3),class:"note"},"none found")));
+  m.append(tb);
+  const mt=$("#moreTables");mt.hidden=more<=0;mt.textContent=more>0?("+"+more+" more shared tables"):"";
+
+  const e=$("#egress");e.textContent="";
+  e.append(el("thead",null,el("tr",null,el("th",{scope:"col"},"Destination"),el("th",{scope:"col"},"Used by"))));
+  if(EGRESS.length){
+    e.append(el("tbody",null,EGRESS.map(x=>el("tr",null,
+      el("td",null,el("code",null,x.dest)),el("td",null,(x.repos||[]).join(", "))))));
+  }else{
+    e.append(el("tbody",null,el("tr",null,el("td",{colspan:"2",class:"note"},"none found"))));
+  }
+
+  const card=$("#xcallsCard");
+  if(!LINKS.length){card.hidden=true;return}
+  card.hidden=false;
+  const x=$("#xcalls");x.textContent="";
+  x.append(...Array.from(dataTable(["From","To","Method + call","Match"],
+    LINKS.map(l=>[l.from_repo,l.to_repo,el("code",null,(l.method?l.method+" ":"")+(l.call||"")),
+      el("span",{class:"chip"},l.match||"")]),[]).childNodes));
+}
+
+/* ---------------- PII ---------------- */
+function renderPII(){
+  const body=$("#piiBody");body.textContent="";
+  const locked=!!(D.viewer&&D.viewer.pii===false);
+  $("#piiFilter").hidden=locked;
+  const pnm=$("#piiNoMatch");if(pnm)pnm.hidden=true;
+  if(locked){   // the server already left the detail out; say who can see it
+    const g=(D.viewer.pii_groups||[]).join(", ");
+    body.append(el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"🔒 Per-endpoint PII detail is restricted"),
+      el("p",{class:"sub"},(g?"Visible to members of: "+g+". ":"")+"Totals stay visible: "+((D.totals||{}).pii||0)+" endpoints handle personal data.")))));
+    return;
+  }
+  const openAll=PII.filter(p=>(p.tags||[]).includes("open"));
+  body.append(el("div",{class:"tiles t3"},
+    el("div",{class:"card tile"},el("div",{class:"label"},"PII endpoints"),el("div",{class:"val"},String(PII.length))),
+    el("div",{class:"card tile"},el("div",{class:"label"},"Without authentication"),el("div",{class:"val"},String(openAll.length)),el("div",{class:"delta"},"tags include open")),
+    el("div",{class:"card tile"},el("div",{class:"label"},"Egress destinations"),el("div",{class:"val"},String(EGRESS.length)))));
+
+  const pq=$("#piiQ")?$("#piiQ").value:"";
+  const list=(piiFilter==="open"?openAll:PII).filter(p=>matchQ(pq,p.route,p.handler,p.app,p.repo,p.tables));
+  if(pnm)pnm.hidden=!(pq&&!list.length);
+  const card=el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"Where personal data goes"))));
+  const t=el("table",{class:"t"});
+  t.append(el("thead",null,el("tr",null,[entityLabel(),"Endpoint","Kind","Auth","Severity","Why","Location"].map(h=>el("th",{scope:"col"},h)))));
+  const tb=el("tbody");
+  list.forEach(p=>{
+    const isOpen=(p.tags||[]).includes("open");
+    const entity=UNIT==="repo"?p.repo:(p.app||p.repo);
+    tb.append(el("tr",null,
+      el("td",{class:"mono"},entity||"—"),
+      el("td",null,el("code",null,(methodsText(p.methods)+" "+(p.route||"")).trim())),
+      el("td",null,el("span",{class:"kind"},p.kind||"")),
+      el("td",null,isOpen?el("span",{class:"st new"},"❌ Open"):el("span",{class:"st ok"},"✅")),
+      el("td",null,sevBadge(p.sev)),
+      el("td",null,p.why||""),
+      el("td",{class:"mono"},p.loc||"")));
+  });
+  if(!list.length&&!pq)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},"none found")));
+  t.append(tb);
+  card.append(el("div",{class:"tw"},t));
+  body.append(card);
+}
+
+/* ---------------- invariants ---------------- */
+const VIOL_KINDS=["NEW VIOLATION","STILL-VIOLATING","WEAKENING","STILL-OUT"];
+function invCell(repoName,stmt){
+  const r=OK_REPOS.find(x=>x.name===repoName);
+  if(!r||!r.invariants)return el("span",{class:"st none"},"—");
+  const fs=(r.invariants.findings||[]).filter(x=>x.stmt===stmt);
+  if(!fs.length)return el("span",{class:"st ok"},"ok");
+  const viol=fs.filter(x=>VIOL_KINDS.includes(x.kind)).reduce((a,x)=>a+(x.count||0),0);
+  const acc=fs.filter(x=>x.kind==="ACCEPTED").reduce((a,x)=>a+(x.count||0),0);
+  if(!viol&&!acc)return el("span",{class:"st ok"},"ok");
+  const box=el("span");
+  if(viol)box.append(el("button",{class:"st new",type:"button",
+    "aria-label":"Show the "+viol+" violations of "+stmt+" in "+repoName,
+    onclick:()=>{INVSEL={repo:repoName,stmt};renderInvDetail()}},"viol:"+viol));
+  if(acc)box.append(el("button",{class:"st ok",type:"button",
+    "aria-label":"Show the accepted findings of "+stmt+" in "+repoName,
+    onclick:()=>{INVSEL={repo:repoName,stmt};renderInvDetail()}},"✅ "+acc+" accepted"));
+  return box;
+}
+function canAcceptHere(repo,finding){
+  return !!(P&&P.policy&&P.can_accept&&finding&&finding.id&&repo&&repo.slug);
+}
+function acceptedKey(e,slug,rule,route){
+  return String(e&&e.repo||"").toLowerCase()===String(slug||"").toLowerCase()
+    &&e.rule===rule&&e.route===route;
+}
+function renderInvDetail(){
+  const box=$("#invDetail");if(!box)return;
+  box.textContent="";
+  if(!INVSEL)return;
+  const repoName=INVSEL.repo,stmt=INVSEL.stmt;
+  const repo=OK_REPOS.find(x=>x.name===repoName);
+  const fs=repo&&repo.invariants&&Array.isArray(repo.invariants.findings)
+    ?repo.invariants.findings.filter(x=>x.stmt===stmt):[];
+  box.append(el("h3",null,stmt+" · "+repoName," ",
+    el("button",{class:"btn",type:"button",onclick:()=>{INVSEL=null;renderInvDetail()}},"Close")));
+
+  let formHolder=null;
+  function closeForm(){if(formHolder){formHolder.remove();formHolder=null}}
+  function openAcceptForm(row,f,rt){
+    closeForm();
+    const reason=el("input",{class:"inp",type:"text","aria-label":"Why is this acceptable?",
+      placeholder:"Why is this acceptable?"});
+    const until=el("input",{class:"inp",type:"date","aria-label":"Accepted until"});
+    const save=el("button",{class:"btn pri",type:"button",disabled:true},
+      P&&P.kind==="github"?"Save as PR":"Save");
+    reason.addEventListener("input",()=>{save.disabled=!reason.value.trim()});
+    save.addEventListener("click",()=>{
+      const text=reason.value.trim();if(!text)return;
+      const next=clone(P.policy);
+      next.accepted=(next.accepted||[]).filter(e=>!acceptedKey(e,repo.slug,f.id,rt.route));
+      const entry={repo:repo.slug,rule:f.id,route:rt.route,reason:text};
+      if(until.value)entry.until=until.value;
+      next.accepted.push(entry);
+      savePolicy(next,save,$("#invMsg"));
+    });
+    const cancel=el("button",{class:"btn",type:"button",onclick:()=>{closeForm()}},"Cancel");
+    const form=el("div",{class:"prow"},reason,until,save,cancel);
+    row.after(form);
+    formHolder=form;
+  }
+
+  let hasViolRows=false,acceptButtons=0;
+  fs.filter(f=>VIOL_KINDS.includes(f.kind)).forEach(f=>{
+    const routes=f.routes||[];
+    if((f.count||0)>0&&!routes.length){
+      box.append(el("p",{class:"note"},"🔒 Endpoint detail is for engineers and security."));
+      return;
+    }
+    routes.forEach(rt=>{
+      hasViolRows=true;
+      const row=el("div",{class:"prow"});
+      row.append(el("code",null,rt.route||""),el("span",null,rt.why||""),
+        el("span",{class:"rmeta"},rt.loc||""));
+      if(canAcceptHere(repo,f)){
+        acceptButtons++;
+        row.append(el("button",{class:"btn",type:"button",onclick:()=>openAcceptForm(row,f,rt)},"Accept"));
+      }
+      box.append(row);
+    });
+  });
+
+  fs.filter(f=>f.kind==="ACCEPTED").forEach(f=>{
+    const routes=f.routes||[];
+    if((f.count||0)>0&&!routes.length){
+      box.append(el("p",{class:"note"},"🔒 Endpoint detail is for engineers and security."));
+      return;
+    }
+    routes.forEach(rt=>{
+      const row=el("div",{class:"prow"});
+      row.append(el("code",null,rt.route||""),el("span",{class:"rmeta"},rt.why||""));
+      if(canAcceptHere(repo,f)){
+        const btn=el("button",{class:"btn",type:"button"},"Revoke");
+        btn.addEventListener("click",()=>{
+          const next=clone(P.policy);
+          next.accepted=(next.accepted||[]).filter(e=>!acceptedKey(e,repo.slug,f.id,rt.route));
+          savePolicy(next,btn,$("#invMsg"));
+        });
+        row.append(btn);
+      }
+      box.append(row);
+    });
+  });
+
+  if(hasViolRows&&!acceptButtons){
+    let note="";
+    if(!(P&&P.policy))note="To accept findings, configure a rules file (LENSCHECK_POLICY).";
+    else if(!P.can_accept)note="Only lead, security and admin can accept findings.";
+    else if(!repo||!repo.slug)note="This repo has no GitHub origin, so its findings can't be accepted.";
+    if(note)box.append(el("p",{class:"note"},note));
+  }
+}
+function renderInv(){
+  const t=$("#invTable"),note=$("#invNote"),nm=$("#invNoMatch");
+  t.textContent="";
+  const q=$("#invQ")?$("#invQ").value:"";
+  const rows=INVROWS.filter(stmt=>matchQ(q,stmt));
+  if(nm)nm.hidden=!(q&&!rows.length);
+  if(!rows.length){t.hidden=true;note.hidden=!!q;return}
+  t.hidden=false;note.hidden=true;
+  t.append(el("thead",null,el("tr",null,el("th",{scope:"col"},"Rule"),
+    INVCOLS.map(c=>el("th",{scope:"col"},c)))));
+  t.append(el("tbody",null,rows.map(stmt=>el("tr",null,
+    el("td",null,el("code",null,stmt)),
+    INVCOLS.map(c=>el("td",null,invCell(c,stmt)))))));
+}
+
+/* ---------------- flow catalog ---------------- */
+function flowEntity(f){return UNIT==="repo"?f.repo:f.app}
+function flowKindLabel(k){
+  const known={http:"HTTP",task:"Task",command:"Command",signal:"Signal"};
+  if(known[k])return known[k];
+  const s=String(k||"");
+  return s?s.charAt(0).toUpperCase()+s.slice(1):"";
+}
+function flowSearchText(f){
+  return [f.route,f.full_route,f.handler,f.summary,f.writes,f.reads]
+    .map(v=>Array.isArray(v)?v.join(" "):(v==null?"":String(v))).join(" ").toLowerCase();
+}
+function flowPath(repoName){
+  const r=(D.repos||[]).find(x=>x.name===repoName);
+  return r?r.path:"";
+}
+function tokenSuffix(){return TOKEN?"&token="+encodeURIComponent(TOKEN):""}
+function flowMethods(m){
+  const verbs=(Array.isArray(m)?m:[]).filter(v=>typeof v==="string"&&v&&!v.startsWith("<")&&!v.endsWith(".py"));
+  return verbs.length?verbs.join("/")+" ":"";
+}
+function traceHref(f){
+  return "flow?repo="+encodeURIComponent(flowPath(f.repo))+"&q="+encodeURIComponent(f.full_route||f.route||"")+tokenSuffix();
+}
+function writesCell(f){
+  const w=f.writes||[],r=f.reads||[];
+  const td=el("td");
+  if(w.length){
+    const box=el("span",{class:"tbls"});
+    w.slice(0,3).forEach(t=>box.append(el("code",null,"✎ "+t)));
+    if(w.length>3)box.append(el("span",{class:"rmeta"},"+"+(w.length-3)));
+    td.append(box);
+  }else{
+    td.append(el("span",{class:"rmeta"},"read-only"));
+  }
+  if(r.length)td.append(el("span",{class:"rmeta"}," · reads "+r.length));
+  return td;
+}
+function renderJourneys(){
+  const ul=$("#journeys");if(!ul)return;
+  ul.textContent="";
+  const js=D.journeys||[];
+  if(!js.length){
+    ul.append(el("li",null,el("span",{class:"note"},
+      "No saved journeys yet — save one as JSON in .lenscheck/journeys/ to list it here.")));
+    return;
+  }
+  js.forEach(j=>{
+    const dir=String(j.file||"").replace(/[\\/][^\\/]*$/,"");
+    const href="flow?repo="+encodeURIComponent(flowPath(j.repo))+"&journeys="+encodeURIComponent(dir)+
+      "&journey="+encodeURIComponent(j.file||"")+tokenSuffix();
+    ul.append(el("li",null,
+      el("span",{class:"fi"},"🧭"),
+      el("div",{class:"fb"},
+        el("div",{class:"ft"},j.title||j.name||""),
+        j.error?el("div",{class:"fm"},j.error):el("div",{class:"fm"},(j.repo||"")+" · "+(j.steps||0)+" steps")),
+      el("a",{class:"btn fa",href:href},"Open")));
+  });
+}
+function renderFlow(){
+  const u=$("#flowUnit");if(u)u.textContent=UNIT==="repo"?"repository":"app";
+
+  const kindSeg=$("#flowKind");
+  if(kindSeg){
+    kindSeg.textContent="";
+    const kinds=[];
+    (D.flows||[]).forEach(f=>{const k=f.kind||"";if(k&&!kinds.includes(k))kinds.push(k)});
+    kinds.sort();
+    const mk=(v,l)=>el("button",{type:"button","data-v":v,"aria-pressed":String(flowKind===v)},l);
+    kindSeg.append(mk("all","All"));
+    kinds.forEach(k=>kindSeg.append(mk(k,flowKindLabel(k))));
+    $$("#flowKind button").forEach(b=>b.addEventListener("click",()=>{flowKind=b.dataset.v;renderFlow()}));
+  }
+
+  const sel=$("#flowEnt");
+  if(sel){
+    const names=[];
+    (D.flows||[]).forEach(f=>{const n=flowEntity(f);if(n&&!names.includes(n))names.push(n)});
+    names.sort();
+    sel.textContent="";
+    sel.append(el("option",{value:"all"},"All"));
+    names.forEach(n=>sel.append(el("option",{value:n},n)));
+    if(flowEnt!=="all"&&!names.includes(flowEnt))flowEnt="all";
+    sel.value=flowEnt;
+  }
+
+  const list=$("#flowList");if(!list)return;
+  list.textContent="";
+  const all=D.flows||[];
+  if(!all.length){list.append(el("p",{class:"note"},"No entrypoints found."));renderJourneys();return}
+
+  const q=(flowQ||"").trim().toLowerCase();
+  const rows=all.filter(f=>(flowKind==="all"||f.kind===flowKind)
+    &&(flowEnt==="all"||flowEntity(f)===flowEnt)
+    &&(!q||flowSearchText(f).includes(q)));
+  if(!rows.length){list.append(el("p",{class:"note"},"No entrypoints match."));renderJourneys();return}
+
+  const groups=new Map();
+  rows.forEach(f=>{const e=flowEntity(f);if(!groups.has(e))groups.set(e,[]);groups.get(e).push(f)});
+  const order=Array.from(groups.keys()).sort((a,b)=>groups.get(b).length-groups.get(a).length||
+    String(a).localeCompare(String(b)));
+
+  // cap per group, not overall: one big repo must not hide the others in the "All" view
+  const LIMIT=flowEnt==="all"?10:200;
+  order.forEach(name=>{
+    const items=groups.get(name),take=items.slice(0,LIMIT);
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,
+      el("th",{scope:"col"},"Kind"),el("th",{scope:"col"},"Entrypoint"),
+      el("th",{scope:"col"},"Tables"),el("th",{scope:"col"},""))));
+    const tb=el("tbody");
+    take.forEach(f=>{
+      const cell=el("td",null,el("code",null,flowMethods(f.methods)+(f.full_route||f.route||"")));
+      cell.append(el("div",{class:"rmeta"},(f.handler||"")+(f.summary?" — "+f.summary:"")));
+      tb.append(el("tr",null,
+        el("td",null,el("span",{class:"kind"},f.kind||"")),
+        cell,writesCell(f),
+        el("td",null,can("trace")?el("a",{class:"btn",href:traceHref(f)},"Trace →"):el("span",{class:"rmeta"},"Trace →"))));
+    });
+    t.append(tb);
+    list.append(el("h3",null,name," ",el("span",{class:"rmeta"},String(items.length))));
+    list.append(el("div",{class:"tw"},t));
+    if(take.length<items.length)list.append(el("p",{class:"note"},
+      "+"+(items.length-take.length)+" more in "+name+" — pick it in the filter or search"));
+  });
+  renderJourneys();
+}
+
+/* ---------------- about ---------------- */
+function ago(iso){
+  const t=Date.parse(iso);if(!t)return "unknown";
+  const m=Math.max(0,Math.round((Date.now()-t)/60000));
+  if(m<1)return "just now";
+  if(m<60)return m+" min ago";
+  const h=Math.round(m/60);if(h<24)return h+" h ago";
+  return Math.round(h/24)+" d ago";
+}
+function localTime(iso){const t=Date.parse(iso);return t?new Date(t).toLocaleString():"unknown"}
+function shortSha(s){return s?String(s).slice(0,7):"—"}
+async function loadPolicy(){
+  let r=null;
+  try{
+    r=await fetch(polUrl());
+  }catch(e){
+    P={error:String((e&&e.message)||e)};
+    MON=null;renderPolicy();renderInv();renderAccepted();return;
+  }
+  let j=null;
+  try{j=await r.json()}catch(e){}
+  if(!r.ok)P={error:(j&&j.error)||("HTTP "+r.status)};
+  else P=j;
+  MON=(P&&P.policy&&Array.isArray(P.policy.monitor))?clone(P.policy.monitor):null;
+  renderPolicy();renderInv();renderAccepted();
+}
+
+async function savePolicy(next,btn,msgEl){
+  if(btn)btn.disabled=true;
+  const msg=msgEl||$("#polMsg");
+  if(msg)msg.textContent="";
+  let r=null;
+  try{
+    r=await fetch(polUrl(),{method:"POST",
+      headers:{"Content-Type":"application/json","X-Lenscheck":"1"},
+      body:JSON.stringify({policy:next,sha:P?P.sha:null})});
+  }catch(e){
+    if(msg)msg.textContent="Not saved: "+String((e&&e.message)||e);
+    if(btn)btn.disabled=false;
+    return;
+  }
+  let j=null;
+  try{j=await r.json()}catch(e){}
+  if(msg)msg.textContent="";
+  if(r.ok&&j&&j.pr){
+    if(msg)msg.append("Pull request #"+j.pr+" opened — it applies once merged. ",
+      el("a",{href:j.url,target:"_blank",rel:"noopener"},"View the pull request"));
+    EDIT=null;await loadPolicy();
+  }else if(r.ok&&j&&j.saved){
+    if(msg)msg.textContent="Saved.";
+    EDIT=null;await loadPolicy();
+  }else if(r.status===409){
+    if(msg)msg.append("Someone changed the rules since you opened them. ",
+      el("button",{class:"btn",type:"button",onclick:()=>loadPolicy()},"Reload"));
+    if(btn)btn.disabled=false;
+  }else if(r.status===400){
+    if(msg){
+      msg.append("Not saved: ");
+      const ul=el("ul");
+      ((j&&j.errors)||[]).forEach(e=>ul.append(el("li",null,String(e))));
+      msg.append(ul);
+    }
+    if(btn)btn.disabled=false;
+  }else{
+    if(msg)msg.textContent="Not saved: "+String((j&&j.error)||("HTTP "+r.status));
+    if(btn)btn.disabled=false;
+  }
+}
+
+function renderPolicy(){
+  const R=RAW||D;
+  const sub=$("#polSub"), body=$("#polBody"), ed=$("#polEditor"), monBody=$("#monBody"), roles=$("#polRoles");
+  if(!sub||!body||!ed||!monBody||!roles)return;
+  sub.textContent="";body.textContent="";ed.textContent="";monBody.textContent="";roles.textContent="";
+  const pol=P&&P.policy;
+  // with roles in the rules file, personal data goes by role, not by LENSCHECK_PII_GROUPS alone
+  const kvPii=$("#kvPii");
+  if(kvPii&&pol&&pol.access)kvPii.textContent="security and admin roles (see Roles)";
+
+  function runnerLabel(entry){return RUNNER_LABEL[(entry||{}).runner]||String((entry||{}).runner||"")}
+  function ruleText(entry){
+    return (((entry||{}).rules)||[]).map(r=>((r.base==="*")?"all other branches":r.base)+" → "+(FAIL_LABEL[r.fail_on]||r.fail_on)).join(" · ");
+  }
+  function saveLabel(){return P.kind==="github"?"Save as PR":"Save"}
+
+  if(pol){
+    if(P.kind==="github") sub.textContent="Saving opens a pull request on the rules file.";
+    else if(P.default&&!P.exists) sub.textContent="No settings saved yet — your first Save creates "+String(P.path||"policy.json")+".";
+    else sub.textContent="Saving writes "+String(P.path||"the rules file")+".";
+    if(!P.can_edit){                                  // say why the editors are locked, not just disable them
+      const r=Array.isArray(P.roles)&&P.roles.length?P.roles.join(", "):"none";
+      sub.append(el("br"),"Read-only — your role: "+r+". Changing branch rules needs lead or admin.");
+    }
+  }
+
+  /* ---- branch rules table ---- */
+  if(!pol){
+    const p=el("p",{class:"note"},String((P&&P.error)||"Not configured."));
+    if(String((P&&P.error)||"").includes("LENSCHECK_POLICY"))
+      p.append(el("br"),"Start one with ",el("code",null,"LENSCHECK_POLICY=file:lenscheck-policy.json"),".");
+    body.append(p);
+  }else{
+    const tw=el("div",{class:"tw"});
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,["Repo","Runner","Branch rules",""].map(h=>el("th",{scope:"col"},h)))));
+    const tb=el("tbody");
+    const editCell=(key,entry)=>P.can_edit
+      ?el("td",null,el("button",{class:"btn",type:"button","aria-label":"Edit rules for "+key,
+          onclick:()=>{EDIT=key;DRAFT=clone(entry);renderPolicy()}},"Edit"))
+      :el("td");
+    tb.append(el("tr",null,
+      el("td",{class:"rname"},"Everything else (default)"),
+      el("td",null,runnerLabel(pol.default)),
+      el("td",null,ruleText(pol.default)),
+      editCell("default",pol.default)));
+    Object.keys(pol.repos||{}).sort().forEach(key=>{
+      const entry=pol.repos[key];
+      tb.append(el("tr",null,
+        el("td",{class:"mono"},key),
+        el("td",null,runnerLabel(entry)),
+        el("td",null,ruleText(entry)),
+        editCell(key,entry)));
+    });
+    t.append(tb);tw.append(t);body.append(tw);
+
+    if(P.can_edit){
+      const row=el("div",{class:"prow"});
+      const seen={},slugs=[];
+      ((R&&R.repos)||[]).forEach(r=>{const s=r&&r.slug;if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
+      (MON||[]).forEach(s=>{if(s&&!seen[String(s).toLowerCase()]){seen[String(s).toLowerCase()]=1;slugs.push(s)}});
+      const existing=Object.keys(pol.repos||{}).map(k=>k.toLowerCase());
+      const sel=el("select",{"aria-label":"Repo to add rules for"});
+      sel.append(el("option",{value:""},"Add rules for a repo…"));
+      slugs.filter(s=>!existing.includes(s.toLowerCase())).sort().forEach(s=>sel.append(el("option",{value:s},s)));
+      row.append(sel,el("button",{class:"btn",type:"button",onclick:()=>{
+        const slug=sel.value;if(!slug)return;EDIT=slug;DRAFT=clone(pol.default);renderPolicy();
+      }},"Add"));
+      body.append(row);
+    }
+
+    if(P.pending&&P.pending.length){
+      body.append(el("p",{class:"note"},"Waiting for review:"));
+      const ul=el("ul");
+      P.pending.forEach(p=>ul.append(el("li",null,
+        el("a",{href:p.url,target:"_blank",rel:"noopener"},"#"+p.number+" "+(p.title||"")+" — "+(p.author||"")))));
+      body.append(ul);
+    }
+    if(P.history_url)body.append(el("p",null,el("a",{href:P.history_url,target:"_blank",rel:"noopener"},"History of the rules file →")));
+  }
+
+  /* ---- editor ---- */
+  ed.hidden=EDIT===null;
+  if(pol&&EDIT!==null&&DRAFT){
+    const isDefault=EDIT==="default";
+    ed.append(el("h3",null,isDefault?"Default rules (repos not listed above)":"Rules for "+EDIT));
+
+    const runnerSel=el("select",{"aria-label":"Runner"});
+    Object.keys(RUNNER_LABEL).forEach(k=>runnerSel.append(el("option",{value:k},RUNNER_LABEL[k])));
+    runnerSel.value=DRAFT.runner;
+    runnerSel.addEventListener("change",()=>{DRAFT.runner=runnerSel.value;renderPolicy()});
+    ed.append(el("label",{class:"prow"},el("span",{class:"note"},"Runner"),runnerSel));
+
+    const rules=DRAFT.rules||[];
+    const badEl=el("div",{class:"bad"});
+    let saveBtn=null;
+    function problems(){
+      const msgs=[],seen=new Set();
+      for(let i=0;i<rules.length-1;i++){
+        const b=String(rules[i]&&rules[i].base==null?"":rules[i].base);
+        if(!POL_PATTERN.test(b))msgs.push("Rule "+(i+1)+": use letters, digits, . _ / - * ? (1-200 characters)");
+        else if(b==="*")msgs.push("Rule "+(i+1)+': "*" is only for the last rule');
+        if(seen.has(b))msgs.push("Rule "+(i+1)+": duplicate pattern "+b);
+        seen.add(b);
+      }
+      return msgs;
+    }
+    function refresh(){
+      if(!saveBtn)return;
+      const msgs=problems();
+      badEl.textContent="";
+      msgs.forEach(m=>badEl.append(el("div",null,m)));
+      saveBtn.disabled=msgs.length>0;
+    }
+
+    rules.forEach((rule,i)=>{
+      if(i===rules.length-1)return;
+      const row=el("div",{class:"prow"});
+      const inp=el("input",{class:"inp",type:"text","aria-label":"Branch pattern "+(i+1),placeholder:"e.g. release/*",value:rule.base||""});
+      inp.addEventListener("input",()=>{rule.base=inp.value;refresh()});
+      const fs=el("select",{"aria-label":"Outcome for rule "+(i+1)});
+      Object.keys(FAIL_LABEL).forEach(k=>fs.append(el("option",{value:k},FAIL_LABEL[k])));
+      fs.value=rule.fail_on;
+      fs.addEventListener("change",()=>{rule.fail_on=fs.value;renderPolicy()});
+      const up=el("button",{class:"btn",type:"button","aria-label":"Move up",disabled:i===0,onclick:()=>{
+        if(i<1)return;const tmp=rules[i-1];rules[i-1]=rules[i];rules[i]=tmp;renderPolicy();
+      }},"↑");
+      const down=el("button",{class:"btn",type:"button","aria-label":"Move down",disabled:i>=rules.length-2,onclick:()=>{
+        if(i>=rules.length-2)return;const tmp=rules[i+1];rules[i+1]=rules[i];rules[i]=tmp;renderPolicy();
+      }},"↓");
+      const rm=el("button",{class:"btn",type:"button","aria-label":"Remove rule",onclick:()=>{
+        rules.splice(i,1);renderPolicy();
+      }},"✕");
+      row.append(inp,fs,up,down,rm);
+      ed.append(row);
+    });
+
+    const last=rules[rules.length-1];
+    if(last){
+      const lastRow=el("div",{class:"prow"});
+      lastRow.append(el("span",{class:"note"},"All other branches"));
+      const lastSel=el("select",{"aria-label":"Outcome for all other branches"});
+      Object.keys(FAIL_LABEL).forEach(k=>lastSel.append(el("option",{value:k},FAIL_LABEL[k])));
+      lastSel.value=last.fail_on;
+      lastSel.addEventListener("change",()=>{last.fail_on=lastSel.value;renderPolicy()});
+      lastRow.append(lastSel);
+      ed.append(lastRow);
+    }
+
+    ed.append(el("div",{class:"prow"},el("button",{class:"btn",type:"button",onclick:()=>{
+      DRAFT.rules.splice(DRAFT.rules.length-1,0,{base:"",fail_on:"violation"});renderPolicy();
+    }},"+ Add branch rule")));
+
+    const testInp=el("input",{class:"inp",type:"text","aria-label":"Test a branch",placeholder:"e.g. release/2026.12"});
+    const testOut=el("div",{class:"note"});
+    function testText(v){
+      for(let i=0;i<DRAFT.rules.length;i++){
+        const r=DRAFT.rules[i];
+        if(globMatch(v,r.base)){
+          let s="→ rule "+(i+1)+" ("+r.base+"): "+(FAIL_LABEL[r.fail_on]||r.fail_on)+" · runner "+(RUNNER_LABEL[DRAFT.runner]||DRAFT.runner);
+          if(r.fail_on==="off")s+=" (not reviewed)";
+          return s;
+        }
+      }
+      return "";
+    }
+    testInp.addEventListener("input",()=>{testOut.textContent=testText(testInp.value)});
+    ed.append(el("label",{class:"prow"},el("span",{class:"note"},"Test a branch"),testInp),testOut);
+
+    ed.append(badEl);
+
+    saveBtn=el("button",{class:"btn pri",type:"button"},saveLabel());
+    saveBtn.addEventListener("click",()=>{
+      const next=clone(P.policy);
+      if(EDIT==="default")next.default=DRAFT;
+      else{next.repos=next.repos||{};next.repos[EDIT]=DRAFT}
+      savePolicy(next,saveBtn);
+    });
+    const cancel=el("button",{class:"btn",type:"button",onclick:()=>{EDIT=null;renderPolicy()}},"Cancel");
+    const btns=el("div",{class:"prow"},saveBtn,cancel);
+    if(!isDefault){
+      const useDef=el("button",{class:"btn",type:"button"},"Use the default rules");
+      useDef.addEventListener("click",()=>{const next=clone(P.policy);if(next.repos)delete next.repos[EDIT];savePolicy(next,useDef)});
+      btns.append(useDef);
+    }
+    ed.append(btns);
+    refresh();
+  }
+
+  /* ---- monitored repos ---- */
+  if(!pol){
+    monBody.append(el("p",{class:"note"},"Needs the rules file."));
+  }else{
+    monBody.append(el("p",{class:"note"},"The repos the dashboard analyzes."));
+    if(MON===null){
+      monBody.append(el("p",{class:"note"},"Not set — refresh analyzes the repos it is given."));
+    }else{
+      const mq=$("#monQ")?$("#monQ").value:"";
+      const list=MON.filter(slug=>matchQ(mq,slug));
+      const fullRepos=((RAW||D||{}).repos)||[];
+      const hasRepo=slug=>{const low=String(slug).toLowerCase(),repoPart=low.split("/").pop();
+        return fullRepos.some(r=>r&&(String(r.slug||"").toLowerCase()===low
+          ||String(r.name||"").toLowerCase()===low||String(r.name||"").toLowerCase()===repoPart))};
+      const ul=el("ul");
+      list.forEach(slug=>{
+        const li=el("li",null,el("span",null,slug));
+        if(!hasRepo(slug))li.append(" ",el("span",{class:"rmeta"},"not synced yet — the worker clones it on its next run"));
+        if(P.can_edit_access)li.append(" ",el("button",{class:"btn",type:"button","aria-label":"Stop monitoring "+slug,onclick:()=>{
+          MON=MON.filter(s=>s!==slug);renderPolicy();
+        }},"✕"));
+        ul.append(li);
+      });
+      if(!list.length)ul.append(el("li",null,el("span",{class:"note"},mq?"No matches.":"Nothing monitored.")));
+      monBody.append(ul);
+    }
+    if(P.can_edit_access){
+      const inp=el("input",{class:"inp",type:"text","aria-label":"Repo to monitor",placeholder:"owner/name"});
+      const bad=el("div",{class:"bad"});
+      const add=el("button",{class:"btn",type:"button",onclick:()=>{
+        const slug=inp.value.trim(),cur=MON||[],low=slug.toLowerCase();
+        if(!SLUG.test(slug)){bad.textContent="Use owner/name.";return}
+        if(cur.some(s=>String(s).toLowerCase()===low)){bad.textContent="Already monitored.";return}
+        const orgs=P.allowed_orgs||[];
+        if(orgs.length&&!orgs.map(o=>String(o).toLowerCase()).includes(slug.split("/")[0].toLowerCase())){
+          bad.textContent="The owner must be one of: "+orgs.join(", ")+".";return;
+        }
+        bad.textContent="";MON=cur.concat([slug]);renderPolicy();
+      }},"Add");
+      monBody.append(el("div",{class:"prow"},inp,add),bad);
+      const orig=Array.isArray(pol.monitor)?pol.monitor:null;
+      if(JSON.stringify(MON)!==JSON.stringify(orig)){
+        const save=el("button",{class:"btn pri",type:"button"},saveLabel());
+        save.addEventListener("click",()=>{const next=clone(P.policy);next.monitor=MON;savePolicy(next,save)});
+        monBody.append(el("div",{class:"prow"},save));
+      }
+    }else{
+      monBody.append(el("p",{class:"note"},"Only admins change this list."));
+    }
+  }
+
+  /* ---- roles ---- */
+  roles.append(el("h2",null,"Roles"));
+  if(!pol){
+    roles.append(el("p",{class:"note"},"Needs the rules file."));
+  }else{
+    const access=pol.access;
+    if(!access)roles.append(el("p",{class:"note"},"No roles set yet: everyone who can open the dashboard can see everything. Saving roles turns that off."));
+    const t=el("table",{class:"t"});
+    t.append(el("thead",null,el("tr",null,["Role","Groups","Can"].map(h=>el("th",{scope:"col"},h)))));
+    const tb=el("tbody");
+    const canText={viewer:"counts, trend, PR feed",engineer:"+ risky endpoints, flow catalog, Trace",
+      security:"+ personal-data detail",lead:"+ propose branch-rule changes",admin:"+ roles and monitored repos"};
+    const inputs={};
+    ["viewer","engineer","security","lead","admin"].forEach(role=>{
+      const groups=(access&&Array.isArray(access[role]))?access[role]:[];
+      let cell;
+      if(P.can_edit_access){
+        const inp=el("input",{class:"inp",type:"text","aria-label":"Groups for "+role,value:groups.join(", ")});
+        inputs[role]=inp;cell=inp;
+      }else{
+        cell=groups.length?groups.join(", "):"—";
+      }
+      tb.append(el("tr",null,el("td",null,role),el("td",null,cell),el("td",{class:"note"},canText[role])));
+    });
+    t.append(tb);roles.append(t);
+    if(P.can_edit_access){
+      const save=el("button",{class:"btn pri",type:"button"},saveLabel());
+      save.addEventListener("click",()=>{
+        const next=clone(P.policy);next.access={};
+        ["viewer","engineer","security","lead","admin"].forEach(role=>{
+          const v=inputs[role]?inputs[role].value:"";
+          next.access[role]=v.split(",").map(s=>s.trim()).filter(Boolean);
+        });
+        savePolicy(next,save);
+      });
+      roles.append(el("div",{class:"prow"},save));
+    }else{
+      roles.append(el("p",{class:"note"},"Only admins change roles."));
+    }
+  }
+  renderAccepted();
+}
+
+function renderAccepted(){
+  const box=$("#accBody");if(!box)return;
+  box.textContent="";
+  const pol=P&&P.policy;
+  if(!pol){box.append(el("p",{class:"note"},"Needs the rules file."));return}
+  const q=$("#accQ")?$("#accQ").value:"";
+  const entries=(pol.accepted||[]).filter(e=>matchQ(q,e.repo,e.rule,e.route,e.reason));
+  if(!entries.length){box.append(el("p",{class:"note"},q?"No matches.":"Nothing accepted."));return}
+  const today=new Date().toISOString().slice(0,10);
+  const t=el("table",{class:"t"});
+  t.append(el("thead",null,el("tr",null,["Repo","Rule","Route","Reason","By","Until",""]
+    .map(h=>el("th",{scope:"col"},h)))));
+  const tb=el("tbody");
+  entries.forEach(e=>{
+    let untilCell;
+    if(e.until){
+      untilCell=el("span",null,e.until);
+      if(String(e.until)<today)untilCell.append(el("span",{class:"bad"}," expired — counts again"));
+    }else{
+      untilCell=el("span",null,"—");
+    }
+    const last=el("td");
+    if(P.can_accept){
+      const btn=el("button",{class:"btn",type:"button","aria-label":"Revoke "+(e.route||"")},"Revoke");
+      btn.addEventListener("click",()=>{
+        const next=clone(P.policy);
+        next.accepted=(next.accepted||[]).filter(x=>!acceptedKey(x,e.repo,e.rule,e.route));
+        savePolicy(next,btn,$("#polMsg"));
+      });
+      last.append(btn);
+    }
+    tb.append(el("tr",null,
+      el("td",{class:"mono"},e.repo||""),
+      el("td",null,e.rule||""),
+      el("td",null,el("code",null,e.route||"")),
+      el("td",null,e.reason||""),
+      el("td",null,e.by||""),
+      el("td",null,untilCell),
+      last));
+  });
+  t.append(tb);
+  box.append(el("div",{class:"tw"},t));
+}
+
+function renderSetRepos(){
+  const R=RAW||D;
+  const repos=(R&&R.repos)||[];
+  const q=$("#setRepoQ")?$("#setRepoQ").value:"";
+  const t=$("#setRepos"),nm=$("#setRepoNoMatch");
+  if(!t)return;
+  t.textContent="";
+  t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Commit","Status"]
+    .map(h=>el("th",{scope:"col"},h)))));
+  const tb=el("tbody");
+  const list=repos.filter(r=>matchQ(q,r.name));
+  list.forEach(r=>{
+    const ci=r.ci||{};
+    const runner=r.error?el("span",{class:"rmeta"},"—"):ci.runner==="actions"
+      ?el("div",null,el("span",{class:"chip"},"Actions"),
+          ci.workflow?el("div",{class:"rmeta"},String(ci.workflow)):null)
+      :ci.runner==="both"
+      ?el("div",null,el("span",{class:"chip"},"Actions + bot"),
+          el("div",{class:"bad"},"two comments per PR — keep one"))
+      :ci.runner==="bot"
+      ?el("div",null,el("span",{class:"chip"},"Server bot"),
+          ci.polled_at?el("div",{class:"rmeta"},"polled "+ago(ci.polled_at)):null)
+      :el("span",{class:"rmeta"},"Off");
+    const gate=r.error?el("span",{class:"rmeta"},"—")
+      :(ci.runner==="actions"||ci.runner==="both")?(ci.fail_on||"workflow default")
+      :(ci.fail_on||"—");
+    const inv=r.error?el("span",{class:"rmeta"},"—")
+      :r.invariants?String(r.invariants.confirmed)+" confirmed"
+      :"none — run lenscheck invariants";
+    const status=r.error?el("span",{class:"bad"},String(r.error))
+      :r.sync&&r.sync.error?el("span",{class:"bad"},"stale — "+String(r.sync.error))
+      :r.sync?el("span",null,"synced "+ago(r.sync.synced_at)+" · "+shortSha(r.sync.commit))
+      :(()=>{const parts=[ci.poll_error,r.flows_error,r.prs_error].filter(Boolean);
+        return parts.length?el("span",null,parts.join(" · ")):el("span",null,r.dirty?"dirty":"clean")})();
+    tb.append(el("tr",null,
+      el("td",{class:"mono"},String(r.name||"")),
+      el("td",null,runner),
+      el("td",null,gate),
+      el("td",null,inv),
+      el("td",null,el("code",null,shortSha(r.commit))),
+      el("td",null,status)));
+  });
+  if(!list.length&&!q)tb.append(el("tr",null,el("td",{colspan:"6",class:"note"},"No repositories.")));
+  t.append(tb);
+  if(nm)nm.hidden=!(q&&!list.length);
+}
+
+function renderSettings(){
+  const R=RAW||D;
+  const repos=R.repos||[];
+  const settings=R.settings||{};
+  const viewer=D.viewer||R.viewer||{};
+  const groups=viewer.pii_groups||[];
+  const okCount=repos.filter(r=>!r.error).length;
+
+  renderSetRepos();
+
+  const polls=repos.map(r=>(r.ci&&r.ci.polled_at)||null).filter(Boolean).sort();
+  const lastPoll=polls.length?polls[polls.length-1]:null;
+  const trend=R.trend||[];
+  const ageMs=Date.now()-Date.parse(R.generated_at);
+  const noOrigin=repos.filter(r=>!r.error&&!r.slug).map(r=>r.name);
+
+  function fill(id,rows){
+    const dl=$("#"+id);if(!dl)return;
+    dl.textContent="";
+    rows.forEach(([k,v])=>dl.append(el("dt",null,k),el("dd",null,v)));
+  }
+  fill("kvRuns",[
+    ["Last refresh",localTime(R.generated_at)+" ("+ago(R.generated_at)+")"],
+    ["Last PR poll",lastPoll?ago(lastPoll):"never — run lenscheck dashboard poll"],
+    ["Trend",trend.length?trend.length+" points since "+trend[0].date:"no history yet"],
+    ["Tool version",R.tool_version||"unknown"]]);
+  fill("kvAccess",[
+    ["Sign-in",viewer.sso?"SSO proxy (X-Forwarded-Groups)":"none — anyone who can reach this server"],
+    ["API token",viewer.token?"required":"off"],
+    ["Personal data detail",el("span",{id:"kvPii"},groups.length?"only: "+groups.join(", "):"everyone")],
+    ["Your roles",Array.isArray(viewer.roles)&&viewer.roles.length?viewer.roles.join(", "):"—"],
+    ["You",viewer.pii?"can see personal-data detail":"🔒 counts only"]]);
+  fill("kvGitHub",[
+    ["PR feed",settings.prs?"last "+settings.prs+" PRs per repo":"off — add --prs 30 to refresh"],
+    ["Token at refresh",settings.github_token?"set":"not set — private repos need GITHUB_TOKEN"],
+    ["Slack alerts",settings.alert_webhook?"on":"off"],
+    ["Repos without a GitHub origin",noOrigin.length?noOrigin.join(", "):"none"]]);
+  fill("kvHealth",[
+    ["Repos analysed",okCount+" of "+repos.length],
+    ["Data age",ago(R.generated_at)+(ageMs>24*3600*1000?" · stale":"")],
+    ["Recent alerts",String((R.alerts||[]).length)]]);
+  loadPolicy();
+}
+
+/* ---------------- render ---------------- */
+function render(){
+  document.title="Lenscheck dashboard";
+  const org=$("#orgName");if(org)org.textContent=NAME;
+  const chip=$("#userChip");
+  if(chip){
+    chip.textContent="";
+    const viewer=D&&D.viewer||{};
+    const name=viewer.user||viewer.email;
+    if(name){
+      const rs=Array.isArray(viewer.roles)?viewer.roles:[];
+      chip.append(el("span",{class:"chip"},name+(rs.length?" · "+rs.join(" · "):"")));
+      if(viewer.sso)chip.append(el("a",{class:"btn",href:"/oauth2/sign_out"},"Sign out"));
+    }
+  }
+  const flowNav=$('.nav-item[data-s="flow"]');
+  if(flowNav){
+    flowNav.hidden=!can("trace");
+    const grp=flowNav.previousElementSibling;
+    if(grp&&grp.classList.contains("grp")){
+      let sib=grp.nextElementSibling,any=false;
+      while(sib&&!sib.classList.contains("grp")){
+        if(sib.classList.contains("nav-item")&&!sib.hidden)any=true;
+        sib=sib.nextElementSibling;
+      }
+      grp.hidden=!any;
+    }
+  }
+  const nav=$("#entNavLbl");if(nav)nav.textContent=unitLabel();
+  const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
+  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
+  go(location.hash.slice(1)||"overview");
+}
+
+/* ---------------- wiring ---------------- */
+function themeBtn(t){const b=$("#themeBtn");b.textContent=t==="dark"?"☀":"☾";b.setAttribute("aria-label",t==="dark"?"Switch to light theme":"Switch to dark theme")}
+function setTheme(t){document.documentElement.setAttribute("data-theme",t);try{localStorage.setItem("lenscheck.theme",t)}catch(e){}themeBtn(t)}
+themeBtn(document.documentElement.getAttribute("data-theme")||"dark");
+$("#themeBtn").addEventListener("click",()=>setTheme(document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark"));
+
+function segWire(id,fn){$$("#"+id+" button").forEach(b=>b.addEventListener("click",()=>{
+  $$("#"+id+" button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));fn(b.dataset.v)}))}
+
+segWire("range",v=>{state.range=+v;renderOverview()});
+$("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
+segWire("mxKind",v=>{mxKind=v;renderShared()});
+segWire("piiFilter",v=>{piiFilter=v;renderPII()});
+segWire("prSev",v=>{prSev=v;renderPRs()});
+segWire("prState",v=>{prState=v;renderPRs()});
+$("#prRepo").addEventListener("change",e=>{prRepo=e.target.value;renderPRs()});
+$("#prCheck").addEventListener("change",e=>{prCheck=e.target.value;renderPRs()});
+$("#prQ").addEventListener("input",e=>{prQ=e.target.value;renderPRs()});
+$("#flowQ").addEventListener("input",e=>{flowQ=e.target.value;renderFlow()});
+$("#flowEnt").addEventListener("change",e=>{flowEnt=e.target.value;renderFlow()});
+$("#repoQ").addEventListener("input",()=>renderRepos());
+$("#tableQ").addEventListener("input",()=>renderShared());
+$("#piiQ").addEventListener("input",()=>renderPII());
+$("#invQ").addEventListener("input",()=>renderInv());
+$("#setRepoQ").addEventListener("input",()=>renderSetRepos());
+$("#accQ").addEventListener("input",()=>renderAccepted());
+$("#monQ").addEventListener("input",()=>renderPolicy());
+
+$$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
+  const id=b.dataset.tv,on=b.getAttribute("aria-pressed")!=="true";
+  if(!TV[id])return;
+  b.setAttribute("aria-pressed",String(on));b.textContent=on?"Chart view":"Table view";
+  const tv=$("#"+id+"-tv");tv.hidden=!on;$("#"+id).hidden=on;
+  if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
+
+const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","alerts","settings"];
+function go(s){if(!SECTIONS.includes(s))s="overview";state.section=s;
+  SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
+  $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+  tip.hide();
+  if(s==="overview")requestAnimationFrame(renderOverview);
+}
+$$(".nav-item").forEach(b=>b.addEventListener("click",()=>{if(location.hash!=="#"+b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s);window.scrollTo(0,0)}));
+window.addEventListener("hashchange",()=>go(location.hash.slice(1)));
+
+let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview")renderOverview()},150)});
+
+load();
+})();
+</script>
+</body>
+</html>

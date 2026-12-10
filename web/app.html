@@ -75,6 +75,7 @@
   .mode-block.hidden{display:none}
   .mode-block .side-lbl{margin-top:14px}
   select.ref{margin-bottom:2px}
+  .srch{margin-bottom:5px;font-size:12px}
 
   .run{width:100%;margin-top:16px;padding:11px;font-size:14px;font-weight:700;color:#fff;
     background:linear-gradient(180deg,var(--acc),var(--acc2));border-color:transparent;border-radius:9px;
@@ -286,6 +287,7 @@
   <button class="navbtn" onclick="openMap()" data-g="nav-map">🗺 Repo Map</button>
   <button class="navbtn" onclick="openCrossrepo()" data-g="nav-crossrepo">🔀 Cross-repo</button>
   <a class="navbtn" href="flow" data-g="nav-flow">🧭 Flow</a>
+  <a class="navbtn" href="dashboard">📊 Dashboard</a>
   <button class="navbtn" onclick="lcGlossaryOpen()" data-g="nav-glossary">📖 Glossary</button>
   <button class="navbtn" id="themeBtn" onclick="toggleTheme()" data-g="nav-theme">☀</button>
   <a class="domain" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" target="_blank" rel="noopener" title="Lenscheck — visit the site">🌐 <b>lenscheck on GitHub</b></a>
@@ -313,15 +315,18 @@
 
       <div class="mode-block" id="mode-pr">
         <label class="side-lbl" data-g="mode-pr">Pull Request</label>
+        <input class="srch" id="prSearch" type="search" placeholder="🔍 filter PRs by title or #" oninput="renderPRs()" aria-label="Filter pull requests">
         <select id="pr"><option value="">— pick a merged PR —</option></select>
       </div>
       <div class="mode-block hidden" id="mode-branch">
+        <input class="srch" id="branchSearch" type="search" placeholder="🔍 filter branches" oninput="renderBranches()" aria-label="Filter branches">
         <label class="side-lbl" data-g="ref-base">Base branch</label>
         <select id="baseBranch" class="ref"><option value="">— base branch —</option></select>
         <label class="side-lbl" data-g="ref-compare">Compare branch</label>
         <select id="headBranch" class="ref"><option value="">— compare branch —</option></select>
       </div>
       <div class="mode-block hidden" id="mode-commit">
+        <input class="srch" id="commitSearch" type="search" placeholder="🔍 filter commits (sha or message)" oninput="renderCommits()" aria-label="Filter commits">
         <label class="side-lbl" data-g="ref-base">Base commit</label>
         <select id="baseCommit" class="ref"><option value="">— base commit —</option></select>
         <label class="side-lbl" data-g="ref-compare">Compare commit</label>
@@ -653,30 +658,52 @@ async function loadRepo(){
   }catch(e){status("Error: "+e);}
 }
 
-function fillPRs(prs){
-  const el=document.getElementById("pr");
-  el.innerHTML='<option value="">— pick a merged PR —</option>'+prs.map(p=>{
+// full lists cached so the search box can filter without re-fetching
+let ALL_PRS=[], ALL_BRANCHES=[], ALL_COMMITS=[];
+
+// rebuild a <select> from `items`, keeping the current pick if it survives the filter
+function optFill(id, placeholder, items, make){
+  const el=document.getElementById(id), cur=el.value;
+  el.innerHTML=`<option value="">${esc(placeholder)}</option>`+items.map(make).join("");
+  if(cur && [...el.options].some(o=>o.value===cur)) el.value=cur;
+}
+
+function fillPRs(prs){ ALL_PRS=prs; renderPRs(); }
+function renderPRs(){
+  const q=(val("prSearch")||"").toLowerCase().trim();
+  const items=ALL_PRS.filter(p=>!q||`${p.title||""} ${p.number||""} ${p.sha||""}`.toLowerCase().includes(q));
+  optFill("pr","— pick a merged PR —",items,p=>{
     const v=p.number?`pr:${p.number}`:`merge:${p.sha}`;
-    const meta=p.sha?` · ${p.sha}`:"";
-    return `<option value="${esc(v)}">${esc(p.title)}${esc(meta)}</option>`;}).join("");
+    return `<option value="${esc(v)}">${esc(p.title)}${p.sha?` · ${esc(p.sha)}`:""}</option>`;});
+}
+
+function renderBranches(){
+  const q=(val("branchSearch")||"").toLowerCase().trim();
+  const items=ALL_BRANCHES.filter(b=>!q||b.toLowerCase().includes(q));
+  const make=b=>`<option value="${esc(b)}">${esc(b)}</option>`;
+  optFill("baseBranch","— base branch —",items,make);
+  optFill("headBranch","— compare branch —",items,make);
+}
+
+function renderCommits(){
+  const q=(val("commitSearch")||"").toLowerCase().trim();
+  const items=ALL_COMMITS.filter(c=>!q||`${c.sha||""} ${c.title||""}`.toLowerCase().includes(q));
+  const make=c=>`<option value="${esc(c.sha)}">${esc(c.sha)} · ${esc(clip(c.title,52))}</option>`;
+  optFill("baseCommit","— base commit —",items,make);
+  optFill("headCommit","— compare commit —",items,make);
 }
 
 function fillRefs(branches, commits){
+  ALL_BRANCHES=branches; ALL_COMMITS=commits;
+  renderBranches(); renderCommits();
   const bopt=branches.map(b=>`<option value="${esc(b)}">${esc(b)}</option>`).join("");
-  document.getElementById("baseBranch").innerHTML='<option value="">— base branch —</option>'+bopt;
-  document.getElementById("headBranch").innerHTML='<option value="">— compare branch —</option>'+bopt;
-  // single-branch "review vs default" picker — defaults to the repo's checked-out branch
   const cur=(REFS&&REFS.current)||"", def=(REFS&&REFS.default)||"";
   document.getElementById("curBranch").innerHTML='<option value="">— current branch —</option>'+bopt;
   if(cur) setVal("curBranch", cur);
   document.getElementById("defBranch").textContent = def || "default (auto)";
-  // handy default for Branch mode: default branch → current branch (== "current vs default")
+  // handy defaults: Branch mode = default → current; Commit mode = newest vs the one before it
   if(def && branches.includes(def)) setVal("baseBranch", def);
   if(cur && cur!==def) setVal("headBranch", cur);
-  const copt=commits.map(c=>`<option value="${esc(c.sha)}">${esc(c.sha)} · ${esc(clip(c.title,52))}</option>`).join("");
-  document.getElementById("baseCommit").innerHTML='<option value="">— base commit —</option>'+copt;
-  document.getElementById("headCommit").innerHTML='<option value="">— compare commit —</option>'+copt;
-  // handy default: newest commit compared against the one before it
   if(commits[1]) setVal("baseCommit", commits[1].sha);
   if(commits[0]) setVal("headCommit", commits[0].sha);
 }
@@ -768,6 +795,11 @@ function render(){
       alerts.map(f=>`<div class="row"><div><b data-g="${G_INVK[f.kind]}">${f.sev} ${f.kind}</b> — ${esc(f.stmt)}</div>`+
       (f.detail?`<div class="det">${esc(f.detail)}</div>`:"")+
       (f.locs||[]).map(l=>`<div class="det mono">${esc(l)}</div>`).join("")+`</div>`).join("")) : "";
+  const guards=(DATA.guards||[]);               // guard-weakened (advisory): a condition protecting a sensitive step changed
+  const guardHtml = guards.length ?
+    panel("guards", "", true, `⚠ ${guards.length} guard change(s) — a condition protecting a sensitive step changed (advisory)`,
+      guards.map(g=>`<div class="row"><div>${g.sev} ${esc(g.text).replace(/\x60/g,"")} on <span class="mono">${esc(g.route)}</span></div>`+
+      (g.loc?`<div class="det mono">${esc(g.loc)}</div>`:"")+`</div>`).join("")) : "";
   const egress=(DATA.egress||[]);              // #4 — endpoints funnelling through one destination
   const routeIdx={}; DATA.changes.forEach((c,i)=>{routeIdx[c.route]=i;});
   const eflag={partial:' · <span data-g="egress-partial">⚠ partial (host has a runtime placeholder)</span>',
@@ -786,7 +818,7 @@ function render(){
       bg.shared?`🧨 Blast radius — ${bg.shared} resource${bg.shared>1?'s':''} shared across ${bg.endpoints} changed endpoints`
                :`🧨 Blast radius — ${bg.endpoints} changed endpoints, none shared`,
       drawBlast(bg)):"";
-  document.getElementById("invwrap").innerHTML = contraHtml + depsHtml + invHtml + blastHtml + egressHtml;
+  document.getElementById("invwrap").innerHTML = contraHtml + depsHtml + invHtml + guardHtml + blastHtml + egressHtml;
   renderDemoHeader(counts);
   renderFilters();
   // deep links: ?f=<route> or ?open=N selects a change; ?invariants=1 opens the panel

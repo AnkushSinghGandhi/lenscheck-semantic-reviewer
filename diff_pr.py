@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import shutil
@@ -21,8 +22,9 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extractor import analyze_repo, to_dict    # noqa: E402
+from extractor.analyzer import RepoIndex        # noqa: E402
 from gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
-                     current_branch, default_branch)
+                     current_branch, default_branch, is_url)
 import enforce as enforce_mod                  # noqa: E402
 import deps as deps_mod                        # noqa: E402
 import xrepo_graph                             # noqa: E402
@@ -682,12 +684,116 @@ def mermaid_sequence(changes, cap=12):
     return "\n".join(L)
 
 
+def _short(s, n=100):
+    s = str(s or "")
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _anchor(c):
+    """The one file:line a reviewer should open for a change — its first fact, else the handler."""
+    for loc in (c.get("locs") or []):
+        _, _, where = loc.partition(" @ ")
+        if where:
+            return where
+    ep = c.get("ep")
+    return f"{ep.file}:{ep.line}" if ep is not None else ""
+
+
+def _verdict(changes, findings, contradictions, guards=()):
+    """(emoji, headline, reason line) — the one-glance answer at the top of the comment."""
+    alerts = [f for f in findings if f.get("kind") in ("NEW VIOLATION", "WEAKENING")]
+    crit = [c for c in changes if c["sev"] == CRIT]
+    high = [c for c in changes if c["sev"] == HIGH]
+    med = [c for c in changes if c["sev"] == MED]
+    loose = [g for g in guards if g.get("kind") in ("removed", "widened")]   # advisory, 🟠-worthy
+    gchanged = [g for g in guards if g.get("kind") == "changed"]
+    bits = []
+    if alerts:
+        bits.append(f"{len(alerts)} invariant alert" + ("s" if len(alerts) != 1 else ""))
+    if contradictions:
+        bits.append(f"{len(contradictions)} intent mismatch" + ("es" if len(contradictions) != 1 else ""))
+    if guards:
+        bits.append(f"{len(guards)} guard change" + ("s" if len(guards) != 1 else ""))
+    sev = [f"{len(crit)} 🔴" for _ in [0] if crit] + [f"{len(high)} 🟠" for _ in [0] if high]
+    if sev:
+        bits.append(" / ".join(sev) + " change" + ("s" if len(crit) + len(high) != 1 else ""))
+    total = len(changes)
+    if alerts or crit or contradictions:
+        return CRIT, "Behavior change needs review", " · ".join(bits)
+    if high or loose:
+        return HIGH, "Check these behavior changes", " · ".join(bits)
+    if med or gchanged:
+        return MED, "New behavior — give it a look", " · ".join(bits) or f"{total} behavior change" + ("s" if total != 1 else "")
+    tail = (f"{total} refactor / low-risk change" + ("s" if total != 1 else "")) if total else "no behavior changes"
+    return LOW, "Looks safe — no risky behavior change", tail
+
+
+def _top_findings(changes, findings, contradictions, guards=(), n=3):
+    """What to look at first: intent mismatches, then invariant alerts, then weakened guards, then changes."""
+    out = []
+    for c in contradictions:                     # `why` already reads "claims X, but does Y `route` @ `loc`"
+        out.append(f'🔴 intent — {_short(c.get("why", ""), 150)}')
+    for f in findings:
+        if f.get("kind") not in ("NEW VIOLATION", "WEAKENING"):
+            continue
+        rows = f.get("rows") or []
+        route, _, where = (rows[0] if rows else ("", "", ""))
+        txt = f'{f.get("sev", CRIT)} {f.get("stmt", "")}'
+        txt += f" — `{route}`" if route else ""
+        txt += f" — verify `{where}`" if where else ""
+        out.append(txt)
+    for g in guards:
+        txt = f'{g.get("sev", MED)} {g.get("text", "")} on `{g.get("route", "")}`'
+        txt += f" — verify `{g['loc']}`" if g.get("loc") else ""
+        out.append(txt)
+    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    for c in sorted(changes, key=lambda c: order.get(c["sev"], 9)):
+        anchor = _anchor(c)
+        txt = f'{c["sev"]} {c["kind"]} `{c["route"]}` — {_short(c["why"])}'
+        txt += f" — verify `{anchor}`" if anchor else ""
+        txt += f" · shares data with {c['blast']} endpoint(s)" if c.get("blast") else ""
+        out.append(txt)
+    return out[:n]
+
+
 def render(changes, meta):
+    findings = meta.get("findings") or []
+    contradictions = meta.get("contradictions") or []
+    guards = meta.get("guards") or []
+    emoji, headline, reason = _verdict(changes, findings, contradictions, guards)
+    L = [f"# Semantic Review — {meta['title']}",
+         f"\n`{meta['base']}` → `{meta['head']}`  |  line diff: {meta['shortstat']}\n",
+         f"### {emoji} {headline}"]
+    if reason:
+        L.append(reason + "\n")
+    tops = _top_findings(changes, findings, contradictions, guards)
+    if tops:
+        L.append("**Review these first**")
+        L += [f"{i}. {t}" for i, t in enumerate(tops, 1)]
+        L.append("")
+    body = _body(changes, meta)
+    if changes and body.strip():
+        L.append("<details>")
+        L.append(f"<summary>Full analysis — {len(changes)} change(s), flows and sections</summary>\n")
+        L.append(body)
+        L.append("</details>")
+    elif body.strip():                               # nothing to collapse — just the footer / any sections
+        L.append(body)
+    return "\n".join(L)
+
+
+def _body(changes, meta):
     L = []
-    L.append(f"# Semantic Review — {meta['title']}")
-    L.append(f"\n`{meta['base']}` → `{meta['head']}`  |  line diff: {meta['shortstat']}\n")
     if meta.get("summary"):
         L.append(f"> **{meta['summary']}**\n")
+    guards = meta.get("guards") or []
+    if guards:
+        L.append("## ⚠ Guard changes")
+        L.append("_A condition protecting a sensitive step changed. Advisory — check it; it does not block._\n")
+        for g in guards:
+            loc = f" — `{g['loc']}`" if g.get("loc") else ""
+            L.append(f"- {g.get('sev', MED)} {g.get('text', '')} on `{g.get('route', '')}`{loc}")
+        L.append("")
     if meta.get("intent_section"):
         L.append(meta["intent_section"])
     if meta.get("deps_section"):
@@ -736,6 +842,7 @@ def render(changes, meta):
     L.append("_Blindspot: this diff sees routing, auth, db tables (+ their SQL table), external "
              "calls, async, cache, and PII at the endpoint lens; it does not see logic inside a "
              "function, ordering, concurrency, or off-by-one._")
+    L.append(f"_What each finding means and how to fix it: [Lenscheck rules]({enforce_mod.RULES_DOC})._")
     return "\n".join(L)
 
 
@@ -930,58 +1037,72 @@ def build_sarif(review):
     changed = {p: set(v) for p, v in (review.get("changed_lines") or {}).items()}
     rules, seen, results = [], set(), []
 
-    def rule(rid, desc):
+    def rule(rid, desc, anchor, tags=()):
         if rid not in seen:
             seen.add(rid)
+            uri = f"{enforce_mod.RULES_DOC}#{anchor}"
             rules.append({"id": rid, "name": rid.split("/")[-1],
                           "shortDescription": {"text": desc},
-                          "properties": {"tags": ["lenscheck"]}})
+                          "helpUri": uri,
+                          "help": {"text": f"{desc}. What it means and how to fix it: {uri}",
+                                   "markdown": f"{desc}. [What it means and how to fix it]({uri})"},
+                          "properties": {"tags": ["lenscheck", *tags]}})
 
-    def emit(rid, sev, text, path, line, in_diff, fp):
+    def emit(rid, sev, text, path, line, in_diff, fp, status=None, suppressions=None):
         loc = []
         if path:
             phys = {"artifactLocation": {"uri": path}}
             if line is not None:
                 phys["region"] = {"startLine": line}
             loc = [{"physicalLocation": phys}]
-        results.append({
+        result = {
             "ruleId": rid, "level": SARIF_LEVEL.get(sev, "warning"),
             "message": {"text": text}, "locations": loc,
             "partialFingerprints": {"lenscheck/v1": fp},
             "properties": {"lenscheck-severity": sev, "in-diff": in_diff,
-                           "security-severity": SARIF_SECURITY.get(sev, "4.0")},
-        })
+                           "security-severity": SARIF_SECURITY.get(sev, "4.0"),
+                           **({"status": status} if status else {})},
+        }
+        if suppressions is not None:
+            result["suppressions"] = suppressions
+        results.append(result)
 
     for c in review.get("changes", []):
-        rid = "lenscheck/" + c["kind"].lower().replace(" ", "-")
-        rule(rid, f"Lenscheck semantic change: {c['kind']}")
+        slug = c["kind"].lower().replace(" ", "-")
+        rid = "lenscheck/" + slug
+        rule(rid, f"Lenscheck semantic change: {c['kind']}", slug)
         path, line, in_diff = _best_location(c, changed)
         text = f"{c['kind']} {c['route']} — {c.get('why', '')}".strip()
         emit(rid, c.get("sev", MED), text, path, line, in_diff, f"{c['kind']}::{c['route']}")
 
     for f in review.get("invariants", []):
-        if f["kind"] not in ("NEW VIOLATION", "WEAKENING", "STILL-VIOLATING", "STILL-OUT"):
+        if f["kind"] not in ("NEW VIOLATION", "WEAKENING", "STILL-VIOLATING", "STILL-OUT", "ACCEPTED"):
             continue                            # only real alerts; HELD/RESOLVED aren't findings
-        rid = "lenscheck/invariant/" + f["kind"].lower().replace(" ", "-")
-        rule(rid, f"Lenscheck invariant alert: {f['kind']}")
-        sev, stmt = f.get("sev", MED), f.get("stmt", "")
-        located = []
-        for loc in f.get("locs", []):
-            fact, _, where = loc.partition(" @ ")
+        # the rule is the invariant, the kind only its status: an alert keeps its identity (and its
+        # code-scanning history) when a NEW VIOLATION is merged and becomes STILL-VIOLATING
+        inv_id = f.get("id") or f["kind"].lower().replace(" ", "-")
+        rid = "lenscheck/invariant/" + inv_id
+        cwe, owasp = enforce_mod.STANDARDS.get(inv_id, (None, None))
+        tags = ("security", f"external/cwe/{cwe.lower()}", f"owasp-{owasp.lower()}") if cwe else ()
+        sev, stmt, kind = f.get("sev", MED), f.get("stmt", ""), f["kind"]
+        rule(rid, f"Lenscheck invariant: {stmt}", enforce_mod.rule_anchor(inv_id), tags)
+        rows = f.get("rows") or []
+        for route, why, where in rows:          # one result per endpoint, keyed by route, not line
             p, ln = _split_where(where)
-            if p and ln is not None:
-                located.append((fact, p, ln))
-        if located:
-            for fact, p, ln in located:
-                emit(rid, sev, f"{stmt} — {fact}", p, ln, ln in changed.get(p, ()),
-                     f"{f['kind']}::{stmt}::{p}:{ln}")
-        else:                                   # e.g. WEAKENING has no single line — attribute to root
-            emit(rid, sev, f"{stmt} — {f.get('detail', '')}", None, None, False,
-                 f"{f['kind']}::{stmt}")
+            supp = None
+            if kind == "ACCEPTED":              # accepted: keep the identity, mark it suppressed
+                supp = [{"kind": "external", "status": "accepted",
+                         "justification": f["reasons"][route]}]
+            emit(rid, sev, f"{kind} · {stmt} — {route} — {why}", p, ln,
+                 bool(p and ln is not None and ln in changed.get(p, ())),
+                 f"inv::{inv_id}::{route}", status=kind, suppressions=supp)
+        if not rows:                            # e.g. WEAKENING has no single line — attribute to root
+            emit(rid, sev, f"{kind} · {stmt} — {f.get('detail', '')}", None, None, False,
+                 f"inv::{inv_id}", status=kind)
 
     for c in review.get("contradictions", []):  # intent-vs-behavior (feature #4)
         rid = "lenscheck/intent-contradiction"
-        rule(rid, "Lenscheck intent-vs-behavior contradiction")
+        rule(rid, "Lenscheck intent-vs-behavior contradiction", "intent-contradiction")
         p, ln = _split_where(c.get("loc", ""))
         in_diff = bool(p and ln is not None and ln in changed.get(p, ()))
         emit(rid, c.get("sev", HIGH), c.get("why", "intent contradiction"),
@@ -991,11 +1112,19 @@ def build_sarif(review):
         if not (d.get("gained") or d.get("unresolved")):
             continue                            # a bump with no new capabilities isn't an alert
         rid = "lenscheck/dependency-capability"
-        rule(rid, "Lenscheck dependency capability change")
+        rule(rid, "Lenscheck dependency capability change", "dependency-capability")
         path = d.get("manifest")
         text = f"{d['name']} {d.get('old') or '(new)'}→{d['new']} — {d.get('why', '')}"
         emit(rid, d.get("sev", MED), text, path, None, False,
              f"dep::{d['name']}::{d.get('new', '')}")
+
+    for g in review.get("guards", []):           # guard-weakened (advisory)
+        rid = "lenscheck/guard-weakened"
+        rule(rid, "Lenscheck guard weakened on a sensitive step", "guard-weakened")
+        p, ln = _split_where(g.get("loc", ""))
+        in_diff = bool(p and ln is not None and ln in changed.get(p, ()))
+        emit(rid, g.get("sev", MED), f"{g.get('route', '')}: {g.get('text', '')}", p, ln, in_diff,
+             f"guard::{g.get('route', '')}::{g.get('op', '')}", status=g.get("kind"))
 
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -1032,6 +1161,19 @@ def _github_json(api):
 
 def _is_github_url(repo):
     return "github.com/" in repo or repo.startswith("git@github.com:")
+
+
+def _review_repo_slug(repo):
+    """owner/name for a review target: the URL itself, or its GitHub `origin` remote."""
+    if is_url(repo):
+        return "/".join(_gh_owner_repo(repo)) if _is_github_url(repo) else None
+    try:
+        r = subprocess.run(["git", "-C", repo, "remote", "get-url", "origin"],
+                           capture_output=True, text=True, check=False)
+    except Exception:
+        return None
+    url = (r.stdout or "").strip()
+    return "/".join(_gh_owner_repo(url)) if r.returncode == 0 and _is_github_url(url) else None
 
 
 def resolve_github_pr(url, local, n):
@@ -1140,8 +1282,47 @@ def list_commits(repo, n=50):
     return out
 
 
+def _app(path):
+    """The app a file belongs to, so a changed service reaches the controllers in its app.
+    `…/apps/articles/services/x.py` → `…/apps/articles`; otherwise the first two path segments."""
+    parts = path.split("/")
+    if "apps" in parts:
+        i = parts.index("apps")
+        return "/".join(parts[:i + 2])
+    return "/".join(parts[:2])
+
+
+def _guard_findings(base_eps, head_eps, base_index, head_index, changed_files):
+    """Advisory guard-weakened findings. A loosened guard is a logic-only change `diff` can't see — and
+    it often lives in a service the handler calls — so this traces every endpoint in a changed app and
+    compares its guards base vs head."""
+    import guards
+    changed_apps = {_app(f) for f in changed_files}
+    bmap = {e.route: e for e in base_eps}
+    out = []
+    for ep in head_eps:
+        base_ep = bmap.get(ep.route)
+        if base_ep is None or (ep.file not in changed_files and _app(ep.file) not in changed_apps):
+            continue
+        gf = guards.compare(ep.route, guards.op_guards(base_ep, base_index),
+                            guards.op_guards(ep, head_index))
+        for f in gf:
+            f["loc"] = f"{ep.file}:{ep.line}"
+        out += gf
+    return out
+
+
+def gate_counts(res):
+    """What `--fail-on` counts: confirmed-invariant violations and 🔴 changes. Guard findings are
+    advisory and deliberately excluded, so a weakened guard never blocks a merge on its own."""
+    findings = res.get("findings") or []
+    changes = res.get("changes") or []
+    return {"violations": sum(1 for f in findings if f["kind"] in ("NEW VIOLATION", "WEAKENING")),
+            "crit_changes": sum(1 for c in changes if c["sev"] == CRIT)}
+
+
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None):
+               crossrepo=None, runtime=None, accepted=None):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
@@ -1170,20 +1351,24 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     b, h, ttl = resolve_refs(repo, merge, base, head)
     title = title or ttl
     shortstat = sh("git", "-C", repo, "diff", "--shortstat", b, h)
+    changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
     tb, th = tempfile.mkdtemp(), tempfile.mkdtemp()
     try:
         export(repo, b, tb)
         export(repo, h, th)
-        base_eps, head_eps = analyze_repo(tb), analyze_repo(th)
+        base_index, head_index = RepoIndex(tb), RepoIndex(th)
+        base_eps = analyze_repo(tb, index=base_index)
+        head_eps = analyze_repo(th, index=head_index)
+        guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
     finally:
         shutil.rmtree(tb, ignore_errors=True)
         shutil.rmtree(th, ignore_errors=True)
     findings, inv_section = [], ""
     if invariants_path:
-        findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps)
+        findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps,
+                                       accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
     changes = diff(base_eps, head_eps)
-    changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
     contradictions = intent_contradictions(title, changes, findings, body=body)
     deps_findings = dependency_findings(repo, b, h)
     egress_groups = shared_external_destinations(head_eps)
@@ -1198,11 +1383,13 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
+                findings=findings, guards=guard_findings,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
                 summary=intent_summary(changes, findings))
     review = build_review(changes, findings, meta, changed)
+    review["guards"] = guard_findings
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:
@@ -1261,6 +1448,8 @@ def main():
     ap.add_argument("--commit", help="review a single commit (its diff vs its parent)")
     ap.add_argument("--out", default="pr_review.md")
     ap.add_argument("--invariants", help="confirmed invariant corpus JSON to enforce")
+    ap.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
+                    help="policy source whose accepted findings should be honored")
     ap.add_argument("--json", dest="json_out", help="write structured review JSON")
     ap.add_argument("--html", help="write a self-contained HTML viewer")
     ap.add_argument("--sarif", help="write SARIF 2.1.0 for GitHub code scanning")
@@ -1283,10 +1472,18 @@ def main():
     for p in args.crossrepo or []:
         if not os.path.isdir(p):
             ap.error(f"--crossrepo: not a directory: {p}")
+    accepted = None
+    if args.policy:
+        try:
+            import policy as policy_mod
+            pol, _ = policy_mod.load(args.policy)
+            accepted = policy_mod.accepted_for(pol, _review_repo_slug(repo))
+        except Exception as e:
+            print(f"warning: policy unreadable, nothing is accepted: {e}", file=sys.stderr)
     try:
         res = run_review(repo, base=args.base, head=args.head, merge=args.merge,
                          pr=args.pr, commit=args.commit, invariants_path=args.invariants,
-                         crossrepo=args.crossrepo, runtime=args.runtime)
+                         crossrepo=args.crossrepo, runtime=args.runtime, accepted=accepted)
     except RuntimeError as e:
         sys.exit(f"lenscheck: {e}")
     review, report, findings, changes = res["review"], res["report"], res["findings"], res["changes"]
