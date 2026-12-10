@@ -103,7 +103,7 @@ files, a legend and a one-line summary. Click any line to open the steps and cod
 technical views (lanes, timeline, step tree) sit under **Details**.
 
 ```bash
-lenscheck flow ./cms leads/upload/ --crossrepo ../c360 --html flow.html --explain
+lenscheck flow ./shop orders/upload/ --crossrepo ../billing --html flow.html --explain
 ```
 
 - Without `--explain` the overview is built from the facts alone (no LLM, offline).
@@ -138,7 +138,7 @@ entrypoints each step calls.
 name: campaign-creation
 title: Campaign creation (5-step wizard)
 source: CampaignHelper.get_step_progress (campaigns/api/helper.py:1050)   # why this order
-crossrepo: [../c360]                 # optional, relative to the repo
+crossrepo: [../billing]              # optional, relative to the repo
 steps:
   - name: Campaign, Entity & DU Setup
     entries: [CampaignListView.post, CampaignDUListView.post]
@@ -191,7 +191,7 @@ on the server (minutes when fresh, cached after).
   call is ordered before the calls in its arguments.
 - **Nested defs are inlined** into their enclosing step; they are not separate callable targets.
 - **Only analyzer-resolved calls are followed** — an unresolved dynamic call is not traced.
-- **Cold first run builds the fact cache** (the same cache `provenance`/`crossrepo` use); on c360-sized
+- **Cold first run builds the fact cache** (the same cache `provenance`/`crossrepo` use); on large
   repos that is roughly a minute, then it is cached.
 - **Cross-repo hops are single-depth** — the links a hop's own endpoint makes are not followed.
 - **HTML/serve output, front-end parsing and any natural-language resolver are later milestones** —
