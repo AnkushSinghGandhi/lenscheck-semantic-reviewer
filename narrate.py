@@ -141,7 +141,7 @@ def _lines(nodes, repo, sources, snippets, seen, depth=0):
         if s.get("doc"):
             text += f' — "{s["doc"]}"'
         text += f" @{s.get('loc', '')}"
-        # two c360 commands often run the same engine: print a repeated call body once, point at it after
+        # two commands often run the same engine: print a repeated call body once, point at it after
         sig = (repo, str(s.get("target")), s.get("loc")) if s.get("kind") == "call" and kids else None
         if sig in seen:
             out.append(text + f" (same steps as {seen[sig]})")

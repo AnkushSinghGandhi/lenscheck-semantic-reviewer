@@ -5,6 +5,8 @@ writes, the PII inventory, shared tables, invariants, the flow catalog, the PR f
 and a weekly Slack digest. The numbers come from the same engine as `lenscheck review`, so the page
 and the PR check never disagree.
 
+![The dashboard overview: totals, critical and high trend, worst repos first](docs/images/readme/dashboard-overview.png)
+
 ```
  lenscheck dashboard refresh  ──writes──►  dashboard.json + snapshots/<date>.json
                                                  │
@@ -19,7 +21,7 @@ ahead of time, and the page only reads it.
 ```bash
 # one repo: the page groups everything by Django app
 lenscheck dashboard refresh . --backfill 12        # 12 weeks of trend straight from git history
-lenscheck serve                                    # → http://127.0.0.1:8765/dashboard
+lenscheck dashboard serve                          # → http://127.0.0.1:8765/dashboard
 
 # many repos: the page groups by repo and shows cross-repo shared tables and API calls
 lenscheck dashboard refresh ~/code/orders ~/code/billing ~/code/users --name acme --prs 30
@@ -27,6 +29,10 @@ lenscheck dashboard refresh ~/code/orders ~/code/billing ~/code/users --name acm
 
 `--backfill N` replays the last N weeks of the default branch from git, so the trend isn't empty on day
 one. Past weeks are cached under `snapshots/` and never recomputed.
+
+On your own machine (`dashboard serve` on 127.0.0.1, no SSO proxy) you are the admin: Settings is
+editable and saves to `policy.json` next to the dashboard data. `lenscheck serve` also shows the page
+(at `/dashboard`, next to the review UI).
 
 ## What's on the page
 
@@ -43,6 +49,12 @@ one. Past weeks are cached under `snapshots/` and never recomputed.
 | Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
 With two or more repos, pick one in the top bar (or **Open →** on its card) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
+
+![One repo picked in the top bar: its apps, each with its own counts](docs/images/readme/dashboard-drill.png)
+
+| Shared tables | PII inventory |
+|---|---|
+| ![Shared tables across repos, and egress destinations](docs/images/readme/dashboard-shared.png) | ![Every endpoint that handles personal data](docs/images/readme/dashboard-pii.png) |
 
 ## Commands
 
@@ -147,7 +159,9 @@ refuses an open bind with no login, so put it behind the SSO proxy or set `LENSC
 
 ## Changing it from the dashboard
 
-Settings has three editors, all reading and writing the policy file through `GET` / `POST /api/policy`:
+Settings has these editors, all reading and writing the policy file through `GET` / `POST /api/policy`:
+
+![Settings: repositories with their runner and gate, branch rules, monitored repos and roles](docs/images/readme/dashboard-settings.png)
 
 | Editor | Who can change it |
 |---|---|
@@ -170,20 +184,25 @@ One `lenscheck dashboard worker` process does everything: it clones/updates the 
 the PRs, refreshes the dashboard on a schedule and posts the weekly digest. Run it next to
 `lenscheck serve`, behind your SSO proxy. One pod is enough:
 
+![Running the dashboard for a team: worker and serve share one data folder; the settings file and SSO decide the rest](docs/images/readme/diagram-team.png)
+
 ```
- oauth2-proxy :4180 ──► lenscheck serve (HOST=127.0.0.1) ──reads──► /data/dashboard
+ oauth2-proxy :4180 ──► lenscheck dashboard serve (127.0.0.1) ──reads──► /data/dashboard
  worker: sync · poll every 5 min · refresh every 15 min · digest weekly ──writes──┘
 ```
 
 ```bash
-lenscheck dashboard worker --clone-dir /data/repos --out /data/dashboard     # settings from LENSCHECK_POLICY
+lenscheck dashboard worker --clone-dir /data/repos --out /data/dashboard \
+  --alert-webhook "$SLACK_WEBHOOK"          # settings from LENSCHECK_POLICY; alerts + Monday digest to Slack
 ```
 
-Prefer cron / k8s / Actions? Run one cycle with `--once` on a schedule:
+Prefer cron / k8s / Actions? Run one cycle with `--once` on a schedule. `--once` skips the weekly digest,
+so schedule `lenscheck dashboard digest --slack URL` yourself:
 
 ```bash
 # cron
 */15 * * * * lenscheck dashboard worker --once --clone-dir /data/repos --out /data/dashboard
+30 4 * * 1   lenscheck dashboard digest --out /data/dashboard --slack "$SLACK_WEBHOOK"
 ```
 ```yaml
 # k8s CronJob
@@ -192,7 +211,8 @@ containers:
     args: ["dashboard", "worker", "--once", "--clone-dir", "/data/repos", "--out", "/data/dashboard"]
 ```
 ```yaml
-# GitHub Actions
+# GitHub Actions (in the repo that holds lenscheck-policy.json). A runner's disk is thrown away after
+# each run, so the cache keeps the clones and the trend, and the artifact is the dashboard data.
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -200,7 +220,16 @@ jobs:
   worker:
     runs-on: ubuntu-latest
     steps:
-      - run: lenscheck dashboard worker --once --clone-dir /data/repos --out /data/dashboard
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install lenscheck-semantic-reviewer
+      - uses: actions/cache@v4
+        with: { path: data, key: "lenscheck-${{ github.run_id }}", restore-keys: lenscheck- }
+      - run: lenscheck dashboard worker --once --policy file:lenscheck-policy.json --clone-dir data/repos --out data/dashboard
+        env: { GITHUB_TOKEN: "${{ secrets.LENSCHECK_REPOS_TOKEN }}" }   # Contents: read on the monitored repos
+      - uses: actions/upload-artifact@v4
+        with: { name: dashboard, path: data/dashboard }
 ```
 
 - The repo list comes from Settings → Monitored repos (the policy's top-level `"monitor"`), and it is

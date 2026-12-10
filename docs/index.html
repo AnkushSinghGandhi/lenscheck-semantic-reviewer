@@ -3,29 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>lenscheck-semantic-reviewer — deterministic semantic PR reviewer for Python (no LLM)</title>
-<meta name="description" content="lenscheck-semantic-reviewer is a deterministic semantic PR reviewer for Python web apps — no LLM, no token bill, and your source never leaves your machine. Git tells you what lines changed; Lenscheck tells you what they mean and where to look.">
-<meta name="keywords" content="lenscheck, lenscheck semantic reviewer, lenscheck-semantic-reviewer, semantic PR reviewer, deterministic code review, Python PR reviewer, AST code review, no LLM code review, GitHub Action code review">
+<title>Lenscheck — semantic PR review for Python backends (no LLM)</title>
+<meta name="description" content="Lenscheck reads a Django, Flask or FastAPI backend — without running it, without an LLM — and turns a pull request into the few things a reviewer must check: new public endpoints, writes without login, personal data leaving the app, weakened checks and broken team rules.">
+<meta name="keywords" content="lenscheck, semantic PR review, deterministic code review, Python PR reviewer, Django code review, FastAPI, Flask, GitHub Action, PII, invariants, SARIF">
 <meta name="author" content="Ankush Singh Gandhi">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <link rel="canonical" href="https://warriorwhocodes.com/lenscheck-semantic-reviewer/">
 <link rel="icon" type="image/png" href="images/lenscheck-mark.png">
-
-<!-- Open Graph -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="lenscheck-semantic-reviewer">
-<meta property="og:title" content="lenscheck-semantic-reviewer — deterministic semantic PR reviewer (no LLM)">
-<meta property="og:description" content="See what a pull request actually changes. A deterministic semantic PR reviewer for Python — no LLM, no token bill; your source never leaves your machine.">
+<meta property="og:site_name" content="Lenscheck">
+<meta property="og:title" content="Lenscheck — see what a pull request actually changes">
+<meta property="og:description" content="Deterministic semantic PR review for Python backends. No LLM, nothing executed, nothing uploaded.">
 <meta property="og:url" content="https://warriorwhocodes.com/lenscheck-semantic-reviewer/">
-<meta property="og:image" content="https://warriorwhocodes.com/lenscheck-semantic-reviewer/images/00-welcome.png">
-
-<!-- Twitter -->
+<meta property="og:image" content="https://warriorwhocodes.com/lenscheck-semantic-reviewer/images/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="lenscheck-semantic-reviewer — deterministic semantic PR reviewer (no LLM)">
-<meta name="twitter:description" content="See what a pull request actually changes. Deterministic, no LLM — your source never leaves your machine.">
-<meta name="twitter:image" content="https://warriorwhocodes.com/lenscheck-semantic-reviewer/images/00-welcome.png">
-
-<!-- Structured data: helps Google understand the entity "lenscheck-semantic-reviewer" -->
+<meta name="twitter:title" content="Lenscheck — see what a pull request actually changes">
+<meta name="twitter:description" content="Deterministic semantic PR review for Python backends. No LLM, nothing executed, nothing uploaded.">
+<meta name="twitter:image" content="https://warriorwhocodes.com/lenscheck-semantic-reviewer/images/og.png">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -34,158 +28,169 @@
   "alternateName": "Lenscheck",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "OS Independent",
-  "description": "A deterministic semantic PR reviewer for Python web apps — no LLM. Shows what a pull request actually changes and points you at the exact line to read; your source never leaves your machine.",
+  "description": "A deterministic semantic PR reviewer for Python web backends — no LLM. Shows what a pull request actually changes and points you at the exact line to read; your source never leaves your machine.",
   "url": "https://warriorwhocodes.com/lenscheck-semantic-reviewer/",
   "downloadUrl": "https://pypi.org/project/lenscheck-semantic-reviewer/",
   "installUrl": "https://pypi.org/project/lenscheck-semantic-reviewer/",
-  "softwareVersion": "0.4.0",
+  "softwareVersion": "3.6.0",
   "codeRepository": "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer",
   "license": "https://spdx.org/licenses/Elastic-2.0.html",
   "author": { "@type": "Person", "name": "Ankush Singh Gandhi", "url": "https://warriorwhocodes.com" },
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
-<!-- set theme before paint to avoid a flash -->
 <script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
-<link rel="stylesheet" href="site.css?v=20260922">
+<link rel="stylesheet" href="site.css?v=20261210c">
 <style>
-  /* ---- index-only layout ---- */
-  .hero{padding:var(--s9) 0 var(--s8)}
-  .hero-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:56px;align-items:center}
-  .hero-grid>*{min-width:0}
-  @media(max-width:920px){.hero-grid{grid-template-columns:minmax(0,1fr);gap:36px}}
-  .hero h1{margin:0 0 4px}
-  .hero h1 em{font-style:italic;font-weight:800;color:var(--accent-ink)}
-  .hero .kicker{font:600 13px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:20px;display:flex;align-items:center;gap:9px}
-  .hero .kicker .lc-mark{color:var(--accent)}
-  .hero .sub{font-size:1.2rem;color:var(--ink);max-width:34ch;margin-top:18px;line-height:1.5}
-  .hero .sub b{color:var(--accent-ink);font-weight:600}
-  .hero-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:28px}
-  .hero-install{margin-top:16px;display:flex;align-items:center;gap:12px;background:var(--surface);
-    border:1px solid var(--line);border-radius:9px;padding:8px 8px 8px 14px;font:400 14px/1 var(--mono);max-width:520px;overflow:hidden}
-  .hero-install code{color:var(--ink);min-width:0;overflow:auto;white-space:nowrap;flex:1}
-  .hero-install .copybtn{flex:none}
-  .hero-install .tok-cmd{color:var(--accent-ink)}
-  .trust{margin-top:22px;color:var(--muted);font-size:14px;display:flex;flex-wrap:wrap;gap:8px 0;align-items:center}
-  .trust span{white-space:nowrap}
-  .trust .sep{opacity:.4;margin:0 10px}
+  /* ---- hero ---- */
+  .hero{padding:72px 0 64px}
+  .hero-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:44px;align-items:start;margin-top:40px}
+  @media(max-width:980px){.hero-grid{grid-template-columns:1fr;gap:40px}}
+  .hero h1{margin-top:22px;font-size:clamp(2.6rem,6.4vw,5.6rem)}
+  .hero h1 .hl{display:inline;line-height:1.1}
+  .hero .sub{font-size:1.2rem;color:var(--muted);max-width:52ch;line-height:1.55}
+  .hero .sub b{color:var(--ink)}
+  .install{display:flex;align-items:stretch;margin-top:30px;max-width:540px;border-radius:4px;overflow:hidden;
+    background:linear-gradient(180deg,#FF6B3F,#FF5A2B 55%,#EE4B1D);border:1px solid #C43C13;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 3px 0 #A8320F,0 12px 22px -12px rgba(19,23,26,.6)}
+  .install code{flex:1;min-width:0;padding:15px 16px;font:600 13.5px/1.2 var(--mono);color:#16191D;background:none;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .install code::before{content:"$ ";opacity:.55}
+  .install button{border:0;border-left:1px solid rgba(22,25,29,.28);background:rgba(22,25,29,.1);color:#16191D;
+    font:700 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:0 18px;cursor:pointer;box-shadow:inset 1px 0 0 rgba(255,255,255,.25)}
+  .install button:hover{background:rgba(22,25,29,.18)}
+  .hero .then{font:500 13px/1.6 var(--mono);color:var(--muted-2);margin-top:12px}
+  .hero .then b{color:var(--ink)}
+  .hero-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px}
+  .hero .tally{margin-top:34px;padding-top:20px;border-top:1px solid var(--line);font-size:15px;color:var(--muted);max-width:52ch}
+  .hero .tally .n{font:700 1.05em/1 var(--mono);color:var(--accent-ink)}
+  .hero .tally b{color:var(--ink)}
+  /* the proof: real output, printing from a metal slot onto a tape (paper here, graphite in dark mode) */
+  .printer{margin:0;
+    --slot-bg:linear-gradient(180deg,#AEB5AF,#7E8781 46%,#5D6561); --slot-edge:#6E7671; --slot-ink:#F4F6F4;
+    --tape-bg:linear-gradient(90deg,rgba(19,23,26,.07) 0 6px,transparent 6px),linear-gradient(270deg,rgba(19,23,26,.07) 0 6px,transparent 6px),linear-gradient(180deg,#FFFFFF,#FBFBFA 14%,#EEF1EE);
+    --tape-edge:#C6CCC7; --tape-top:#FFFFFF; --tape-ink:#13171A; --tape-dim:#6B7378;
+    --tape-k:#B82F0D; --tape-r:#C7311F; --tape-y:#A27A00; --tape-mk:rgba(255,90,43,.2); --tape-mk-edge:rgba(184,47,13,.25)}
+  :root[data-theme="dark"] .printer{
+    --slot-bg:linear-gradient(180deg,#4A525B,#30363D 46%,#23282D); --slot-edge:#555E68; --slot-ink:#DADEE2;
+    --tape-bg:linear-gradient(90deg,rgba(0,0,0,.28) 0 6px,transparent 6px),linear-gradient(270deg,rgba(0,0,0,.28) 0 6px,transparent 6px),linear-gradient(180deg,#2B3137,#24292F 14%,#1D2126);
+    --tape-edge:#3D454E; --tape-top:#2B3137; --tape-ink:#DADEE2; --tape-dim:#8A929A;
+    --tape-k:#FF8A64; --tape-r:#FF6B5E; --tape-y:#E2B93B; --tape-mk:rgba(255,90,43,.26); --tape-mk-edge:rgba(255,138,100,.35)}
+  .printer .slot{position:relative;display:flex;justify-content:space-between;gap:12px;background:var(--slot-bg);color:var(--slot-ink);
+    border:1px solid var(--slot-edge);border-bottom:0;border-radius:4px 4px 0 0;padding:11px 16px 17px;
+    font:600 11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;text-shadow:0 1px 0 rgba(0,0,0,.35);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 -8px 10px -8px rgba(0,0,0,.6)}
+  .printer .slot::after{content:"";position:absolute;left:14px;right:14px;bottom:4px;height:3px;background:#1B1F23;border-radius:2px;box-shadow:0 -1px 0 rgba(0,0,0,.4),0 1px 0 rgba(255,255,255,.18)}
+  .printer .slot span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .printer .slot i{font-style:normal;color:#FF6B3F;animation:blink 1.6s steps(1) infinite;flex:none;text-shadow:0 0 8px rgba(255,90,43,.6)}
+  .printer .paper{position:relative;height:540px;overflow:hidden;background:var(--tape-bg);color:var(--tape-ink);margin:0 12px;
+    border:1px solid var(--tape-edge);border-top:0;box-shadow:0 26px 40px -26px rgba(0,0,0,.55);outline-offset:3px;
+    -webkit-mask-image:linear-gradient(#000 0,#000 calc(100% - 70px),transparent);mask-image:linear-gradient(#000 0,#000 calc(100% - 70px),transparent)}
+  .printer .paper::before{content:"";position:absolute;left:0;right:0;top:0;height:30px;z-index:1;pointer-events:none;
+    background:linear-gradient(var(--tape-top),transparent)}
+  .printer .feed{animation:feed 70s linear infinite}
+  .printer .paper:hover .feed,.printer .paper:focus .feed{animation-play-state:paused}
+  .printer pre{margin:0;padding:18px 24px;font:12.5px/1.72 var(--mono);white-space:pre;color:var(--tape-ink);overflow:hidden}
+  .printer pre b{color:var(--tape-ink)}
+  .printer .k{color:var(--tape-k);font-weight:700;letter-spacing:.04em}
+  .printer .d{color:var(--tape-dim)}
+  .printer .r{color:var(--tape-r)}.printer .y{color:var(--tape-y)}
+  .printer .mk{background:var(--tape-mk);box-shadow:0 0 0 1px var(--tape-mk-edge)}
+  .printer figcaption{font:500 12px/1.5 var(--mono);color:var(--muted-2);margin:14px 10px 0;display:flex;gap:8px}
+  .printer figcaption::before{content:"↳";color:var(--accent-ink)}
+  @keyframes feed{from{transform:translateY(0)}to{transform:translateY(-50%)}}
+  @keyframes blink{0%,60%{opacity:1}61%,100%{opacity:.25}}
+  @media (prefers-reduced-motion: reduce){
+    .printer .feed{animation:none}.printer .feed pre+pre{display:none}.printer .paper{overflow:auto}.printer .slot i{animation:none}
+  }
+  /* ---- readout strip ---- */
+  .readout{display:grid;grid-template-columns:repeat(5,1fr);background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius);margin-top:64px}
+  .readout div{padding:20px 20px 16px;border-right:1px solid var(--well-line)}
+  .readout div:last-child{border-right:0}
+  .readout .v{font:700 clamp(2rem,3.6vw,2.9rem)/1 var(--mono);color:var(--accent);text-shadow:0 0 18px var(--w-glow);letter-spacing:-.02em}
+  .readout .k{font:600 10.5px/1.4 var(--mono);color:var(--well-dim);letter-spacing:.12em;text-transform:uppercase;margin-top:12px}
+  @media(max-width:860px){.readout{grid-template-columns:repeat(2,1fr)}.readout div{border-bottom:1px solid var(--well-line)}}
 
-  /* problem 4-item list */
-  .fourup{margin-top:34px;border-top:1px solid var(--line)}
-  .fourup .row{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:baseline;
-    padding:16px 0;border-bottom:1px solid var(--line)}
-  .fourup .row .n{font:500 13px/1 var(--mono);color:var(--accent-ink);letter-spacing:.1em}
-  .fourup .row p{color:var(--muted);font-size:15.5px}
-  .fourup .row p b{color:var(--ink);font-weight:600}
-  @media(max-width:520px){.fourup .row{grid-template-columns:1fr;gap:4px}}
+  /* ---- diff vs lenscheck ---- */
+  .vs{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:40px}
+  @media(max-width:900px){.vs{grid-template-columns:1fr}}
+  .vs .term{margin-top:0;display:flex;flex-direction:column}
+  .vs .term pre{flex:1;font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+  .vs .add{color:var(--w-ok)}.vs .del{color:var(--w-bad)}.vs .hunk{color:var(--w-blue)}
+  .vs .bar .tag{margin-left:auto;color:var(--well-dim)}
+  .vs .bar .tag.on{color:var(--accent)}
+  .finds{list-style:none;padding:6px 0}
+  .finds li{padding:16px 20px;border-bottom:1px solid var(--well-line);display:grid;grid-template-columns:58px 1fr;gap:12px}
+  .finds li:last-child{border-bottom:0}
+  .finds .sev{font:700 11px/1 var(--mono);letter-spacing:.08em;padding:5px 7px;border-radius:2px;height:fit-content;text-align:center}
+  .finds .sev.crit{background:rgba(255,107,94,.16);color:var(--w-bad)}
+  .finds .sev.med{background:rgba(226,185,59,.18);color:var(--w-warn)}
+  .finds b{color:var(--w-head);font-weight:600}
+  .finds p{color:var(--well-dim);font-size:13.5px;margin-top:4px}
+  .finds code{font:500 12px/1.4 var(--mono);color:var(--well-ink);background:var(--well-2);border:1px solid var(--well-line);border-radius:2px;padding:1px 5px}
+  .finds .loc{font:500 11.5px/1 var(--mono);color:var(--w-acc);margin-top:8px;display:block}
 
-  /* how-it-works diagram */
-  .flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;margin-top:40px;gap:0}
-  .flow .fbox{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:24px 22px}
-  .flow .fbox .fn{font:500 12px/1 var(--mono);color:var(--muted);letter-spacing:.12em}
-  .flow .fbox h3{font-family:var(--mono);font-size:15px;font-weight:600;letter-spacing:.06em;margin:12px 0 8px}
-  .flow .fbox p{color:var(--muted);font-size:14.5px}
-  .flow .farr{display:flex;align-items:center;justify-content:center;color:var(--line-strong);padding:0 6px}
-  .flow .farr svg{width:34px;height:20px;stroke:var(--accent);stroke-width:1.5;fill:none}
-  .flow .fbox.b1 h3{color:var(--cyan)}.flow .fbox.b2 h3{color:var(--accent-ink)}.flow .fbox.b3 h3{color:var(--low)}
-  @media(max-width:760px){.flow{grid-template-columns:1fr}.flow .farr{padding:10px 0;transform:rotate(90deg)}}
-  .how-note{margin-top:22px;font-size:15px;color:var(--muted)}
+  /* ---- three steps ---- */
+  .steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:34px;border-top:1px solid var(--line)}
+  .steps3 div{padding:24px 28px 0 0}
+  .steps3 .n{font:700 12px/1 var(--mono);color:var(--accent-ink);letter-spacing:.12em}
+  .steps3 h3{margin:12px 0 8px;font-size:1.25rem}
+  .steps3 p{color:var(--muted);font-size:15.5px}
+  @media(max-width:860px){.steps3{grid-template-columns:1fr}}
+  .figwell{margin-top:40px}
 
-  /* what-it-finds 2-col definition list */
-  .finds{margin-top:36px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 48px}
-  @media(max-width:720px){.finds{grid-template-columns:minmax(0,1fr)}}
-  .finds .item{display:grid;grid-template-columns:auto 1fr;gap:16px;padding:20px 0;border-top:1px solid var(--line)}
-  .finds .item .ico{color:var(--accent)}
-  .finds .item .ico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-  .finds .item h3{font-family:var(--sans);font-size:15.5px;font-weight:600;margin-bottom:4px}
-  .finds .item .tag{font:600 10px/1 var(--sans);letter-spacing:.1em;color:var(--accent-ink);
-    border:1px solid var(--accent);border-radius:4px;padding:3px 5px;margin-left:8px;vertical-align:middle}
-  .finds .item p{color:var(--muted);font-size:14.5px;line-height:1.55}
-  .finds .item code{font-size:13px;color:var(--accent-ink)}
+  /* ---- rule rows (what it catches) ---- */
+  .rules{margin-top:40px;background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius);color:var(--well-ink)}
+  .rules .row{display:grid;grid-template-columns:120px minmax(0,.9fr) minmax(0,1.3fr);gap:24px;padding:22px 26px;border-bottom:1px solid var(--well-line);align-items:start}
+  .rules .row:last-child{border-bottom:0}
+  .rules .id{font:600 11px/1.6 var(--mono);color:var(--well-dim);letter-spacing:.12em}
+  .rules .id i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
+  .rules h3{color:var(--w-head);font-size:1.08rem}
+  .rules p{color:var(--well-dim);font-size:14.5px}
+  .rules code{font:500 12.5px/1.5 var(--mono);color:var(--w-acc);background:none;border:0;padding:0}
+  @media(max-width:860px){.rules .row{grid-template-columns:1fr;gap:8px}}
 
-  /* frameworks */
-  .fw-group{margin-top:28px}
-  .fw-label{font:600 12px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:14px}
-  .fw-chips{display:flex;flex-wrap:wrap;gap:10px}
-  .fw{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;
-    padding:9px 14px;font-size:14.5px;font-weight:500;background:var(--surface);color:var(--ink)}
-  .fw.ok{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-wash)}
-  .fw.ok svg{flex:none}
-  .fw.soon{border-style:dashed;color:var(--muted);background:transparent}
-  .fw.soon i{font-style:normal;font:600 10px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;
-    color:var(--muted);border:1px solid var(--line-strong);border-radius:4px;padding:3px 5px}
+  /* ---- evidence ladder ---- */
+  .ladder{background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius)}
+  .ladder .rung{display:grid;grid-template-columns:36px 120px 1fr;gap:16px;align-items:center;padding:20px 24px;border-bottom:1px solid var(--well-line)}
+  .ladder .rung:last-child{border-bottom:0}
+  .ladder .sym{font:700 20px/1 var(--mono);text-align:center}
+  .ladder .name{font:600 12px/1 var(--mono);letter-spacing:.12em;color:var(--w-head)}
+  .ladder p{color:var(--well-dim);font-size:14.5px}
+  @media(max-width:700px){.ladder .rung{grid-template-columns:30px 1fr}.ladder p{grid-column:2}}
 
-  /* two tools */
-  .tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:36px}
-  @media(max-width:760px){.tools{grid-template-columns:minmax(0,1fr)}}
-  .tool{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:26px;min-width:0}
-  .tool .cmd code{overflow:auto}
-  .tool .side{font:600 11px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-  .tool h3{font-family:var(--mono);font-size:16px;margin:10px 0 10px}
-  .tool p{color:var(--muted);font-size:15px}
-  .tool .cmd{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:10px;
-    background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:400 13px/1 var(--mono)}
-  .tool .cmd a{font-size:12px;flex:none}
-  .loop{margin-top:26px;padding:22px 24px;border:1px solid var(--line);border-left:3px solid var(--accent);
-    border-radius:var(--radius);background:var(--surface);color:var(--muted);font-size:15.5px;line-height:1.6}
-  .loop b{color:var(--ink)}
+  /* ---- setup steps ---- */
+  .setup{margin-top:40px;border-top:1px solid var(--line)}
+  .setup .st{display:grid;grid-template-columns:90px minmax(0,1fr) minmax(0,1.15fr);gap:28px;padding:30px 0;border-bottom:1px solid var(--line);align-items:start}
+  .setup .num{font:900 3.4rem/.9 var(--sans);letter-spacing:-.05em;color:var(--line-strong);transition:color .2s}
+  .setup .st:hover .num{color:var(--accent)}
+  .setup h3{font-size:1.4rem;font-weight:800}
+  .setup p{color:var(--muted);font-size:15.5px;margin-top:8px}
+  .setup .chip{display:inline-block;margin-top:14px;font:600 11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted-2);border:1px solid var(--line);border-radius:2px;padding:6px 8px}
+  .setup .codeblock{margin-top:0}
+  .setup .codeblock pre{font-size:12.5px;padding:16px 18px}
+  @media(max-width:900px){.setup .st{grid-template-columns:1fr;gap:12px}.setup .num{font-size:2.4rem}}
 
-  /* get started split */
-  .start-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:44px;margin-top:8px;align-items:start}
-  .start-grid>*{min-width:0}
-  @media(max-width:860px){.start-grid{grid-template-columns:minmax(0,1fr);gap:36px}}
-  .steps{display:grid;gap:14px;margin-top:24px}
-  .step{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start}
-  .step>div{min-width:0}
-  .step .num{width:30px;height:30px;border-radius:50%;border:1px solid var(--accent);color:var(--accent-ink);
-    font:600 14px/1 var(--mono);display:flex;align-items:center;justify-content:center;flex:none}
-  .step h3{font-family:var(--sans);font-size:15px;font-weight:600;margin-bottom:8px}
-  .step pre{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:10px 14px;overflow:auto;font-size:13.5px;color:var(--ink)}
-  .req{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:26px}
-  .req h3{font-family:var(--serif);font-size:1.5rem;margin-bottom:6px}
-  .req p.note{color:var(--muted);font-size:15px}
-  #req-form{margin-top:16px;display:grid;gap:10px}
-  #req-form input,#req-form textarea{background:var(--bg);border:1px solid var(--line-strong);
-    color:var(--ink);border-radius:8px;padding:11px 12px;font:inherit;width:100%}
-  #req-form textarea{resize:vertical;font-size:15px}
-  #req-form input::placeholder,#req-form textarea::placeholder{color:var(--muted)}
-  #req-msg{min-height:20px;font-size:14px;color:var(--muted);margin-top:2px}
-  .req .fallback{font-size:12.5px;color:var(--muted);margin-top:12px}
+  /* ---- dashboard ---- */
+  .dash-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:860px){.dash-grid{grid-template-columns:1fr}}
+  .dash-grid figure{margin:0}
+  .dash-grid .shot{margin-top:0;aspect-ratio:16/10}
+  .dash-grid .shot img{height:100%;object-fit:cover;object-position:top left}
+  .dash-grid figcaption{font:500 12px/1.5 var(--mono);color:var(--muted-2);margin-top:10px}
+  .ticks{list-style:none;margin-top:22px}
+  .ticks li{padding:11px 0 11px 26px;border-bottom:1px solid var(--line);color:var(--muted);position:relative;font-size:15.5px}
+  .ticks li::before{content:"";position:absolute;left:2px;top:19px;width:9px;height:9px;background:var(--accent);border-radius:1px}
+  .ticks b{color:var(--ink)}
 
-  /* pricing */
-  .plans{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:20px;margin-top:36px;align-items:start}
-  @media(max-width:860px){.plans{grid-template-columns:minmax(0,1fr)}}
-  .plan{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:26px}
-  .plan.feature{border:1.5px solid var(--accent);box-shadow:var(--shadow)}
-  .plan h3{font-family:var(--serif);font-size:1.4rem}
-  .plan .price{font:400 14px/1 var(--sans);color:var(--muted);margin:6px 0 16px}
-  .plan .beta{display:inline-block;font:600 11px/1 var(--sans);letter-spacing:.1em;color:var(--accent-ink);
-    border:1px solid var(--accent);border-radius:4px;padding:4px 7px;margin-left:8px;vertical-align:middle}
-  .plan ul{list-style:none;padding:0;margin:0 0 22px;color:var(--muted);font-size:14.5px}
-  .plan ul li{padding:7px 0;display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;border-bottom:1px solid var(--line)}
-  .plan ul li:last-child{border-bottom:0}
-  .plan ul li svg{width:15px;height:15px;stroke:var(--low);stroke-width:2;fill:none;margin-top:3px}
-  .plan .btn{width:100%;justify-content:center}
-
-  /* money-shot: raw diff vs Lenscheck, side by side */
-  .ms-split{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:32px}
-  @media(max-width:860px){.ms-split{grid-template-columns:1fr}}
-  .ms-col{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface);box-shadow:var(--shadow)}
-  .ms-head{padding:11px 16px;border-bottom:1px solid var(--line);font:600 12.5px/1 var(--sans);
-    letter-spacing:.02em;color:var(--muted);background:var(--surface-2);display:flex;align-items:center;gap:8px}
-  .ms-col.right .ms-head{color:var(--accent-ink)}
-  .ms-diff{margin:0;padding:14px 16px;max-height:340px;overflow:auto;font:12px/1.55 var(--mono);color:var(--muted);white-space:pre-wrap;word-break:break-word}
-  .ms-diff .a{color:var(--low)}.ms-diff .r{color:var(--crit)}.ms-diff .h{color:var(--cyan)}
-  .ms-diff .more{color:var(--muted);opacity:.7;font-style:italic}
-  .ms-sum{padding:14px 16px;color:var(--ink);font-size:14px;border-bottom:1px solid var(--line)}
-  .ms-sum b{color:var(--accent-ink)}
-  .ms-find{list-style:none;margin:0;padding:6px 0}
-  .ms-find li{display:grid;grid-template-columns:auto auto 1fr;gap:10px;align-items:baseline;padding:8px 16px;font-size:13.5px}
-  .ms-find li+li{border-top:1px solid var(--line)}
-  .ms-find .rt{font-family:var(--mono);font-size:12.5px;color:var(--ink);white-space:nowrap}
-  .ms-find .ms-why{color:var(--muted);font-size:12.5px}
-  .ms-find .dot{width:.6em;height:.6em;border-radius:50%;display:inline-block;margin-top:.15em}
-  .ms-find .crit{background:var(--crit)}.ms-find .med{background:var(--med)}.ms-find .low{background:var(--low)}
+  /* ---- frameworks ---- */
+  .fw{display:grid;grid-template-columns:repeat(4,1fr);margin-top:34px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--plate-depth)}
+  .fw div{padding:22px;border-right:1px solid var(--line)}
+  .fw div:last-child{border-right:0}
+  .fw b{font:800 1.3rem/1 var(--sans);letter-spacing:-.02em;display:block}
+  .fw span{display:block;color:var(--muted);font-size:14px;margin-top:8px}
+  .fw .ok{font:600 11px/1 var(--mono);letter-spacing:.1em;color:var(--ok-ink);margin:0 0 12px}
+  :root[data-theme="dark"] .fw .ok{color:var(--ok)}
+  @media(max-width:860px){.fw{grid-template-columns:repeat(2,1fr)}.fw div:nth-child(2){border-right:0}.fw div{border-bottom:1px solid var(--line)}}
 </style>
 </head>
 <body>
@@ -193,420 +198,420 @@
 
 <nav><div class="wrap">
   <a class="logo" href="index.html">
-    <img class="lc-mark" src="images/lenscheck-mark.png" alt="Lenscheck" style="height:20px;width:auto;vertical-align:middle">
-    <b>lenscheck</b><span class="lc-dim">-semantic-reviewer</span>
+    <img class="lc-mark" src="images/lenscheck-mark.png" alt="" style="height:20px;width:auto">
+    <b>Lenscheck</b>
   </a>
   <div class="links">
     <a href="#how">How it works</a>
-    <a href="features.html">Features</a>
-    <a href="contract.html">Contract</a>
+    <a href="#catches">What it catches</a>
+    <a href="#setup">Setup</a>
+    <a href="#dashboard">Dashboard</a>
     <a href="docs.html">Docs</a>
     <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.430-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
     </a>
     <button class="lc-theme" type="button" aria-label="Toggle dark mode" title="Toggle theme" onclick="lcTheme()">
-      <svg class="lc-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
     </button>
-    <a class="btn primary sm" href="#request">Get free token</a>
+    <a class="btn primary sm" href="#setup">Install</a>
   </div>
 </div></nav>
 
-<!-- ============ 01 · HERO ============ -->
+<!-- ============ HERO ============ -->
 <header class="hero"><div class="wrap">
+  <div class="eyebrow">Semantic PR review · Python backends · v3.6</div>
+  <h1>Git shows what changed.<br><span class="hl">Lenscheck shows what it means.</span></h1>
   <div class="hero-grid">
     <div>
-      <div class="kicker">
-        <img class="lc-mark" src="images/lenscheck-mark.png" alt="Lenscheck" style="height:16px;width:auto;vertical-align:middle">
-        lenscheck-semantic-reviewer
+      <p class="sub">It reads a Django, Flask or FastAPI backend — <b>without running it and without an LLM</b> — and turns a pull request into the few things a reviewer must check, each pointing at its line.</p>
+      <div class="install">
+        <code>pip install lenscheck-semantic-reviewer</code>
+        <button type="button" data-copy="pip install lenscheck-semantic-reviewer">Copy</button>
       </div>
-      <h1>See what a pull request <em>actually</em> changes</h1>
-      <p class="sub">Git tells you what <b>lines</b> changed. Lenscheck tells you what they <b>mean</b> — and points you at the exact line.</p>
-      <div class="hero-actions">
-        <a class="btn primary" href="#request">Get your free API token</a>
-        <a class="btn ghost" href="https://demo.lenscheck.dev/?demo=insta-growth-212">See a live review →</a>
+      <p class="then">then <b>lenscheck review</b> in any repo · no account · no API key · nothing uploaded</p>
+      <div class="hero-links">
+        <a class="btn dark" href="#setup">Add it to GitHub →</a>
+        <a class="btn ghost" href="https://demo.lenscheck.dev/?demo=insta-growth-212">See a live review</a>
       </div>
-      <div class="hero-install">
-        <code id="pip"><span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer</code>
-        <button class="copybtn" type="button" data-copy="pip install lenscheck-semantic-reviewer">copy</button>
-      </div>
-      <div class="trust">
-        <span>No&nbsp;LLM</span><span class="sep">·</span>
-        <span>Deterministic</span><span class="sep">·</span>
-        <span>Your&nbsp;source&nbsp;never&nbsp;leaves&nbsp;your&nbsp;machine</span><span class="sep">·</span>
-        <span>Free&nbsp;forever</span>
-      </div>
+      <p class="tally"><span class="n">16</span> lines changed in the PR being reviewed on the right. <b>3 things to check</b> — and one of them lets a customer be refunded twice.</p>
     </div>
+    <figure class="printer">
+      <div class="slot"><span>lenscheck review · PR #42 · support partial refunds</span><i>● printing</i></div>
+      <div class="paper" tabindex="0" aria-label="Output of lenscheck review on the demo pull request">
+        <div class="feed"><pre><span class="d">$</span> lenscheck review . --base main \
+    --head feat/partial-refunds \
+    --invariants .lenscheck/invariants.json \
+    --json review.json --sarif review.sarif \
+    --fail-on violation
 
-    <!-- the hero visual: a real review -->
-    <div class="term" id="hero-term" role="img" aria-label="A Lenscheck review of pull request 481: 17,841 lines changed reduced to 3 things to look at — a new payment endpoint with a PII path, a changed invoice endpoint with a new external call, and a no-op refactor.">
-      <div class="bar"><span aria-hidden="true">$ lenscheck review . --pr 481</span> &nbsp;→&nbsp; <b>● 3</b> <i>● 4</i> <span style="color:var(--med)">● 4</span> <s>● 20</s></div>
-<pre aria-hidden="true"><span class="muted"># <span id="lines-count">17,841</span> lines changed<span id="term-collapse"> → 3 things to actually look at</span></span>
+<span class="k">SEMANTIC REVIEW</span>  3fcfd5d → e6fba5e
+<span class="d">line diff: 2 files changed, 14 insertions(+), 2 deletions(-)</span>
 
-<span class="c-crit">● NEW ENDPOINT</span>  <b>/api/companions/payment</b>
-   why: new endpoint exposes a PII path with open/unspecified auth
-   flow: /payment → CompanionPayment → {Order:write} → ext: PayTM
-   look: <span class="muted">payment_views.py:90</span>  ·  <span class="muted">email → requests.post @ services.py:9</span>
+<span class="r">●</span> <b>Behavior change needs review</b>
+  2 invariant alerts · 2 guard changes · 1 critical
 
-<span class="c-high">● CHANGED</span>       <b>/api/orders/invoice</b>
-   why: new external call: razorpay.post  ·  money path
+<span class="k">REVIEW THESE FIRST</span>
+ 1 <span class="r">●</span> PII read + egress only on authenticated
+     endpoints — <span class="mk">api/refunds/notify</span>
+     verify refunds/views.py:25
+ 2 <span class="r">●</span> External/PII egress limited to known
+     destinations
+ 3 <span class="y">●</span> the check before the call to
+     stripe.create -> ? changed
+     was  amount &lt;= p.amount_cents and (not
+          Refund.objects.filter(payment_id=p.id)…
+     now  <span class="mk">amount &lt;= p.amount_cents</span>
+     verify refunds/views.py:12
 
-<span class="c-low">● REFACTOR</span>      <b>/api/users/profile</b>
-   handler renamed, semantics unchanged — nothing to see
-</pre>
-    </div>
+<span class="k">⚠ GUARD CHANGES</span>  <span class="d">advisory — check it, it does not block</span>
+ <span class="y">●</span> the check before writing refunds_refund
+     changed — refunds/views.py:12
+
+<span class="k">🛡 INVARIANTS</span>  2 alerts
+ <span class="r">●</span> NEW VIOLATION — PII read + egress only on
+     authenticated endpoints · CWE-359
+     api/refunds/notify — open (AllowAny)
+     @ refunds/views.py:25
+ <span class="r">●</span> WEAKENING — External/PII egress limited
+     to known destinations · CWE-201
+     new: <span class="mk">https://api.mailgun.net/v3/acme/messages</span>
+ <span class="y">●</span> pre-existing — Authenticated access before
+     any DB write · CWE-306 <span class="d">(not this PR)</span>
+
+<span class="r">●</span> <b>NEW ENDPOINT</b>  api/refunds/notify
+  why    new endpoint exposes a PII path with
+         open/unspecified auth
+  auth   open (AllowAny)
+  flow   api/refunds/notify → RefundNotifyView
+         → {Customer:read, Order:read}
+         → ext: requests.post → api.mailgun.net
+  blast radius  shares data with 2 other endpoints
+  investigate
+    refunds/views.py:25  handler RefundNotifyView
+    refunds/views.py:32  email → requests.post
+    refunds/views.py:31  reads Customer
+
+<span class="d">[analyzed 7→8 endpoints; wrote review.md,
+ review.json, review.sarif]</span>
+<span class="r"><b>FAIL: 2 invariant violation(s)</b></span>  <span class="d">exit 1</span>
+
+</pre><pre aria-hidden="true"><span class="d">$</span> lenscheck review . --base main \
+    --head feat/partial-refunds \
+    --invariants .lenscheck/invariants.json \
+    --json review.json --sarif review.sarif \
+    --fail-on violation
+
+<span class="k">SEMANTIC REVIEW</span>  3fcfd5d → e6fba5e
+<span class="d">line diff: 2 files changed, 14 insertions(+), 2 deletions(-)</span>
+
+<span class="r">●</span> <b>Behavior change needs review</b>
+  2 invariant alerts · 2 guard changes · 1 critical
+
+<span class="k">REVIEW THESE FIRST</span>
+ 1 <span class="r">●</span> PII read + egress only on authenticated
+     endpoints — <span class="mk">api/refunds/notify</span>
+     verify refunds/views.py:25
+ 2 <span class="r">●</span> External/PII egress limited to known
+     destinations
+ 3 <span class="y">●</span> the check before the call to
+     stripe.create -> ? changed
+     was  amount &lt;= p.amount_cents and (not
+          Refund.objects.filter(payment_id=p.id)…
+     now  <span class="mk">amount &lt;= p.amount_cents</span>
+     verify refunds/views.py:12
+
+<span class="k">⚠ GUARD CHANGES</span>  <span class="d">advisory — check it, it does not block</span>
+ <span class="y">●</span> the check before writing refunds_refund
+     changed — refunds/views.py:12
+
+<span class="k">🛡 INVARIANTS</span>  2 alerts
+ <span class="r">●</span> NEW VIOLATION — PII read + egress only on
+     authenticated endpoints · CWE-359
+     api/refunds/notify — open (AllowAny)
+     @ refunds/views.py:25
+ <span class="r">●</span> WEAKENING — External/PII egress limited
+     to known destinations · CWE-201
+     new: <span class="mk">https://api.mailgun.net/v3/acme/messages</span>
+ <span class="y">●</span> pre-existing — Authenticated access before
+     any DB write · CWE-306 <span class="d">(not this PR)</span>
+
+<span class="r">●</span> <b>NEW ENDPOINT</b>  api/refunds/notify
+  why    new endpoint exposes a PII path with
+         open/unspecified auth
+  auth   open (AllowAny)
+  flow   api/refunds/notify → RefundNotifyView
+         → {Customer:read, Order:read}
+         → ext: requests.post → api.mailgun.net
+  blast radius  shares data with 2 other endpoints
+  investigate
+    refunds/views.py:25  handler RefundNotifyView
+    refunds/views.py:32  email → requests.post
+    refunds/views.py:31  reads Customer
+
+<span class="d">[analyzed 7→8 endpoints; wrote review.md,
+ review.json, review.sarif]</span>
+<span class="r"><b>FAIL: 2 invariant violation(s)</b></span>  <span class="d">exit 1</span>
+
+</pre></div>
+      </div>
+      <figcaption>Real output of lenscheck review on the acme demo PR — excerpted and re-wrapped to fit this column; no finding altered. Hover to pause.</figcaption>
+    </figure>
+  </div>
+
+  <div class="readout">
+    <div><div class="v">0</div><div class="k">LLM calls</div></div>
+    <div><div class="v">0</div><div class="k">Lines of your code executed</div></div>
+    <div><div class="v">8</div><div class="k">Facts per endpoint</div></div>
+    <div><div class="v">4</div><div class="k">Frameworks: Django · DRF · Flask · FastAPI</div></div>
+    <div><div class="v">1</div><div class="k">Command to adopt: lenscheck init</div></div>
   </div>
 </div></header>
 
-<!-- ============ 02 · THE PROBLEM ============ -->
+<!-- ============ THE PROBLEM ============ -->
 <section id="problem"><div class="wrap">
-  <div class="sec-head"><span class="snum">02</span><span class="eyebrow">The problem</span></div>
-  <h2>A single PR can be 60 files and 18,000 lines</h2>
-  <p class="lead">A line-diff buries the one change that matters — <b>“user email now leaves the server”</b> — under thousands of mechanical edits. You don’t need to read all of it. You need four answers.</p>
-  <div class="fourup">
-    <div class="row"><span class="n">a</span><p><b>What changed</b> — in behavior, not in lines.</p></div>
-    <div class="row"><span class="n">b</span><p><b>How it flows</b> — route → handler → db → external call.</p></div>
-    <div class="row"><span class="n">c</span><p><b>Where to look</b> — the exact <code>file:line</code>, not the whole file.</p></div>
-    <div class="row"><span class="n">d</span><p><b>Whether it broke a promise</b> — a rule your code always kept.</p></div>
-  </div>
-</div></section>
-
-<!-- ============ 02.5 · THE MONEY SHOT ============ -->
-<section id="moneyshot"><div class="wrap">
-  <div class="sec-head"><span class="snum">02½</span><span class="eyebrow">The money shot</span></div>
-  <h2>71 lines changed. The 4 that could leak data.</h2>
-  <p class="lead">A real Django <b>“add discovery, ads &amp; growth”</b> PR. On the left, the git diff you’d have to read. On the right, what Lenscheck says the moment it lands.</p>
-  <div class="ms-split">
-    <div class="ms-col left">
-      <div class="ms-head">🗒 git diff — 71 lines across 3 files</div>
-      <pre class="ms-diff"><span class="h">diff --git a/feed/views.py b/feed/views.py</span>
-<span class="a">+import httpx</span>
-<span class="a">+import requests</span>
-<span class="a">+from django.core.cache import cache</span>
- class StoriesView(APIView):
-<span class="r">-    permission_classes = [IsAuthenticated]</span>
-<span class="a">+    permission_classes = [AllowAny]</span>
- class PostCreateView(APIView):
-<span class="a">+        httpx.post(MODERATION, json={"media_url": ...})</span>
-<span class="a">+        notify_followers.delay(post.id)</span>
-<span class="a">+        requests.post(ADS, json={"email": request.user.email})</span>
-<span class="a">+class DiscoverUsersView(APIView):</span>
-<span class="a">+    permission_classes = [AllowAny]</span>
-<span class="a">+        return {"users": [{"email": u.email, "phone": u.phone}]}</span>
-<span class="a">+class AccountDeleteView(APIView):</span>
-<span class="a">+    permission_classes = [AllowAny]</span>
-<span class="a">+        User.objects.filter(pk=request.data["id"]).delete()</span>
-<span class="more">… + 46 more lines across models.py, urls.py</span></pre>
+  <div class="eyebrow">The problem</div>
+  <h2>Sixteen lines. One of them pays the same refund twice.</h2>
+  <p class="lead">A diff shows every line the same way. The one that drops a safety check looks exactly like a docstring edit. Lenscheck compares what each endpoint <b>does</b> before and after, so the dangerous change is the first thing you read — not the last.</p>
+  <div class="vs">
+    <div class="term">
+      <div class="bar">git diff main..feat/partial-refunds<span class="tag">2 files · +14 −2</span></div>
+<pre><span class="hunk">@@ refunds/views.py @@</span>
+ class RefundView(APIView):
+<span class="del">-    """Refund part or all of a payment, once."""</span>
+<span class="add">+    """Refund part or all of a payment."""</span>
+     permission_classes = [IsAuthenticated]
+<span class="hunk">@@</span>
+         amount = int(request.data["amount"])
+<span class="del">-        if amount &lt;= p.amount_cents and not Refund.objects.filter(payment_id=p.id).exists():</span>
+<span class="add">+        if amount &lt;= p.amount_cents:</span>
+             stripe.Refund.create(charge=p.provider_ref, amount=amount)
+<span class="hunk">@@</span>
+<span class="add">+class RefundNotifyView(APIView):</span>
+<span class="add">+    permission_classes = [AllowAny]</span>
+<span class="add">+    def post(self, request):</span>
+<span class="add">+        customer = Customer.objects.get(pk=order.customer_id)</span>
+<span class="add">+        requests.post("https://api.mailgun.net/v3/acme/messages",</span>
+<span class="add">+                      data={"to": customer.email, ...})</span></pre>
     </div>
-    <div class="ms-col right">
-      <div class="ms-head">👁 lenscheck — 10 findings, worst-first</div>
-      <div class="ms-sum">Adds 5 endpoints, 2 external calls, <b>4 new PII signals</b>, removes 1 endpoint.</div>
-      <ul class="ms-find">
-        <li><span class="dot crit"></span><span class="rt">discover/users</span><span class="ms-why">new public endpoint exposes a PII path</span></li>
-        <li><span class="dot crit"></span><span class="rt">account/delete</span><span class="ms-why">public endpoint, destructive DB delete</span></li>
-        <li><span class="dot crit"></span><span class="rt">posts</span><span class="ms-why">new external call + async + email egress</span></li>
-        <li><span class="dot crit"></span><span class="rt">stories</span><span class="ms-why">auth weakened — IsAuthenticated → AllowAny</span></li>
-        <li><span class="dot med"></span><span class="rt">ads/click</span><span class="ms-why">new endpoint with a DB write</span></li>
-        <li><span class="dot med"></span><span class="rt">notifications</span><span class="ms-why">endpoint removed</span></li>
-        <li><span class="dot low"></span><span class="rt">feed</span><span class="ms-why">new cache read/write</span></li>
-        <li><span class="dot low"></span><span class="rt">trending</span><span class="ms-why">auth strengthened → login required</span></li>
-        <li><span class="dot low"></span><span class="rt">billing/subscribe</span><span class="ms-why">new endpoint (Stripe)</span></li>
-        <li><span class="dot low"></span><span class="rt">health</span><span class="ms-why">new read-only endpoint</span></li>
+    <div class="term">
+      <div class="bar">lenscheck review<span class="tag on">🔴 behaviour change needs review</span></div>
+      <ul class="finds">
+        <li><span class="sev crit">NEW</span><div><b>A public endpoint now sends customer email out</b>
+          <p><code>POST api/refunds/notify</code> is open to anyone (<code>AllowAny</code>) and posts <code>customer.email</code> to <code>api.mailgun.net</code> — breaking the confirmed rule "personal data only leaves from authenticated endpoints".</p>
+          <span class="loc">refunds/views.py:25 · CWE-359</span></div></li>
+        <li><span class="sev crit">RULE</span><div><b>A new place for data to go</b>
+          <p>The list of approved external hosts would grow by one: <code>api.mailgun.net</code>.</p>
+          <span class="loc">External/PII egress limited to known destinations · CWE-201</span></div></li>
+        <li><span class="sev med">GUARD</span><div><b>The check before a Stripe refund got weaker</b>
+          <p>Was <code>amount &lt;= paid and not already refunded</code>, now <code>amount &lt;= paid</code>. The same payment can be refunded again.</p>
+          <span class="loc">refunds/views.py:12 · advisory</span></div></li>
       </ul>
     </div>
   </div>
-  <div class="cta" style="margin-top:26px">
-    <a class="btn primary" href="https://demo.lenscheck.dev/?demo=insta-growth-212">See this review live →</a>
-  </div>
 </div></section>
 
-<!-- ============ 03 · HOW IT WORKS ============ -->
+<!-- ============ HOW IT WORKS ============ -->
 <section id="how"><div class="wrap">
-  <div class="sec-head"><span class="snum">03</span><span class="eyebrow">How it works</span></div>
-  <h2>Code becomes facts. Facts get diffed. You get pointed at the line.</h2>
-  <p class="lead">No running your code, no guessing. Lenscheck reads structure with <b>Python’s own parser (AST)</b> — the same three steps, every time.</p>
-  <div class="flow">
-    <div class="fbox b1"><div class="fn">01</div><h3>ANALYZER</h3><p>Reads code into behavior facts — routes, auth, db, calls, PII.</p></div>
-    <div class="farr" aria-hidden="true"><svg viewBox="0 0 34 20"><path d="M2 10h27M23 4l7 6-7 6"/></svg></div>
-    <div class="fbox b2"><div class="fn">02</div><h3>DIFFER</h3><p>Compares the two sides of the PR — what changed in behavior.</p></div>
-    <div class="farr" aria-hidden="true"><svg viewBox="0 0 34 20"><path d="M2 10h27M23 4l7 6-7 6"/></svg></div>
-    <div class="fbox b3"><div class="fn">03</div><h3>SURFACE</h3><p>Ranks it worst-first and points at the exact line.</p></div>
+  <div class="eyebrow">How it works</div>
+  <h2>It reads your code the way a careful reviewer would.</h2>
+  <div class="steps3">
+    <div><span class="n">01 · PARSE</span><h3>Read, never run</h3><p>Python's own parser reads every route, view, model, task and command. Nothing executes, so it's safe on any branch — and nothing leaves your machine.</p></div>
+    <div><span class="n">02 · RECORD</span><h3>Eight facts per endpoint</h3><p>Who can call it, the tables it reads and writes, external calls, background jobs, cache keys, personal data, and the checks guarding every write.</p></div>
+    <div><span class="n">03 · COMPARE</span><h3>Diff the facts</h3><p>Base against head. What's left is what the change <i>means</i> — ranked worst first, each finding with its <code>file:line</code>.</p></div>
   </div>
-  <p class="how-note">It never executes anything — it analyzes clean git snapshots statically, so it’s safe to point at any repo.</p>
+  <div class="figwell bezel"><img src="images/readme/diagram-how.png" alt="Diagram: your Python backend is parsed into facts per endpoint, which become a PR comment, a CI gate, a review UI, an org dashboard and SARIF" width="2336" height="1023" loading="lazy"></div>
 </div></section>
 
-<!-- ============ 04 · SEE IT ============ -->
-<section id="see"><div class="wrap">
-  <div class="sec-head"><span class="snum">04</span><span class="eyebrow">See it</span></div>
-  <h2>What changed → how it flows → where to look</h2>
-  <p class="lead">A ranked list, an interactive flow graph for every change, and the exact <code>file:line</code> — wherever you already work.</p>
-
-  <div class="tabs" id="see-tabs">
-    <div class="tablist" role="tablist" aria-label="Where results appear">
-      <button role="tab" id="tb-web" aria-controls="tp-web" aria-selected="true">Web UI</button>
-      <button role="tab" id="tb-term" aria-controls="tp-term" aria-selected="false" tabindex="-1">Terminal</button>
-      <button role="tab" id="tb-pr" aria-controls="tp-pr" aria-selected="false" tabindex="-1">PR comment</button>
-      <button role="tab" id="tb-sarif" aria-controls="tp-sarif" aria-selected="false" tabindex="-1">Security tab (SARIF)</button>
-    </div>
-
-    <div role="tabpanel" id="tp-web" aria-labelledby="tb-web">
-      <div class="browser" style="margin:0;border:0;border-radius:0;box-shadow:none">
-        <div class="chrome"><div class="dots"><i></i><i></i><i></i></div><div class="addr">localhost:8088/review/481</div></div>
-        <img src="images/01-review.png" alt="A finished Lenscheck review in the web UI: a ranked list of changes with a flow graph and file:line locations." width="3000" height="1812" loading="lazy">
-      </div>
-    </div>
-
-    <div role="tabpanel" id="tp-term" aria-labelledby="tb-term" hidden>
-      <div class="term" style="margin:0;border:0;border-radius:0;box-shadow:none">
-        <div class="bar"><span>$ lenscheck review . --pr 481</span></div>
-<pre><span class="c-crit">● NEW ENDPOINT</span>  <b>/api/companions/payment</b>   <span class="muted">payment_views.py:90</span>
-<span class="c-high">● CHANGED</span>       <b>/api/orders/invoice</b>       <span class="muted">new external call: razorpay.post</span>
-<span class="c-low">● REFACTOR</span>      <b>/api/users/profile</b>        <span class="muted">nothing to see</span>
-</pre>
-      </div>
-    </div>
-
-    <div role="tabpanel" id="tp-pr" aria-labelledby="tb-pr" hidden>
-      <div class="codeblock" style="margin:0;border:0;border-radius:0;box-shadow:none">
-        <div class="bar"><span class="label">github.com · pull request #481 · lenscheck bot</span></div>
-<pre><b>Lenscheck</b> — 3 things to look at
-
-<span class="c-crit">🔴 NEW ENDPOINT</span> <b>/api/companions/payment</b>
-&nbsp;&nbsp;<span class="muted">PII path, open auth · payment_views.py:90</span>
-
-<span class="muted">Inline notes are pinned to the exact changed line,
-with a sticky summary comment kept up to date.</span>
-</pre>
-      </div>
-    </div>
-
-    <div role="tabpanel" id="tp-sarif" aria-labelledby="tb-sarif" hidden>
-      <div class="codeblock" style="margin:0;border:0;border-radius:0;box-shadow:none">
-        <div class="bar"><span class="label">Security ▸ Code scanning alerts</span></div>
-<pre><span class="c-crit">● Critical</span>  New PII egress on unauthenticated endpoint
-&nbsp;&nbsp;<span class="muted">services.py:9 · rule: lenscheck/pii-egress</span>
-
-<span class="muted">Findings upload as SARIF to the GitHub Security tab
-when GitHub Advanced Security is enabled (optional).</span>
-</pre>
-      </div>
-    </div>
+<!-- ============ WHAT IT CATCHES ============ -->
+<section id="catches"><div class="wrap">
+  <div class="eyebrow">What it catches</div>
+  <h2>Nine things a pull request can't hide from it.</h2>
+  <p class="lead">Each one comes with the endpoint, the line, and why it matters. Security findings carry their CWE and OWASP tags, so they land in the GitHub Security tab and SonarQube too.</p>
+  <div class="rules">
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>01 · AUTH</span><h3>A new or opened-up endpoint</h3><p>A route that's new, or whose permission went from logged-in to anyone. <code>POST api/refunds/notify — open (AllowAny)</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>02 · WRITE</span><h3>A database write without login</h3><p>Anyone on the internet can change a table. <code>POST api/payments/webhook → writes payments_payment</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>03 · PII</span><h3>Personal data leaving the app</h3><p>Traced to where it leaves, not guessed from names. <code>customer.email → api.mailgun.net</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-warn)"></i>04 · GUARD</span><h3>A safety check that got weaker</h3><p>A condition protecting a write or an external call was removed or widened. <code>and not already_refunded</code> — gone.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>05 · RULE</span><h3>A rule your team has always kept</h3><p>Learned from git history — "every write needs a logged-in user" — confirmed once, enforced on every PR. Old debt is grandfathered.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>06 · EGRESS</span><h3>A new destination for data</h3><p>The set of hosts your backend talks to grows. One allow-list, every PR checked against it.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-high)"></i>07 · SHARED</span><h3>A table two services both write</h3><p>Change the shape in one repo and the other breaks. <code>shop_order — written by shop and billing</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-high)"></i>08 · DEPS</span><h3>A dependency bump that gains new powers</h3><p>A bumped package that now opens network connections, starts subprocesses or loads native code.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-warn)"></i>09 · INTENT</span><h3>A description that contradicts the code</h3><p>"Refactor, no behaviour change" — but the PR adds an endpoint. The claim is checked against the facts.</p></div>
   </div>
 </div></section>
 
-<!-- ============ 05 · WHAT IT FINDS ============ -->
-<section id="features"><div class="wrap">
-  <div class="sec-head"><span class="snum">05</span><span class="eyebrow">What it finds</span></div>
-  <h2>One engine, the whole surface of your app</h2>
-  <p class="lead">Every finding traces to an exact <code>file:line</code> — deterministic, honest about the unknown, and free.</p>
-  <div class="finds">
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg></span>
-      <div><h3>Repo map</h3><p><code>lenscheck map</code> — every endpoint grouped by app, worst-first. “What’s here,” not just “what changed.”</p></div>
-    </div>
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 12h4"/></svg></span>
-      <div><h3>Cross-repo<span class="tag">NEW</span></h3><p><code>lenscheck crossrepo</code> — the tables two services both write, background jobs included, and which service calls which.</p></div>
-    </div>
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><path d="M12 3c3.5 4 6 7 6 10a6 6 0 0 1-12 0c0-3 2.5-6 6-10Z"/></svg></span>
-      <div><h3>Traced PII leaks</h3><p>The exact field → the exact line where it leaves the app. Traced, not guessed.</p></div>
-    </div>
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
-      <div><h3>Learned invariants</h3><p>It mines the rules your code already keeps and flags the PR — and the commit — that breaks one.</p></div>
-    </div>
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><path d="M12 3 4 7v10l8 4 8-4V7l-8-4Z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg></span>
-      <div><h3>Dependency powers</h3><p>Flags a bumped package that newly gains network / subprocess / native code.</p></div>
-    </div>
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4V5Z"/></svg></span>
-      <div><h3>Inline + SARIF</h3><p>Each finding pinned to its changed line, a sticky summary, a triage label, and the Security tab.</p></div>
-    </div>
-    <div class="item">
-      <span class="ico"><svg viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M8 16v-5M13 16V8M18 16v-3"/></svg></span>
-      <div><h3>Org roll-up</h3><p><code>lenscheck digest</code> — the open risky PRs across every repo, one number for leadership.</p></div>
-    </div>
-  </div>
-  <p class="lead" style="margin-top:26px"><a href="features.html">Explore all features — the map, the seven-edge lens, invariants &amp; more →</a></p>
-</div></section>
-
-<!-- ============ 06 · FRAMEWORKS ============ -->
-<section id="frameworks"><div class="wrap">
-  <div class="sec-head"><span class="snum">06</span><span class="eyebrow">Frameworks</span></div>
-  <h2>Works with your Python stack — more on the way</h2>
-  <p class="lead">Lenscheck reads <b>endpoints</b>, not one framework. Each new stack is just a new extractor — deterministic, refactor-stable, PII tracing and all, come along for free.</p>
-  <div class="fw-group">
-    <div class="fw-label">Available now</div>
-    <div class="fw-chips">
-      <span class="fw ok"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11"/></svg>Django</span>
-      <span class="fw ok"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11"/></svg>Django REST Framework</span>
-      <span class="fw ok"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11"/></svg>Flask</span>
-      <span class="fw ok"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11"/></svg>FastAPI</span>
-    </div>
-  </div>
-  <div class="fw-group">
-    <div class="fw-label">Soon available for</div>
-    <div class="fw-chips">
-      <span class="fw soon">Express / Node.js <i>soon</i></span>
-      <span class="fw soon">NestJS <i>soon</i></span>
-      <span class="fw soon">Spring Boot <i>soon</i></span>
-      <span class="fw soon">Ruby on Rails <i>soon</i></span>
-      <span class="fw soon">Laravel <i>soon</i></span>
-      <span class="fw soon">Go · Gin / net&#47;http <i>soon</i></span>
-    </div>
-  </div>
-  <p class="how-note">Same endpoint lens — the framework changes, the guarantees don’t. Want one prioritized? <a href="mailto:ankushsinghgandhi@gmail.com?subject=Lenscheck%20framework%20request">tell me which →</a></p>
-</div></section>
-
-<!-- ============ 07 · WHY IT'S DIFFERENT ============ -->
-<section id="why"><div class="wrap">
-  <div class="sec-head"><span class="snum">07</span><span class="eyebrow">Why it’s different</span></div>
-  <h2>Smart like a reviewer, exact like a scanner</h2>
-  <p class="lead">LLM reviewers guess and bill per PR; static scanners flood you with whole-file noise. Lenscheck is deterministic <i>and</i> behavior-aware — facts that trace to a <code>file:line</code>, silent on pure refactors, and it learns the rules your code already keeps. It doesn’t replace your tests; it sees a different layer: <b>behavior at the endpoint</b>.</p>
-  <div style="overflow-x:auto">
-  <table class="cmp">
-    <thead><tr><th></th><th>LLM reviewers</th><th>Static scanners</th><th class="col-lenscheck">Lenscheck</th></tr></thead>
-    <tbody>
-      <tr><td>Deterministic · no token bill</td>
-        <td><span class="mark n">✗ <span class="lab">no</span></span></td>
-        <td><span class="mark y">✓ <span class="lab">yes</span></span></td>
-        <td class="col-lenscheck"><span class="mark y">✓ <span class="lab">yes</span></span></td></tr>
-      <tr><td>Reviews the behavior <i>change</i></td>
-        <td><span class="mark p">~ <span class="lab">partial</span></span></td>
-        <td><span class="mark n">✗ <span class="lab">no</span></span></td>
-        <td class="col-lenscheck"><span class="mark y">✓ <span class="lab">yes</span></span></td></tr>
-      <tr><td>Refactor-stable (renames = no noise)</td>
-        <td><span class="mark n">✗ <span class="lab">no</span></span></td>
-        <td><span class="mark n">✗ <span class="lab">no</span></span></td>
-        <td class="col-lenscheck"><span class="mark y">✓ <span class="lab">yes</span></span></td></tr>
-      <tr><td>Learns your repo’s own rules</td>
-        <td><span class="mark n">✗ <span class="lab">no</span></span></td>
-        <td><span class="mark n">✗ <span class="lab">no</span></span></td>
-        <td class="col-lenscheck"><span class="mark y">✓ <span class="lab">yes</span></span></td></tr>
-    </tbody>
-  </table>
-  </div>
-  <p class="lead" style="margin-top:18px"><a href="compare.html">See the full comparison — vs CodeRabbit, Copilot, SonarQube &amp; Semgrep →</a></p>
-</div></section>
-
-<!-- ============ 08 · TWO TOOLS ============ -->
-<section id="ecosystem"><div class="wrap">
-  <div class="sec-head"><span class="snum">08</span><span class="eyebrow">Go further</span></div>
-  <h2>Two tools, one promise: always know what your backend does</h2>
-  <p class="lead">Lenscheck looks at your backend from both sides — the <b>diff</b> from the outside and the <b>running app</b> from the inside. Each catches what the other structurally can’t.</p>
-  <div class="tools">
-    <div class="tool">
-      <span class="side">Outside-in · lives in CI</span>
-      <h3>lenscheck-semantic-reviewer</h3>
-      <p>A GitHub Action / CLI that reads the PR diff (AST, no LLM) and comments on what actually changed and where to look. One secret, zero code.</p>
-      <div class="cmd"><code><span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer</code><a href="https://pypi.org/project/lenscheck-semantic-reviewer/">PyPI ↗</a></div>
-    </div>
-    <div class="tool">
-      <span class="side">Inside-out · lives in your app</span>
-      <h3>lenscheck-contract</h3>
-      <p>A library <b>inside your Django, Flask, or FastAPI app</b> that records what it really does — routes, models, effects, background jobs — fails CI on a risky change, and blocks undeclared calls at runtime.</p>
-      <div class="cmd"><code><span class="tok-cmd">pip</span> install lenscheck-contract</code><a href="https://pypi.org/project/lenscheck-contract/">PyPI ↗</a></div>
-    </div>
-  </div>
-  <p class="loop">Together they <b>close the loop</b>: the contract exports your app’s real rules, and the reviewer enforces them on every PR — so a brand-new domain sneaking into a diff becomes a <span class="c-crit">critical</span> alert grounded in fact, not a hunch. <a href="contract.html">Explore lenscheck-contract →</a></p>
-</div></section>
-
-<!-- ============ 09 · GET STARTED + TOKEN ============ -->
-<section id="start"><div class="wrap">
-  <div class="sec-head"><span class="snum">09</span><span class="eyebrow">Get started</span></div>
-  <h2>Install and review</h2>
-  <p class="lead">Needs Python 3.9+ and <code>git</code>. No account, no key: everything runs on your machine.</p>
-
-  <div class="start-grid">
+<!-- ============ HONEST ============ -->
+<section id="honest"><div class="wrap">
+  <div class="split" style="margin-top:0;align-items:start">
     <div>
-      <div class="tabs" id="start-tabs">
-        <div class="tablist" role="tablist" aria-label="How to run it">
-          <button role="tab" id="tb-cli" aria-controls="tp-cli" aria-selected="true">CLI</button>
-          <button role="tab" id="tb-gha" aria-controls="tp-gha" aria-selected="false" tabindex="-1">GitHub Action</button>
-        </div>
-        <div role="tabpanel" id="tp-cli" aria-labelledby="tb-cli" style="border:0;background:none">
-          <div class="steps">
-            <div class="step"><span class="num">1</span><div><h3>Install it</h3><pre>pip install lenscheck-semantic-reviewer</pre></div></div>
-            <div class="step"><span class="num">2</span><div><h3>Open the repo</h3><pre>cd your-django-project</pre></div></div>
-            <div class="step"><span class="num">3</span><div><h3>Review a pull request</h3><pre>lenscheck review . --pr 481</pre></div></div>
-          </div>
-        </div>
-        <div role="tabpanel" id="tp-gha" aria-labelledby="tb-gha" hidden style="border:0;background:none">
-          <div class="codeblock">
-            <div class="bar"><span class="label">.github/workflows/lenscheck.yml</span>
-              <button class="copy" type="button" data-copy="- uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3">copy</button></div>
-<pre><span class="tok-str">- uses:</span> AnkushSinghGandhi/lenscheck-semantic-reviewer@v3</pre>
-          </div>
-          <p class="how-note"><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer#github-action">Full GitHub Action setup →</a> · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/blog/lenscheck-complete-guide.md">Read the guide →</a></p>
-        </div>
-      </div>
+      <div class="eyebrow">Built to be trusted</div>
+      <h2>It never says “safe” when it means “unknown”.</h2>
+      <p class="lead">Every fact carries how sure Lenscheck is. If it couldn't trace something, it says so and points at the line to read — it never fills the gap with a guess.</p>
+      <p class="lead" style="font-size:1rem">When it names a table it is right — <b>0 invented</b> in a real-world spot check. What it can and can't see is measured and written down in <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md">COVERAGE.md</a>.</p>
     </div>
-
-    <div class="req" id="request">
-      <h3>Free and source-available</h3>
-      <p class="note">No signup, no API key, no usage limits. Install it, run it, read the code.</p>
-      <a class="btn primary" style="width:100%;text-align:center" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Star it on GitHub</a>
-      <p class="fallback">Found a bug or a false positive? <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues">Open an issue</a> · <a href="docs.html">read the docs</a></p>
+    <div class="ladder">
+      <div class="rung"><span class="sym" style="color:var(--w-ok)">✓</span><span class="name">VERIFIED</span><p>Traced from the route to the line. You can check it in one click.</p></div>
+      <div class="rung"><span class="sym" style="color:var(--w-warn)">⚠</span><span class="name">POTENTIAL</span><p>Found through a call or behind config. Real, but follow the location.</p></div>
+      <div class="rung"><span class="sym" style="color:var(--well-dim)">?</span><span class="name">UNKNOWN</span><p>Couldn't tell. Shown as unknown — never as safe.</p></div>
+      <div class="rung"><span class="sym" style="color:var(--accent)">◆</span><span class="name">ADVISORY</span><p>Guard changes flag, they never block. Only a confirmed rule you chose can fail a PR.</p></div>
     </div>
   </div>
 </div></section>
 
-
-<!-- community / wall of fame -->
-<section id="community"><div class="wrap">
-  <div class="eyebrow">Community</div>
-  <h2>Report a bug, get on the wall</h2>
-  <p class="lead">Every rough edge you flag makes it sharper. Find a bug or a
-    confusing result? <b>Open an issue</b> — no sign-up, no agreement. Everyone who files a valid report
-    gets their <b>name + GitHub featured here</b>, and a <b>merged fix earns you stickers</b> in the post. 🎉</p>
-
-  <div class="pills" id="wall" aria-label="Wall of Fame">
-    <span class="pill">🏆 <b>Wall of Fame</b> — be the first name here</span>
+<!-- ============ SEE IT ============ -->
+<section id="see"><div class="wrap">
+  <div class="eyebrow">See it</div>
+  <h2>Read it where you already work.</h2>
+  <p class="lead">The same analysis, four ways: on the pull request, in a local web UI, as a map of the whole repo, and on a dashboard for every repo you own.</p>
+  <div class="tabs">
+    <div class="tablist" role="tablist" aria-label="Where to read a review">
+      <button role="tab" id="t-ui" aria-selected="true" aria-controls="p-ui">Review UI</button>
+      <button role="tab" id="t-pr" aria-selected="false" aria-controls="p-pr" tabindex="-1">PR comment</button>
+      <button role="tab" id="t-map" aria-selected="false" aria-controls="p-map" tabindex="-1">Repo map</button>
+      <button role="tab" id="t-dash" aria-selected="false" aria-controls="p-dash" tabindex="-1">Dashboard</button>
+    </div>
+    <div role="tabpanel" id="p-ui" aria-labelledby="t-ui"><img src="images/readme/review-ui.png" alt="lenscheck serve: invariant alerts, guard changes, the semantic change list and the diff" width="2880" height="2085" loading="lazy"></div>
+    <div role="tabpanel" id="p-pr" aria-labelledby="t-pr" hidden><img src="images/readme/pr-comment.png" alt="The sticky PR comment" width="1860" height="986" loading="lazy"></div>
+    <div role="tabpanel" id="p-map" aria-labelledby="t-map" hidden><img src="images/readme/repo-map.png" alt="lenscheck map: every endpoint grouped by app, worst first" width="2880" height="1597" loading="lazy"></div>
+    <div role="tabpanel" id="p-dash" aria-labelledby="t-dash" hidden><img src="images/readme/dashboard-overview.png" alt="The org dashboard overview" width="2880" height="1780" loading="lazy"></div>
   </div>
-  <script>
-  // Renders the Wall of Fame from contributors.json (edit that file to add a name — one line).
-  // Entry shape: { "name": "...", "github": "handle", "kind": "report" | "fix" }
-  (function(){
-    fetch('contributors.json',{cache:'no-cache'}).then(function(r){return r.json();}).then(function(list){
-      var people=(list||[]).filter(function(p){return p&&p.name&&p.github;});
-      if(!people.length)return;                       // keep the "be the first" placeholder
-      var wall=document.getElementById('wall');
-      wall.innerHTML=people.map(function(p){
-        var star=p.kind==='fix'?'🎟':'🏆';
-        return '<a class="pill" href="https://github.com/'+encodeURIComponent(p.github)+
-          '" target="_blank" rel="noopener">'+star+' '+
-          p.name.replace(/</g,'&lt;')+' <b>@'+p.github.replace(/</g,'&lt;')+'</b></a>';
-      }).join('');
-    }).catch(function(){/* offline / file:// — leave the placeholder */});
-  })();
-  </script>
+</div></section>
 
-  <div class="grid g3" style="margin-top:28px">
-    <div class="card"><h3>🐛 Found a bug?</h3><p>A clear repro and the command you ran is gold. Reporting needs no CLA — on any repo.</p><a class="btn ghost sm" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/new" style="margin-top:12px">Report an issue</a></div>
-    <div class="card"><h3>💻 Want to write code?</h3><p>The MIT <b>lenscheck-contract</b> takes PRs freely — new framework probes, ORM support, examples.</p><a class="btn ghost sm" href="https://github.com/AnkushSinghGandhi/lenscheck-contract/blob/main/CONTRIBUTING.md" style="margin-top:12px">Contribute (no CLA)</a></div>
-    <div class="card"><h3>🎟 How rewards work</h3><p>Valid report → featured on this wall. Merged fix → stickers shipped to you. Simple.</p><a class="btn ghost sm" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md" style="margin-top:12px">Read contributing</a></div>
+<!-- ============ SETUP ============ -->
+<section id="setup"><div class="wrap">
+  <div class="eyebrow">Set it up</div>
+  <h2>From pip install to a merge gate in four steps.</h2>
+  <p class="lead">Each step is useful on its own. Most teams run step 2 for a week, read what it says, then turn on the gate.</p>
+  <div class="setup">
+    <div class="st">
+      <span class="num">01</span>
+      <div><h3>Try it on your machine</h3><p>Review the branch you're on, in the terminal or the browser.</p><span class="chip">2 minutes · nothing to configure</span></div>
+      <div class="codeblock"><div class="bar"><span class="label">terminal</span><button class="copy" type="button" data-copy="pip install lenscheck-semantic-reviewer&#10;lenscheck review&#10;lenscheck serve">Copy</button></div>
+<pre><span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer
+<span class="tok-cmd">lenscheck</span> review      <span class="muted"># this branch vs the default branch</span>
+<span class="tok-cmd">lenscheck</span> serve       <span class="muted"># the same review in your browser</span></pre></div>
+    </div>
+    <div class="st">
+      <span class="num">02</span>
+      <div><h3>Comment on every PR</h3><p>A GitHub Action posts a sticky comment, inline notes on the changed lines, one triage label and SARIF findings. It never blocks.</p><span class="chip">5 minutes · advisory</span></div>
+      <div class="codeblock"><div class="bar"><span class="label">in each repo</span><button class="copy" type="button" data-copy="lenscheck init&#10;git add .github/workflows/lenscheck.yml&#10;git commit -m &quot;add lenscheck review&quot; &amp;&amp; git push">Copy</button></div>
+<pre><span class="tok-cmd">lenscheck</span> init        <span class="muted"># writes .github/workflows/lenscheck.yml</span>
+<span class="tok-cmd">git</span> add .github/workflows/lenscheck.yml
+<span class="tok-cmd">git</span> commit -m <span class="tok-str">"add lenscheck review"</span> &amp;&amp; git push</pre></div>
+    </div>
+    <div class="st">
+      <span class="num">03</span>
+      <div><h3>Lock in your rules</h3><p>Learn the rules your git history has kept, freeze today's exceptions, and fail only PRs that break a rule <b>again</b>.</p><span class="chip">15 minutes · only new breaks fail</span></div>
+      <div class="codeblock"><div class="bar"><span class="label">once, then in the workflow</span><button class="copy" type="button" data-copy="lenscheck invariants . --bootstrap --baseline org-baseline.sample.json --out .lenscheck/invariants.json">Copy</button></div>
+<pre><span class="tok-cmd">lenscheck</span> invariants . --bootstrap \
+    --baseline org-baseline.sample.json \
+    --out .lenscheck/invariants.json
+<span class="muted"># .github/workflows/lenscheck.yml</span>
+    <span class="tok-flag">invariants</span>: .lenscheck/invariants.json
+    <span class="tok-flag">fail_on</span>: violation</pre></div>
+    </div>
+    <div class="st">
+      <span class="num">04</span>
+      <div><h3>See every repo</h3><p>One dashboard for the org. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest.</p><span class="chip">an hour · one small server</span></div>
+      <div class="codeblock"><div class="bar"><span class="label">laptop, or a server behind SSO</span><button class="copy" type="button" data-copy="lenscheck dashboard refresh ~/code/* --backfill 12&#10;lenscheck dashboard serve">Copy</button></div>
+<pre><span class="tok-cmd">lenscheck</span> dashboard refresh ~/code/* --backfill 12
+<span class="tok-cmd">lenscheck</span> dashboard serve   <span class="muted"># → 127.0.0.1:8765/dashboard</span>
+<span class="muted"># for a team:</span>
+<span class="tok-cmd">lenscheck</span> dashboard worker --clone-dir /data/repos</pre></div>
+    </div>
+  </div>
+  <p class="cap" style="margin-top:18px">Full walkthrough with every option: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer#set-it-up-for-your-team-4-steps">README → Set it up for your team</a>.</p>
+</div></section>
+
+<!-- ============ DASHBOARD ============ -->
+<section id="dashboard"><div class="wrap">
+  <div class="eyebrow">For the whole org</div>
+  <h2>Every repo on one page.</h2>
+  <div class="split">
+    <figure class="shot" style="margin:0"><img src="images/readme/dashboard-overview.png" alt="Dashboard overview: endpoints, critical and high findings with trend, open writes, PII, worst repos first" width="2880" height="1780" loading="lazy"></figure>
+    <div>
+      <p class="lead" style="margin-top:0">The same engine as the PR check, run ahead of time across every repo — so the page is instant, and it never disagrees with what a PR was told.</p>
+      <ul class="ticks">
+        <li><b>Risk over time</b> — critical and high findings per repo, backfilled from git history.</li>
+        <li><b>Pick a repo, see its apps</b> — and search every list.</li>
+        <li><b>Shared tables and PII inventory</b> — which services write the same table, where personal data goes.</li>
+        <li><b>Settings in one file</b> — monitored repos, branch rules, five roles; saving opens a pull request.</li>
+        <li><b>A PR bot</b> for repos that can't run GitHub Actions, and a weekly Slack digest.</li>
+      </ul>
+      <div class="hero-links"><a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Dashboard guide →</a></div>
+    </div>
+  </div>
+  <div class="dash-grid" style="margin-top:28px">
+    <figure><div class="shot"><img src="images/readme/dashboard-drill.png" alt="One repo picked: its apps" width="2880" height="830" loading="lazy"></div><figcaption>Pick one repo → its apps</figcaption></figure>
+    <figure><div class="shot"><img src="images/readme/dashboard-shared.png" alt="Shared tables across repos and egress destinations" width="2880" height="1562" loading="lazy"></div><figcaption>Tables two services fight over</figcaption></figure>
+    <figure><div class="shot"><img src="images/readme/dashboard-inv.png" alt="Confirmed rules by repo with accepted findings" width="2880" height="986" loading="lazy"></div><figcaption>Every confirmed rule × every repo</figcaption></figure>
+  </div>
+  <div class="figwell bezel"><img src="images/readme/diagram-team.png" alt="Running the dashboard for a team: worker and serve share one data folder; a settings file and your SSO proxy decide the rest" width="2368" height="1120" loading="lazy"></div>
+</div></section>
+
+<!-- ============ FRAMEWORKS ============ -->
+<section id="frameworks"><div class="wrap">
+  <div class="eyebrow">Works with</div>
+  <h2>Your Python stack, read natively.</h2>
+  <div class="fw">
+    <div><p class="ok">● SUPPORTED</p><b>Django</b><span><code>urls.py</code> and <code>include()</code> chains, ORM, raw SQL, Celery, signals, management commands</span></div>
+    <div><p class="ok">● SUPPORTED</p><b>DRF</b><span><code>permission_classes</code>, decorators, mixins, viewsets</span></div>
+    <div><p class="ok">● SUPPORTED</p><b>Flask</b><span>decorators, blueprint prefixes, SQLAlchemy models</span></div>
+    <div><p class="ok">● SUPPORTED</p><b>FastAPI</b><span>routers, auth dependencies, SQLAlchemy models</span></div>
+  </div>
+  <div class="pills">
+    <span class="pill"><b>Outputs</b> · Markdown · JSON · HTML · SARIF</span>
+    <span class="pill"><b>On PRs</b> · sticky comment · inline notes · label · status</span>
+    <span class="pill"><b>Plays with</b> · GitHub code scanning · SonarQube</span>
+    <span class="pill"><b>Needs</b> · Python 3.9+ · git · tar</span>
+  </div>
+</div></section>
+
+<!-- ============ FAQ ============ -->
+<section id="faq"><div class="wrap">
+  <div class="eyebrow">Questions</div>
+  <h2>The honest answers.</h2>
+  <div class="faq">
+    <details><summary>Does my code leave my machine?</summary><p>No. Lenscheck runs on your laptop or in your CI. It only talks to the GitHub API for PR data (when you review a PR, or use the Action or the dashboard's PR feed) and to PyPI to check bumped dependencies — set <code>LENSCHECK_SCAN_DEPS=0</code> to turn that off.</p></details>
+    <details><summary>Does it use an LLM? Can it hallucinate?</summary><p>No LLM in the analysis, so there is nothing to hallucinate and no per-token bill. It reads your code with Python's parser and reports facts with their certainty. The one optional exception is <code>lenscheck flow --explain</code>, which asks the Claude Code CLI to write a plain-language overview of a feature.</p></details>
+    <details><summary>Will it block my team on day one?</summary><p>No. <code>lenscheck init</code> writes an advisory workflow that only comments. You choose when to gate (<code>fail_on: violation</code> or <code>crit</code>), and bootstrapped rules only fail on new breaks — existing debt is frozen as a baseline.</p></details>
+    <details><summary>Won't it be noisy?</summary><p>It is a diff of facts, so it only speaks about what a PR changed. A rename with no behaviour change shows as a green "refactor, nothing to see". Facts match on the URL route, not class names, so refactors don't create noise.</p></details>
+    <details><summary>Does it run my code?</summary><p>Never. It reads clean git snapshots in a temp folder and never executes anything or touches your working tree. Safe to point at any branch.</p></details>
+    <details><summary>Do I need GitHub Advanced Security?</summary><p>No. Comments, labels, gating, the dashboard and the org digest all work without it. GHAS only powers the optional SARIF upload to the Security tab — set <code>upload_sarif: 'false'</code> on private repos without it.</p></details>
+    <details><summary>What doesn't it see?</summary><p>Logic inside a function (off-by-one, wrong conditions — tests catch those), very dynamic Python (shown as ⚠ or ?), data after it leaves the process, and field-level flow inside objects (marked as potential, never proven).</p></details>
+    <details><summary>Is it free?</summary><p>Yes. No account, no API key, no paid tier. It's source-available under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a> — use, self-host and modify it; just don't resell it or offer it as a hosted service.</p></details>
+  </div>
+
+  <div class="cta-band">
+    <div class="eyebrow">Start now</div>
+    <h2>Point it at your next pull request.</h2>
+    <p>One command to install, one to review. Nothing to sign up for.</p>
+    <div class="cta">
+      <a class="btn primary" href="#setup">Install Lenscheck</a>
+      <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">★ Star on GitHub</a>
+    </div>
   </div>
 </div></section>
 
 <footer class="site-footer"><div class="wrap">
   <div class="f-top">
     <div class="f-brand">
-      <div class="f-logo"><img class="lc-mark" src="images/lenscheck-mark.png" alt="Lenscheck" style="height:18px;width:auto;vertical-align:middle"> <span>Lenscheck</span></div>
-      <p>Deterministic semantic PR review for Python — no LLM, no token bill. Everything runs on your machine; nothing is uploaded.</p>
-      <p class="f-colophon"><a class="star" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">★ Star on GitHub</a> <span class="sep">·</span> <a class="sponsor" href="https://github.com/sponsors/AnkushSinghGandhi">♥ Sponsor</a> <span class="sep">·</span> by <a href="https://warriorwhocodes.com">Ankush Singh Gandhi</a></p>
+      <div class="f-logo"><img class="lc-mark" src="images/lenscheck-mark.png" alt="" style="height:18px;width:auto"> Lenscheck</div>
+      <p>Deterministic semantic PR review for Python backends. No LLM, nothing executed, nothing uploaded.</p>
+      <p class="f-colophon"><a class="star" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">★ Star on GitHub</a> <span class="sep">·</span> <a class="sponsor" href="https://github.com/sponsors/AnkushSinghGandhi">♥ Sponsor</a></p>
     </div>
     <div class="f-cols">
       <div class="f-col"><h4>Product</h4>
-        <a href="index.html#how">How it works</a>
+        <a href="#how">How it works</a>
         <a href="features.html">Features</a>
         <a href="contract.html">Contract</a>
         <a href="compare.html">Comparison</a>
       </div>
       <div class="f-col"><h4>Docs</h4>
         <a href="docs.html">Documentation</a>
-        <a href="docs.html#r-action">GitHub Action</a>
-        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/blog/lenscheck-complete-guide.md">Full guide</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Dashboard guide</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md">Rules</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/blog/lenscheck-complete-guide.md">Complete guide</a>
       </div>
       <div class="f-col"><h4>Install</h4>
         <a href="https://pypi.org/project/lenscheck-semantic-reviewer/">PyPI · reviewer</a>
@@ -622,80 +627,37 @@ when GitHub Advanced Security is enabled (optional).</span>
   </div>
   <div class="f-bottom">
     <span>© 2026 Ankush Singh Gandhi · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a></span>
-    <span>Two tools, one promise: always know what your backend does.</span>
+    <span>v3.6 · always know what your backend does</span>
   </div>
 </div></footer>
 
 <script>
-/* theme toggle */
 function lcTheme(){var d=document.documentElement,dark=d.getAttribute('data-theme')==='dark';
-  if(dark){d.removeAttribute('data-theme');try{localStorage.setItem('lc-theme','light')}catch(e){}}
-  else{d.setAttribute('data-theme','dark');try{localStorage.setItem('lc-theme','dark')}catch(e){}}}
-
+  if(dark){d.removeAttribute('data-theme');}else{d.setAttribute('data-theme','dark');}
+  try{localStorage.setItem('lc-theme',dark?'light':'dark');}catch(e){}}
 /* copy buttons */
-document.addEventListener('click',function(e){
-  var b=e.target.closest('[data-copy]');if(!b)return;
-  navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function(){
-    var t=b.textContent;b.textContent='copied';setTimeout(function(){b.textContent=t},1400);});
-});
-
-/* accessible tabs (arrow keys + Enter/Space) */
-function lcTabs(root){
+document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){
+  var t=b.getAttribute('data-copy'),old=b.textContent;
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';},function(){b.textContent='Select + copy';})
+    .then(function(){setTimeout(function(){b.textContent=old;},1400);});});});
+/* tabs (arrow keys move between them) */
+document.querySelectorAll('.tabs').forEach(function(root){
   var tabs=[].slice.call(root.querySelectorAll('[role=tab]'));
-  function sel(t){tabs.forEach(function(x){
-    var on=x===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;
+  function sel(t){tabs.forEach(function(x){var on=x===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;
     document.getElementById(x.getAttribute('aria-controls')).hidden=!on;});}
-  tabs.forEach(function(t,i){
-    t.addEventListener('click',function(){sel(t);});
-    t.addEventListener('keydown',function(e){
-      var n;if(e.key==='ArrowRight'||e.key==='ArrowDown')n=tabs[(i+1)%tabs.length];
-      else if(e.key==='ArrowLeft'||e.key==='ArrowUp')n=tabs[(i-1+tabs.length)%tabs.length];
-      if(n){e.preventDefault();n.focus();sel(n);}});
-  });
-}
-[].slice.call(document.querySelectorAll('.tabs')).forEach(lcTabs);
-
-/* hero one-time collapse animation (respects reduced motion) */
+  tabs.forEach(function(t,i){t.addEventListener('click',function(){sel(t);});
+    t.addEventListener('keydown',function(e){var n=null;
+      if(e.key==='ArrowRight')n=tabs[(i+1)%tabs.length];else if(e.key==='ArrowLeft')n=tabs[(i-1+tabs.length)%tabs.length];
+      if(n){e.preventDefault();n.focus();sel(n);}});});});
+/* scroll-reveal (opt-in, reduced-motion safe) */
 (function(){
-  var el=document.getElementById('term-collapse');if(!el)return;
-  if(matchMedia('(prefers-reduced-motion: no-preference)').matches){
-    el.style.opacity='0';el.style.transition='opacity .5s ease';
-    setTimeout(function(){el.style.opacity='1';},1000);
-  }
-})();
-
-/* hero number count-up (17,841) */
-(function(){
-  var el=document.getElementById('lines-count');if(!el)return;
-  if(!matchMedia('(prefers-reduced-motion: no-preference)').matches)return;
-  var target=17841,dur=1000,start=null;
-  function fmt(n){return n.toLocaleString('en-US');}
-  el.textContent=fmt(0);
-  function step(ts){if(!start)start=ts;var p=Math.min((ts-start)/dur,1);
-    el.textContent=fmt(Math.round((1-Math.pow(1-p,3))*target));
-    if(p<1)requestAnimationFrame(step);}
-  requestAnimationFrame(step);
-})();
-
-/* scroll-reveal: section content rises in as you scroll (opt-in, reduced-motion safe) */
-(function(){
-  if(!('IntersectionObserver' in window))return;
-  if(!matchMedia('(prefers-reduced-motion: no-preference)').matches)return;
+  if(!('IntersectionObserver' in window)||!matchMedia('(prefers-reduced-motion: no-preference)').matches)return;
   document.body.classList.add('js-reveal');
-  var io=new IntersectionObserver(function(entries){
-    entries.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});
-  },{threshold:0.1,rootMargin:'0px 0px -8% 0px'});
-  document.querySelectorAll('section').forEach(function(sec){
-    var wrap=sec.querySelector(':scope > .wrap');if(!wrap)return;
-    Array.prototype.forEach.call(wrap.children,function(k,i){
-      k.classList.add('reveal');
-      k.style.transitionDelay=(Math.min(i,6)*55)+'ms';
-      io.observe(k);
-    });
-  });
+  var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});},
+    {threshold:0.08,rootMargin:'0px 0px -6% 0px'});
+  document.querySelectorAll('section > .wrap').forEach(function(w){[].forEach.call(w.children,function(k,i){
+    k.classList.add('reveal');k.style.transitionDelay=(Math.min(i,6)*50)+'ms';io.observe(k);});});
 })();
-
-
 </script>
 </body>
 </html>
