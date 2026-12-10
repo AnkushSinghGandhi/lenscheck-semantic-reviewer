@@ -40,7 +40,7 @@
 }
 </script>
 <script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
-<link rel="stylesheet" href="site.css?v=20261210">
+<link rel="stylesheet" href="site.css?v=20261210c">
 <style>
   /* ---- hero ---- */
   .hero{padding:72px 0 64px}
@@ -50,31 +50,63 @@
   .hero h1 .hl{display:inline;line-height:1.1}
   .hero .sub{font-size:1.2rem;color:var(--muted);max-width:52ch;line-height:1.55}
   .hero .sub b{color:var(--ink)}
-  .install{display:flex;align-items:stretch;margin-top:30px;max-width:540px;border-radius:var(--radius);overflow:hidden;background:var(--accent)}
+  .install{display:flex;align-items:stretch;margin-top:30px;max-width:540px;border-radius:4px;overflow:hidden;
+    background:linear-gradient(180deg,#FF6B3F,#FF5A2B 55%,#EE4B1D);border:1px solid #C43C13;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 3px 0 #A8320F,0 12px 22px -12px rgba(19,23,26,.6)}
   .install code{flex:1;min-width:0;padding:15px 16px;font:600 13.5px/1.2 var(--mono);color:#16191D;background:none;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .install code::before{content:"$ ";opacity:.55}
-  .install button{border:0;border-left:1px solid rgba(22,25,29,.25);background:rgba(22,25,29,.08);color:#16191D;
-    font:700 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:0 18px;cursor:pointer}
-  .install button:hover{background:rgba(22,25,29,.16)}
+  .install button{border:0;border-left:1px solid rgba(22,25,29,.28);background:rgba(22,25,29,.1);color:#16191D;
+    font:700 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:0 18px;cursor:pointer;box-shadow:inset 1px 0 0 rgba(255,255,255,.25)}
+  .install button:hover{background:rgba(22,25,29,.18)}
   .hero .then{font:500 13px/1.6 var(--mono);color:var(--muted-2);margin-top:12px}
   .hero .then b{color:var(--ink)}
   .hero-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px}
   .hero .tally{margin-top:34px;padding-top:20px;border-top:1px solid var(--line);font-size:15px;color:var(--muted);max-width:52ch}
   .hero .tally .n{font:700 1.05em/1 var(--mono);color:var(--accent-ink)}
   .hero .tally b{color:var(--ink)}
-  /* the proof: a real comment on a tape */
-  .tape{background:var(--paper);border:1px solid var(--line);border-top:6px solid var(--well);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);margin:0}
-  .tape .tape-head{display:flex;justify-content:space-between;gap:12px;font:600 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted-2);padding:2px 2px 12px}
-  .tape .tape-head i{font-style:normal;color:var(--accent-ink)}
-  .tape img{display:block;width:100%;border-radius:2px}
-  .tape figcaption{font:500 12px/1.5 var(--mono);color:var(--muted-2);margin-top:12px;display:flex;gap:8px}
-  .tape figcaption::before{content:"↳";color:var(--accent-ink)}
-
+  /* the proof: real output, printing from a metal slot onto a tape (paper here, graphite in dark mode) */
+  .printer{margin:0;
+    --slot-bg:linear-gradient(180deg,#AEB5AF,#7E8781 46%,#5D6561); --slot-edge:#6E7671; --slot-ink:#F4F6F4;
+    --tape-bg:linear-gradient(90deg,rgba(19,23,26,.07) 0 6px,transparent 6px),linear-gradient(270deg,rgba(19,23,26,.07) 0 6px,transparent 6px),linear-gradient(180deg,#FFFFFF,#FBFBFA 14%,#EEF1EE);
+    --tape-edge:#C6CCC7; --tape-top:#FFFFFF; --tape-ink:#13171A; --tape-dim:#6B7378;
+    --tape-k:#B82F0D; --tape-r:#C7311F; --tape-y:#A27A00; --tape-mk:rgba(255,90,43,.2); --tape-mk-edge:rgba(184,47,13,.25)}
+  :root[data-theme="dark"] .printer{
+    --slot-bg:linear-gradient(180deg,#4A525B,#30363D 46%,#23282D); --slot-edge:#555E68; --slot-ink:#DADEE2;
+    --tape-bg:linear-gradient(90deg,rgba(0,0,0,.28) 0 6px,transparent 6px),linear-gradient(270deg,rgba(0,0,0,.28) 0 6px,transparent 6px),linear-gradient(180deg,#2B3137,#24292F 14%,#1D2126);
+    --tape-edge:#3D454E; --tape-top:#2B3137; --tape-ink:#DADEE2; --tape-dim:#8A929A;
+    --tape-k:#FF8A64; --tape-r:#FF6B5E; --tape-y:#E2B93B; --tape-mk:rgba(255,90,43,.26); --tape-mk-edge:rgba(255,138,100,.35)}
+  .printer .slot{position:relative;display:flex;justify-content:space-between;gap:12px;background:var(--slot-bg);color:var(--slot-ink);
+    border:1px solid var(--slot-edge);border-bottom:0;border-radius:4px 4px 0 0;padding:11px 16px 17px;
+    font:600 11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;text-shadow:0 1px 0 rgba(0,0,0,.35);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 -8px 10px -8px rgba(0,0,0,.6)}
+  .printer .slot::after{content:"";position:absolute;left:14px;right:14px;bottom:4px;height:3px;background:#1B1F23;border-radius:2px;box-shadow:0 -1px 0 rgba(0,0,0,.4),0 1px 0 rgba(255,255,255,.18)}
+  .printer .slot span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .printer .slot i{font-style:normal;color:#FF6B3F;animation:blink 1.6s steps(1) infinite;flex:none;text-shadow:0 0 8px rgba(255,90,43,.6)}
+  .printer .paper{position:relative;height:540px;overflow:hidden;background:var(--tape-bg);color:var(--tape-ink);margin:0 12px;
+    border:1px solid var(--tape-edge);border-top:0;box-shadow:0 26px 40px -26px rgba(0,0,0,.55);outline-offset:3px;
+    -webkit-mask-image:linear-gradient(#000 0,#000 calc(100% - 70px),transparent);mask-image:linear-gradient(#000 0,#000 calc(100% - 70px),transparent)}
+  .printer .paper::before{content:"";position:absolute;left:0;right:0;top:0;height:30px;z-index:1;pointer-events:none;
+    background:linear-gradient(var(--tape-top),transparent)}
+  .printer .feed{animation:feed 70s linear infinite}
+  .printer .paper:hover .feed,.printer .paper:focus .feed{animation-play-state:paused}
+  .printer pre{margin:0;padding:18px 24px;font:12.5px/1.72 var(--mono);white-space:pre;color:var(--tape-ink);overflow:hidden}
+  .printer pre b{color:var(--tape-ink)}
+  .printer .k{color:var(--tape-k);font-weight:700;letter-spacing:.04em}
+  .printer .d{color:var(--tape-dim)}
+  .printer .r{color:var(--tape-r)}.printer .y{color:var(--tape-y)}
+  .printer .mk{background:var(--tape-mk);box-shadow:0 0 0 1px var(--tape-mk-edge)}
+  .printer figcaption{font:500 12px/1.5 var(--mono);color:var(--muted-2);margin:14px 10px 0;display:flex;gap:8px}
+  .printer figcaption::before{content:"↳";color:var(--accent-ink)}
+  @keyframes feed{from{transform:translateY(0)}to{transform:translateY(-50%)}}
+  @keyframes blink{0%,60%{opacity:1}61%,100%{opacity:.25}}
+  @media (prefers-reduced-motion: reduce){
+    .printer .feed{animation:none}.printer .feed pre+pre{display:none}.printer .paper{overflow:auto}.printer .slot i{animation:none}
+  }
   /* ---- readout strip ---- */
-  .readout{display:grid;grid-template-columns:repeat(5,1fr);background:var(--well);border:1px solid var(--well-2);border-radius:var(--radius);margin-top:64px}
+  .readout{display:grid;grid-template-columns:repeat(5,1fr);background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius);margin-top:64px}
   .readout div{padding:20px 20px 16px;border-right:1px solid var(--well-line)}
   .readout div:last-child{border-right:0}
-  .readout .v{font:700 clamp(2rem,3.6vw,2.9rem)/1 var(--mono);color:var(--accent);text-shadow:0 0 18px rgba(255,90,43,.35);letter-spacing:-.02em}
+  .readout .v{font:700 clamp(2rem,3.6vw,2.9rem)/1 var(--mono);color:var(--accent);text-shadow:0 0 18px var(--w-glow);letter-spacing:-.02em}
   .readout .k{font:600 10.5px/1.4 var(--mono);color:var(--well-dim);letter-spacing:.12em;text-transform:uppercase;margin-top:12px}
   @media(max-width:860px){.readout{grid-template-columns:repeat(2,1fr)}.readout div{border-bottom:1px solid var(--well-line)}}
 
@@ -83,19 +115,19 @@
   @media(max-width:900px){.vs{grid-template-columns:1fr}}
   .vs .term{margin-top:0;display:flex;flex-direction:column}
   .vs .term pre{flex:1;font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
-  .vs .add{color:var(--ok)}.vs .del{color:var(--bad)}.vs .hunk{color:#6CB4FF}
+  .vs .add{color:var(--w-ok)}.vs .del{color:var(--w-bad)}.vs .hunk{color:var(--w-blue)}
   .vs .bar .tag{margin-left:auto;color:var(--well-dim)}
   .vs .bar .tag.on{color:var(--accent)}
   .finds{list-style:none;padding:6px 0}
   .finds li{padding:16px 20px;border-bottom:1px solid var(--well-line);display:grid;grid-template-columns:58px 1fr;gap:12px}
   .finds li:last-child{border-bottom:0}
   .finds .sev{font:700 11px/1 var(--mono);letter-spacing:.08em;padding:5px 7px;border-radius:2px;height:fit-content;text-align:center}
-  .finds .sev.crit{background:rgba(255,107,94,.16);color:var(--bad)}
-  .finds .sev.med{background:rgba(226,185,59,.16);color:#E2B93B}
-  .finds b{color:#fff;font-weight:600}
+  .finds .sev.crit{background:rgba(255,107,94,.16);color:var(--w-bad)}
+  .finds .sev.med{background:rgba(226,185,59,.18);color:var(--w-warn)}
+  .finds b{color:var(--w-head);font-weight:600}
   .finds p{color:var(--well-dim);font-size:13.5px;margin-top:4px}
   .finds code{font:500 12px/1.4 var(--mono);color:var(--well-ink);background:var(--well-2);border:1px solid var(--well-line);border-radius:2px;padding:1px 5px}
-  .finds .loc{font:500 11.5px/1 var(--mono);color:var(--accent-soft);margin-top:8px;display:block}
+  .finds .loc{font:500 11.5px/1 var(--mono);color:var(--w-acc);margin-top:8px;display:block}
 
   /* ---- three steps ---- */
   .steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:34px;border-top:1px solid var(--line)}
@@ -104,26 +136,25 @@
   .steps3 h3{margin:12px 0 8px;font-size:1.25rem}
   .steps3 p{color:var(--muted);font-size:15.5px}
   @media(max-width:860px){.steps3{grid-template-columns:1fr}}
-  .figwell{margin-top:40px;background:var(--well);border:1px solid var(--well-2);border-radius:var(--radius);overflow:hidden}
-  .figwell img{display:block;width:100%}
+  .figwell{margin-top:40px}
 
   /* ---- rule rows (what it catches) ---- */
-  .rules{margin-top:40px;background:var(--well);border:1px solid var(--well-2);border-radius:var(--radius);color:var(--well-ink)}
+  .rules{margin-top:40px;background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius);color:var(--well-ink)}
   .rules .row{display:grid;grid-template-columns:120px minmax(0,.9fr) minmax(0,1.3fr);gap:24px;padding:22px 26px;border-bottom:1px solid var(--well-line);align-items:start}
   .rules .row:last-child{border-bottom:0}
   .rules .id{font:600 11px/1.6 var(--mono);color:var(--well-dim);letter-spacing:.12em}
   .rules .id i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
-  .rules h3{color:#fff;font-size:1.08rem}
+  .rules h3{color:var(--w-head);font-size:1.08rem}
   .rules p{color:var(--well-dim);font-size:14.5px}
-  .rules code{font:500 12.5px/1.5 var(--mono);color:var(--accent-soft);background:none;border:0;padding:0}
+  .rules code{font:500 12.5px/1.5 var(--mono);color:var(--w-acc);background:none;border:0;padding:0}
   @media(max-width:860px){.rules .row{grid-template-columns:1fr;gap:8px}}
 
   /* ---- evidence ladder ---- */
-  .ladder{background:var(--well);border:1px solid var(--well-2);border-radius:var(--radius)}
+  .ladder{background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius)}
   .ladder .rung{display:grid;grid-template-columns:36px 120px 1fr;gap:16px;align-items:center;padding:20px 24px;border-bottom:1px solid var(--well-line)}
   .ladder .rung:last-child{border-bottom:0}
   .ladder .sym{font:700 20px/1 var(--mono);text-align:center}
-  .ladder .name{font:600 12px/1 var(--mono);letter-spacing:.12em;color:#fff}
+  .ladder .name{font:600 12px/1 var(--mono);letter-spacing:.12em;color:var(--w-head)}
   .ladder p{color:var(--well-dim);font-size:14.5px}
   @media(max-width:700px){.ladder .rung{grid-template-columns:30px 1fr}.ladder p{grid-column:2}}
 
@@ -152,7 +183,7 @@
   .ticks b{color:var(--ink)}
 
   /* ---- frameworks ---- */
-  .fw{display:grid;grid-template-columns:repeat(4,1fr);margin-top:34px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+  .fw{display:grid;grid-template-columns:repeat(4,1fr);margin-top:34px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--plate-depth)}
   .fw div{padding:22px;border-right:1px solid var(--line)}
   .fw div:last-child{border-right:0}
   .fw b{font:800 1.3rem/1 var(--sans);letter-spacing:-.02em;display:block}
@@ -202,12 +233,128 @@
         <a class="btn dark" href="#setup">Add it to GitHub →</a>
         <a class="btn ghost" href="https://demo.lenscheck.dev/?demo=insta-growth-212">See a live review</a>
       </div>
-      <p class="tally"><span class="n">16</span> lines changed in the PR on the right. <b>3 things to check</b> — and one of them lets a customer be refunded twice.</p>
+      <p class="tally"><span class="n">16</span> lines changed in the PR being reviewed on the right. <b>3 things to check</b> — and one of them lets a customer be refunded twice.</p>
     </div>
-    <figure class="tape">
-      <div class="tape-head"><span>PR #42 · support partial refunds</span><i>● review posted</i></div>
-      <img src="images/readme/pr-comment.png" alt="A Lenscheck review comment on pull request 42: behaviour change needs review, with the three things to check first" width="1860" height="986">
-      <figcaption>Real output of lenscheck review on the acme demo repo. Not edited.</figcaption>
+    <figure class="printer">
+      <div class="slot"><span>lenscheck review · PR #42 · support partial refunds</span><i>● printing</i></div>
+      <div class="paper" tabindex="0" aria-label="Output of lenscheck review on the demo pull request">
+        <div class="feed"><pre><span class="d">$</span> lenscheck review . --base main \
+    --head feat/partial-refunds \
+    --invariants .lenscheck/invariants.json \
+    --json review.json --sarif review.sarif \
+    --fail-on violation
+
+<span class="k">SEMANTIC REVIEW</span>  3fcfd5d → e6fba5e
+<span class="d">line diff: 2 files changed, 14 insertions(+), 2 deletions(-)</span>
+
+<span class="r">●</span> <b>Behavior change needs review</b>
+  2 invariant alerts · 2 guard changes · 1 critical
+
+<span class="k">REVIEW THESE FIRST</span>
+ 1 <span class="r">●</span> PII read + egress only on authenticated
+     endpoints — <span class="mk">api/refunds/notify</span>
+     verify refunds/views.py:25
+ 2 <span class="r">●</span> External/PII egress limited to known
+     destinations
+ 3 <span class="y">●</span> the check before the call to
+     stripe.create -> ? changed
+     was  amount &lt;= p.amount_cents and (not
+          Refund.objects.filter(payment_id=p.id)…
+     now  <span class="mk">amount &lt;= p.amount_cents</span>
+     verify refunds/views.py:12
+
+<span class="k">⚠ GUARD CHANGES</span>  <span class="d">advisory — check it, it does not block</span>
+ <span class="y">●</span> the check before writing refunds_refund
+     changed — refunds/views.py:12
+
+<span class="k">🛡 INVARIANTS</span>  2 alerts
+ <span class="r">●</span> NEW VIOLATION — PII read + egress only on
+     authenticated endpoints · CWE-359
+     api/refunds/notify — open (AllowAny)
+     @ refunds/views.py:25
+ <span class="r">●</span> WEAKENING — External/PII egress limited
+     to known destinations · CWE-201
+     new: <span class="mk">https://api.mailgun.net/v3/acme/messages</span>
+ <span class="y">●</span> pre-existing — Authenticated access before
+     any DB write · CWE-306 <span class="d">(not this PR)</span>
+
+<span class="r">●</span> <b>NEW ENDPOINT</b>  api/refunds/notify
+  why    new endpoint exposes a PII path with
+         open/unspecified auth
+  auth   open (AllowAny)
+  flow   api/refunds/notify → RefundNotifyView
+         → {Customer:read, Order:read}
+         → ext: requests.post → api.mailgun.net
+  blast radius  shares data with 2 other endpoints
+  investigate
+    refunds/views.py:25  handler RefundNotifyView
+    refunds/views.py:32  email → requests.post
+    refunds/views.py:31  reads Customer
+
+<span class="d">[analyzed 7→8 endpoints; wrote review.md,
+ review.json, review.sarif]</span>
+<span class="r"><b>FAIL: 2 invariant violation(s)</b></span>  <span class="d">exit 1</span>
+
+</pre><pre aria-hidden="true"><span class="d">$</span> lenscheck review . --base main \
+    --head feat/partial-refunds \
+    --invariants .lenscheck/invariants.json \
+    --json review.json --sarif review.sarif \
+    --fail-on violation
+
+<span class="k">SEMANTIC REVIEW</span>  3fcfd5d → e6fba5e
+<span class="d">line diff: 2 files changed, 14 insertions(+), 2 deletions(-)</span>
+
+<span class="r">●</span> <b>Behavior change needs review</b>
+  2 invariant alerts · 2 guard changes · 1 critical
+
+<span class="k">REVIEW THESE FIRST</span>
+ 1 <span class="r">●</span> PII read + egress only on authenticated
+     endpoints — <span class="mk">api/refunds/notify</span>
+     verify refunds/views.py:25
+ 2 <span class="r">●</span> External/PII egress limited to known
+     destinations
+ 3 <span class="y">●</span> the check before the call to
+     stripe.create -> ? changed
+     was  amount &lt;= p.amount_cents and (not
+          Refund.objects.filter(payment_id=p.id)…
+     now  <span class="mk">amount &lt;= p.amount_cents</span>
+     verify refunds/views.py:12
+
+<span class="k">⚠ GUARD CHANGES</span>  <span class="d">advisory — check it, it does not block</span>
+ <span class="y">●</span> the check before writing refunds_refund
+     changed — refunds/views.py:12
+
+<span class="k">🛡 INVARIANTS</span>  2 alerts
+ <span class="r">●</span> NEW VIOLATION — PII read + egress only on
+     authenticated endpoints · CWE-359
+     api/refunds/notify — open (AllowAny)
+     @ refunds/views.py:25
+ <span class="r">●</span> WEAKENING — External/PII egress limited
+     to known destinations · CWE-201
+     new: <span class="mk">https://api.mailgun.net/v3/acme/messages</span>
+ <span class="y">●</span> pre-existing — Authenticated access before
+     any DB write · CWE-306 <span class="d">(not this PR)</span>
+
+<span class="r">●</span> <b>NEW ENDPOINT</b>  api/refunds/notify
+  why    new endpoint exposes a PII path with
+         open/unspecified auth
+  auth   open (AllowAny)
+  flow   api/refunds/notify → RefundNotifyView
+         → {Customer:read, Order:read}
+         → ext: requests.post → api.mailgun.net
+  blast radius  shares data with 2 other endpoints
+  investigate
+    refunds/views.py:25  handler RefundNotifyView
+    refunds/views.py:32  email → requests.post
+    refunds/views.py:31  reads Customer
+
+<span class="d">[analyzed 7→8 endpoints; wrote review.md,
+ review.json, review.sarif]</span>
+<span class="r"><b>FAIL: 2 invariant violation(s)</b></span>  <span class="d">exit 1</span>
+
+</pre></div>
+      </div>
+      <figcaption>Real output of lenscheck review on the acme demo PR — excerpted and re-wrapped to fit this column; no finding altered. Hover to pause.</figcaption>
     </figure>
   </div>
 
@@ -272,7 +419,7 @@
     <div><span class="n">02 · RECORD</span><h3>Eight facts per endpoint</h3><p>Who can call it, the tables it reads and writes, external calls, background jobs, cache keys, personal data, and the checks guarding every write.</p></div>
     <div><span class="n">03 · COMPARE</span><h3>Diff the facts</h3><p>Base against head. What's left is what the change <i>means</i> — ranked worst first, each finding with its <code>file:line</code>.</p></div>
   </div>
-  <div class="figwell"><img src="images/readme/diagram-how.png" alt="Diagram: your Python backend is parsed into facts per endpoint, which become a PR comment, a CI gate, a review UI, an org dashboard and SARIF" width="2336" height="1023" loading="lazy"></div>
+  <div class="figwell bezel"><img src="images/readme/diagram-how.png" alt="Diagram: your Python backend is parsed into facts per endpoint, which become a PR comment, a CI gate, a review UI, an org dashboard and SARIF" width="2336" height="1023" loading="lazy"></div>
 </div></section>
 
 <!-- ============ WHAT IT CATCHES ============ -->
@@ -281,15 +428,15 @@
   <h2>Nine things a pull request can't hide from it.</h2>
   <p class="lead">Each one comes with the endpoint, the line, and why it matters. Security findings carry their CWE and OWASP tags, so they land in the GitHub Security tab and SonarQube too.</p>
   <div class="rules">
-    <div class="row"><span class="id"><i style="background:var(--bad)"></i>01 · AUTH</span><h3>A new or opened-up endpoint</h3><p>A route that's new, or whose permission went from logged-in to anyone. <code>POST api/refunds/notify — open (AllowAny)</code></p></div>
-    <div class="row"><span class="id"><i style="background:var(--bad)"></i>02 · WRITE</span><h3>A database write without login</h3><p>Anyone on the internet can change a table. <code>POST api/payments/webhook → writes payments_payment</code></p></div>
-    <div class="row"><span class="id"><i style="background:var(--bad)"></i>03 · PII</span><h3>Personal data leaving the app</h3><p>Traced to where it leaves, not guessed from names. <code>customer.email → api.mailgun.net</code></p></div>
-    <div class="row"><span class="id"><i style="background:#E2B93B"></i>04 · GUARD</span><h3>A safety check that got weaker</h3><p>A condition protecting a write or an external call was removed or widened. <code>and not already_refunded</code> — gone.</p></div>
-    <div class="row"><span class="id"><i style="background:var(--bad)"></i>05 · RULE</span><h3>A rule your team has always kept</h3><p>Learned from git history — "every write needs a logged-in user" — confirmed once, enforced on every PR. Old debt is grandfathered.</p></div>
-    <div class="row"><span class="id"><i style="background:var(--bad)"></i>06 · EGRESS</span><h3>A new destination for data</h3><p>The set of hosts your backend talks to grows. One allow-list, every PR checked against it.</p></div>
-    <div class="row"><span class="id"><i style="background:#FFA057"></i>07 · SHARED</span><h3>A table two services both write</h3><p>Change the shape in one repo and the other breaks. <code>shop_order — written by shop and billing</code></p></div>
-    <div class="row"><span class="id"><i style="background:#FFA057"></i>08 · DEPS</span><h3>A dependency bump that gains new powers</h3><p>A bumped package that now opens network connections, starts subprocesses or loads native code.</p></div>
-    <div class="row"><span class="id"><i style="background:#E2B93B"></i>09 · INTENT</span><h3>A description that contradicts the code</h3><p>"Refactor, no behaviour change" — but the PR adds an endpoint. The claim is checked against the facts.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>01 · AUTH</span><h3>A new or opened-up endpoint</h3><p>A route that's new, or whose permission went from logged-in to anyone. <code>POST api/refunds/notify — open (AllowAny)</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>02 · WRITE</span><h3>A database write without login</h3><p>Anyone on the internet can change a table. <code>POST api/payments/webhook → writes payments_payment</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>03 · PII</span><h3>Personal data leaving the app</h3><p>Traced to where it leaves, not guessed from names. <code>customer.email → api.mailgun.net</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-warn)"></i>04 · GUARD</span><h3>A safety check that got weaker</h3><p>A condition protecting a write or an external call was removed or widened. <code>and not already_refunded</code> — gone.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>05 · RULE</span><h3>A rule your team has always kept</h3><p>Learned from git history — "every write needs a logged-in user" — confirmed once, enforced on every PR. Old debt is grandfathered.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-bad)"></i>06 · EGRESS</span><h3>A new destination for data</h3><p>The set of hosts your backend talks to grows. One allow-list, every PR checked against it.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-high)"></i>07 · SHARED</span><h3>A table two services both write</h3><p>Change the shape in one repo and the other breaks. <code>shop_order — written by shop and billing</code></p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-high)"></i>08 · DEPS</span><h3>A dependency bump that gains new powers</h3><p>A bumped package that now opens network connections, starts subprocesses or loads native code.</p></div>
+    <div class="row"><span class="id"><i style="background:var(--w-warn)"></i>09 · INTENT</span><h3>A description that contradicts the code</h3><p>"Refactor, no behaviour change" — but the PR adds an endpoint. The claim is checked against the facts.</p></div>
   </div>
 </div></section>
 
@@ -303,8 +450,8 @@
       <p class="lead" style="font-size:1rem">When it names a table it is right — <b>0 invented</b> in a real-world spot check. What it can and can't see is measured and written down in <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md">COVERAGE.md</a>.</p>
     </div>
     <div class="ladder">
-      <div class="rung"><span class="sym" style="color:var(--ok)">✓</span><span class="name">VERIFIED</span><p>Traced from the route to the line. You can check it in one click.</p></div>
-      <div class="rung"><span class="sym" style="color:#E2B93B">⚠</span><span class="name">POTENTIAL</span><p>Found through a call or behind config. Real, but follow the location.</p></div>
+      <div class="rung"><span class="sym" style="color:var(--w-ok)">✓</span><span class="name">VERIFIED</span><p>Traced from the route to the line. You can check it in one click.</p></div>
+      <div class="rung"><span class="sym" style="color:var(--w-warn)">⚠</span><span class="name">POTENTIAL</span><p>Found through a call or behind config. Real, but follow the location.</p></div>
       <div class="rung"><span class="sym" style="color:var(--well-dim)">?</span><span class="name">UNKNOWN</span><p>Couldn't tell. Shown as unknown — never as safe.</p></div>
       <div class="rung"><span class="sym" style="color:var(--accent)">◆</span><span class="name">ADVISORY</span><p>Guard changes flag, they never block. Only a confirmed rule you chose can fail a PR.</p></div>
     </div>
@@ -399,7 +546,7 @@
     <figure><div class="shot"><img src="images/readme/dashboard-shared.png" alt="Shared tables across repos and egress destinations" width="2880" height="1562" loading="lazy"></div><figcaption>Tables two services fight over</figcaption></figure>
     <figure><div class="shot"><img src="images/readme/dashboard-inv.png" alt="Confirmed rules by repo with accepted findings" width="2880" height="986" loading="lazy"></div><figcaption>Every confirmed rule × every repo</figcaption></figure>
   </div>
-  <div class="figwell"><img src="images/readme/diagram-team.png" alt="Running the dashboard for a team: worker and serve share one data folder; a settings file and your SSO proxy decide the rest" width="2368" height="1120" loading="lazy"></div>
+  <div class="figwell bezel"><img src="images/readme/diagram-team.png" alt="Running the dashboard for a team: worker and serve share one data folder; a settings file and your SSO proxy decide the rest" width="2368" height="1120" loading="lazy"></div>
 </div></section>
 
 <!-- ============ FRAMEWORKS ============ -->
