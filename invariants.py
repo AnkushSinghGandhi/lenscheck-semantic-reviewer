@@ -529,6 +529,7 @@ def main():
         _, cands = discover(repo, args.snapshots)
         merged = bootstrap_corpus(corpus(cands), baseline)
         out = args.out if args.out != ap.get_default("out") else "lenscheck-invariants.json"
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)     # e.g. .lenscheck/invariants.json
         json.dump(merged, open(out, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
         confirmed = sum(1 for c in merged if c.get("confirmed"))
         frozen = sum(len(c.get("baseline_exceptions", [])) for c in merged)
