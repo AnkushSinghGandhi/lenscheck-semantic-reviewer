@@ -149,3 +149,12 @@ def test_both_uis_render_guard_findings():
     assert "DATA.guards" in app and "guard change" in app
     dash = open(os.path.join(here, "web", "dashboard.html"), encoding="utf-8").read()
     assert "p.review.guards" in dash and "Guard changes" in dash
+
+
+def test_serve_viewer_has_search_for_prs_branches_commits():
+    import os
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    app = open(os.path.join(here, "web", "app.html"), encoding="utf-8").read()
+    for s in ('id="prSearch"', 'id="branchSearch"', 'id="commitSearch"',
+              "function renderPRs", "function renderBranches", "function renderCommits", "ALL_COMMITS"):
+        assert s in app, s
