@@ -250,6 +250,11 @@ def resolve(pol, slug, base):
             "pattern": None, "source": source}
 
 
+def starter():
+    """The settings a fresh install starts from: Actions reviews every PR and only comments."""
+    return {"version": 1, "default": {"runner": "actions", "rules": [{"base": "*", "fail_on": "none"}]}}
+
+
 def blob_sha(data):
     """Git's blob id for `data` (the sha GitHub reports for a file)."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
