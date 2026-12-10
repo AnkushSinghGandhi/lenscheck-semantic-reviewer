@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lenscheck precision — label the sample</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1b1f24; --muted: #5b6570; --card: #ffffff; --line: #d8dee4;
+    --code-bg: #f6f8fa; --mark: #fff3c4; --true: #1a7f37; --false: #cf222e; --unsure: #9a6700;
+    --accent: #0969da;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --card: #161b22; --line: #30363d;
+      --code-bg: #0b0f14; --mark: #3d3316; --true: #3fb950; --false: #f85149; --unsure: #d29922;
+      --accent: #58a6ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { position: sticky; top: 0; background: var(--bg); padding: 8px 0 12px;
+           border-bottom: 1px solid var(--line); z-index: 2; }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  .legend { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .controls label { font-size: 13px; color: var(--muted); }
+  select, button, input[type="text"] { font: inherit; color: var(--fg); background: var(--card);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  #progress { font-variant-numeric: tabular-nums; font-weight: 600; }
+  main { max-width: 900px; margin: 16px auto 64px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--line);
+           border-radius: 8px; padding: 14px 16px; margin: 14px 0; }
+  .card.labeled-true { border-left-color: var(--true); }
+  .card.labeled-false { border-left-color: var(--false); }
+  .card.labeled-unsure { border-left-color: var(--unsure); }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+           text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
+           background: var(--code-bg); border: 1px solid var(--line); }
+  .meta { color: var(--muted); font-size: 13px; margin: 6px 0; word-break: break-word; }
+  .claim { font-weight: 700; margin: 8px 0; word-break: break-word; }
+  .facts { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
+  ul.evidence { margin: 8px 0; padding-left: 18px; }
+  ul.evidence li { margin: 2px 0; }
+  ul.evidence code { background: var(--code-bg); padding: 1px 4px; border-radius: 4px; }
+  pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px;
+        overflow-x: auto; margin: 8px 0; padding: 6px 0; }
+  .snippet-title { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  .ln-row { display: flex; white-space: pre; }
+  .ln-row mark { background: var(--mark); display: flex; flex: 1; }
+  .ln { flex: none; width: 3.4em; text-align: right; padding-right: 12px;
+        color: var(--muted); user-select: none; }
+  .ln-code { flex: 1; padding-right: 12px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .actions button[aria-pressed="true"] { color: #fff; }
+  .actions button.true[aria-pressed="true"] { background: var(--true); border-color: var(--true); }
+  .actions button.false[aria-pressed="true"] { background: var(--false); border-color: var(--false); }
+  .actions button.unsure[aria-pressed="true"] { background: var(--unsure); border-color: var(--unsure); }
+  .actions input[type="text"] { flex: 1 1 220px; min-width: 140px; }
+  .hidden { display: none; }
+  @media (max-width: 480px) { body { padding: 10px; } .card { padding: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lenscheck precision — label the sample</h1>
+  <div class="legend">True = the claim is right · False = it's wrong (say why in the note) · Unsure = can't tell from the code</div>
+  <div class="controls">
+    <span id="progress">0 / 0 labeled</span>
+    <label for="type-filter">Type</label>
+    <select id="type-filter"><option value="all">all</option></select>
+    <button id="download" type="button">Download labels</button>
+  </div>
+</header>
+<main id="cards"></main>
+
+<script type="application/json" id="sample">__SAMPLE__</script>
+<script>
+(function () {
+  "use strict";
+  var items = JSON.parse(document.getElementById("sample").textContent);
+  var STORE = "lenscheck-labels-" + items.length + "-" + (items[0] ? items[0].id : "");
+  var labels = {};
+  try {
+    labels = JSON.parse(localStorage.getItem(STORE) || "{}") || {};
+  } catch (e) { labels = {}; }
+
+  var cardsEl = document.getElementById("cards");
+  var progressEl = document.getElementById("progress");
+  var filterEl = document.getElementById("type-filter");
+  var downloadEl = document.getElementById("download");
+
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(labels)); } catch (e) { /* storage may be full or blocked */ }
+  }
+
+  function entry(id) {
+    if (!labels[id]) { labels[id] = { label: "", note: "" }; }
+    return labels[id];
+  }
+
+  function labeledCount() {
+    var n = 0;
+    items.forEach(function (it) {
+      var e = labels[it.id];
+      if (e && (e.label === "true" || e.label === "false" || e.label === "unsure")) { n++; }
+    });
+    return n;
+  }
+
+  function updateProgress() {
+    progressEl.textContent = labeledCount() + " / " + items.length + " labeled";
+  }
+
+  function applyBorder(card, id) {
+    var e = labels[id];
+    card.classList.remove("labeled-true", "labeled-false", "labeled-unsure");
+    if (e && (e.label === "true" || e.label === "false" || e.label === "unsure")) {
+      card.classList.add("labeled-" + e.label);
+    }
+  }
+
+  function snippetNode(sn) {
+    var pre = document.createElement("pre");
+    var title = document.createElement("div");
+    title.className = "snippet-title";
+    title.textContent = sn.path + " : line " + sn.mark;
+    pre.appendChild(title);
+    sn.lines.forEach(function (text, idx) {
+      var lineno = sn.start + idx;
+      var row = document.createElement("div");
+      row.className = "ln-row";
+      var num = document.createElement("span");
+      num.className = "ln";
+      num.textContent = String(lineno);
+      var code = document.createElement("span");
+      code.className = "ln-code";
+      code.textContent = text;
+      if (lineno === sn.mark) {
+        var mark = document.createElement("mark");
+        mark.appendChild(code);
+        row.appendChild(num);
+        row.appendChild(mark);
+      } else {
+        row.appendChild(num);
+        row.appendChild(code);
+      }
+      pre.appendChild(row);
+    });
+    return pre;
+  }
+
+  function buildCard(item) {
+    var card = document.createElement("section");
+    card.className = "card";
+    card.setAttribute("data-type", item.type);
+
+    var badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = item.type;
+    card.appendChild(badge);
+
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = item.repo + " · " + item.route + " · " + item.handler;
+    card.appendChild(meta);
+
+    var claim = document.createElement("div");
+    claim.className = "claim";
+    claim.textContent = item.claim;
+    card.appendChild(claim);
+
+    var facts = document.createElement("div");
+    facts.className = "facts";
+    facts.textContent = "status " + (item.status || "—") + " · auth: " + (item.auth || "—")
+      + " · " + item.file + ":" + item.line;
+    card.appendChild(facts);
+
+    if (item.evidence && item.evidence.length) {
+      var evTitle = document.createElement("div");
+      evTitle.className = "snippet-title";
+      evTitle.textContent = "Evidence";
+      card.appendChild(evTitle);
+      var ul = document.createElement("ul");
+      ul.className = "evidence";
+      item.evidence.forEach(function (fact) {
+        var li = document.createElement("li");
+        var code = document.createElement("code");
+        code.textContent = fact;
+        li.appendChild(code);
+        ul.appendChild(li);
+      });
+      card.appendChild(ul);
+    }
+
+    (item.snippets || []).forEach(function (sn) {
+      card.appendChild(snippetNode(sn));
+    });
+
+    var actions = document.createElement("div");
+    actions.className = "actions";
+
+    var choices = [
+      { label: "true", text: "✓ True" },
+      { label: "false", text: "✗ False" },
+      { label: "unsure", text: "? Unsure" }
+    ];
+    var buttons = [];
+
+    function refreshButtons() {
+      var cur = labels[item.id] ? labels[item.id].label : "";
+      buttons.forEach(function (b) {
+        b.setAttribute("aria-pressed", b.dataset.label === cur ? "true" : "false");
+      });
+    }
+
+    choices.forEach(function (c) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = c.label;
+      btn.textContent = c.text;
+      btn.dataset.label = c.label;
+      btn.setAttribute("aria-pressed", "false");
+      btn.addEventListener("click", function () {
+        var e = entry(item.id);
+        e.label = (e.label === c.label) ? "" : c.label;
+        save();
+        applyBorder(card, item.id);
+        refreshButtons();
+        updateProgress();
+      });
+      buttons.push(btn);
+      actions.appendChild(btn);
+    });
+
+    var note = document.createElement("input");
+    note.type = "text";
+    note.placeholder = "note (why it's wrong, etc.)";
+    note.value = (labels[item.id] && labels[item.id].note) || "";
+    note.addEventListener("input", function () {
+      entry(item.id).note = note.value;
+      save();
+    });
+    actions.appendChild(note);
+    card.appendChild(actions);
+
+    applyBorder(card, item.id);
+    refreshButtons();
+    return card;
+  }
+
+  var types = [];
+  items.forEach(function (it) {
+    if (types.indexOf(it.type) === -1) { types.push(it.type); }
+  });
+  types.forEach(function (t) {
+    var opt = document.createElement("option");
+    opt.value = t;
+    opt.textContent = t;
+    filterEl.appendChild(opt);
+  });
+
+  items.forEach(function (item) {
+    cardsEl.appendChild(buildCard(item));
+  });
+
+  filterEl.addEventListener("change", function () {
+    var want = filterEl.value;
+    Array.prototype.forEach.call(cardsEl.children, function (card) {
+      card.classList.toggle("hidden", want !== "all" && card.getAttribute("data-type") !== want);
+    });
+  });
+
+  downloadEl.addEventListener("click", function () {
+    var clean = {};
+    Object.keys(labels).forEach(function (id) {
+      var e = labels[id];
+      if (e && (e.label || e.note)) {
+        clean[id] = { label: e.label || "", note: e.note || "" };
+      }
+    });
+    var blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "labels.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  updateProgress();
+})();
+</script>
+</body>
+</html>
