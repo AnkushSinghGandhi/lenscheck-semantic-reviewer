@@ -453,7 +453,7 @@ def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None):
         sets = [set(write_columns[r]) for r in writers]
         shared_write_columns = sorted(set.intersection(*sets)) if sets else []
         # columns a repo is known to write that NO other writer is known to write (e.g. delivery_status
-        # written only by cnext_cms) — the signal that a shared table isn't really a shared write
+        # written only by one service) — the signal that a shared table isn't really a shared write
         distinct_write_columns = {
             r: sorted(set(write_columns[r]) - set().union(*[set(write_columns[o]) for o in writers if o != r], set()))
             for r in writers}
