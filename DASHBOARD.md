@@ -42,6 +42,8 @@ one. Past weeks are cached under `snapshots/` and never recomputed.
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
 | Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
+With two or more repos, pick one in the top bar (or **Open →** on its card) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
+
 ## Commands
 
 ```bash

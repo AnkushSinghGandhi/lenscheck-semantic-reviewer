@@ -672,6 +672,12 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
         api_links, task_links = [], []
     else:
         tables, api_links, task_links = tables_by_repo([r["path"] for r in ok])
+        for rec, eps, _ in ok_eps:                   # so the page can drill into one repo's apps
+            try:
+                rec["app_tables"] = tables_by_app(rec["path"], eps)
+            except Exception as e:                   # extra detail; never lose the repo's numbers over it
+                rec["app_tables"] = []
+                rec["app_tables_error"] = f"{type(e).__name__}: {e}"
 
     # merge, don't overwrite: a repo that failed this run keeps today's earlier point (no fake dip)
     snap_path = os.path.join(out, "snapshots", today.isoformat() + ".json")
