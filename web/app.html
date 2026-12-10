@@ -769,6 +769,11 @@ function render(){
       alerts.map(f=>`<div class="row"><div><b data-g="${G_INVK[f.kind]}">${f.sev} ${f.kind}</b> — ${esc(f.stmt)}</div>`+
       (f.detail?`<div class="det">${esc(f.detail)}</div>`:"")+
       (f.locs||[]).map(l=>`<div class="det mono">${esc(l)}</div>`).join("")+`</div>`).join("")) : "";
+  const guards=(DATA.guards||[]);               // guard-weakened (advisory): a condition protecting a sensitive step changed
+  const guardHtml = guards.length ?
+    panel("guards", "", true, `⚠ ${guards.length} guard change(s) — a condition protecting a sensitive step changed (advisory)`,
+      guards.map(g=>`<div class="row"><div>${g.sev} ${esc(g.text).replace(/\x60/g,"")} on <span class="mono">${esc(g.route)}</span></div>`+
+      (g.loc?`<div class="det mono">${esc(g.loc)}</div>`:"")+`</div>`).join("")) : "";
   const egress=(DATA.egress||[]);              // #4 — endpoints funnelling through one destination
   const routeIdx={}; DATA.changes.forEach((c,i)=>{routeIdx[c.route]=i;});
   const eflag={partial:' · <span data-g="egress-partial">⚠ partial (host has a runtime placeholder)</span>',
@@ -787,7 +792,7 @@ function render(){
       bg.shared?`🧨 Blast radius — ${bg.shared} resource${bg.shared>1?'s':''} shared across ${bg.endpoints} changed endpoints`
                :`🧨 Blast radius — ${bg.endpoints} changed endpoints, none shared`,
       drawBlast(bg)):"";
-  document.getElementById("invwrap").innerHTML = contraHtml + depsHtml + invHtml + blastHtml + egressHtml;
+  document.getElementById("invwrap").innerHTML = contraHtml + depsHtml + invHtml + guardHtml + blastHtml + egressHtml;
   renderDemoHeader(counts);
   renderFilters();
   // deep links: ?f=<route> or ?open=N selects a change; ?invariants=1 opens the panel

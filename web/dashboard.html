@@ -906,6 +906,14 @@ function detailBody(p){
   }else right.append(el("p",{class:"note"},"—"));
   box.append(left,right);
   const wrap=el("div",null,box);
+  const guards=(p.review&&p.review.guards)||[];
+  if(guards.length){                               // advisory: a condition protecting a sensitive step changed
+    wrap.append(el("h3",{style:"margin-top:12px"},"Guard changes"));
+    const ul=el("ul");
+    guards.forEach(g=>ul.append(el("li",null,String(g.sev||"")+" "+String(g.text||"")
+      +(g.route?" on "+String(g.route):"")+(g.loc?" — "+String(g.loc):""))));
+    wrap.append(ul);
+  }
   wrap.append(el("p",null,el("a",{href:p.url,target:"_blank",rel:"noopener"},"Open on GitHub →")));
   return wrap;
 }

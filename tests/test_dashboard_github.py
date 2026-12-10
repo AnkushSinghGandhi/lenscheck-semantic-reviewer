@@ -219,8 +219,13 @@ CHANGES = [{"sev": "🔴", "kind": "NEW ENDPOINT", "route": "orders/", "why": "w
            {"sev": "🟡", "kind": "CHANGED", "route": "command:report", "why": "reads orders", "flow": "x"}]
 
 
+GUARDS = [{"sev": "🟠", "kind": "widened", "op": "write orders", "route": "orders/",
+           "text": "guard weakened on write `orders`: `a == 1` -> `a in (1, 2)`",
+           "before": "a == 1", "after": "a in (1, 2)", "loc": "views.py:33"}]
+
+
 def _reviewer(url, pr=None, invariants_path=None):
-    return {"report": "", "review": {"changes": CHANGES}, "findings": [], "changes": CHANGES}
+    return {"report": "", "review": {"changes": CHANGES, "guards": GUARDS}, "findings": [], "changes": CHANGES}
 
 
 def test_poll_saves_each_review_and_the_feed_shows_it(tmp_path):
@@ -236,9 +241,12 @@ def test_poll_saves_each_review_and_the_feed_shows_it(tmp_path):
     assert rv["changes"][0] == {"sev": "crit", "kind": "NEW ENDPOINT", "route": "orders/",
                                 "why": "writes orders with no auth"}
     assert rv["flow"] == "orders/ → orders.views.create → {orders}"
+    assert rv["guards"] == [{"sev": "🟠", "kind": "widened", "route": "orders/",
+                             "text": GUARDS[0]["text"], "loc": "views.py:33"}]
 
     open_pr, merged = dashboard.refresh([str(shop)], str(out), prs=10, fetch=_fetch())["prs"]
     assert open_pr["review"]["counts"]["crit"] == 1 and open_pr["review"]["flow"] == rv["flow"]
+    assert open_pr["review"]["guards"][0]["kind"] == "widened"
     assert open_pr["runner"] == "bot"                  # the bot reviewed it, even with no status found
     assert merged["review"] is None
 

@@ -139,3 +139,13 @@ def test_a_pr_that_leaves_guards_alone_says_nothing(tmp_path):
     _git(r, "add", "-A"); _git(r, "commit", "-qm", "widen status column")
     res = run_review(str(r), base=base, head=_git(r, "rev-parse", "HEAD"))
     assert res["review"]["guards"] == []
+
+
+
+def test_both_uis_render_guard_findings():
+    import os
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    app = open(os.path.join(here, "web", "app.html"), encoding="utf-8").read()
+    assert "DATA.guards" in app and "guard change" in app
+    dash = open(os.path.join(here, "web", "dashboard.html"), encoding="utf-8").read()
+    assert "p.review.guards" in dash and "Guard changes" in dash
