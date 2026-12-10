@@ -885,7 +885,7 @@ function renderOverview(){
     Array.isArray(D.prs)&&D.prs.length?el("div",{class:"card tile"},
       el("div",{class:"label"},"PRs blocked (7 days)"),
       el("div",{class:"val"},String(prBlocked7())),
-      el("div",{class:"delta"},"⛔ gate said no")):null);
+      el("div",{class:"delta"},"⛔ gate said no")):"");
 
   const note=$("#trendNote"),grid=$("#trendGrid");
   if((D.trend||[]).length<2){
