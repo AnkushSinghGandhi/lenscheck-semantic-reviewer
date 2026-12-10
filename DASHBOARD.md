@@ -49,19 +49,28 @@ With two or more repos, pick one in the top bar (or **Open →** on its card) to
 ```bash
 lenscheck dashboard refresh [REPO ...] [--repos-file F] [--out DIR] [--name NAME]
                             [--backfill N] [--prs N] [--alert-webhook URL] [--url URL]
+                            [--policy SRC] [--clone-dir DIR]
 lenscheck dashboard digest  [--out DIR] [--slack URL] [--url URL]
-lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on violation|crit|none] [--policy SRC] [--dry-run]
+lenscheck dashboard poll    [REPO ...] [--repos-file F] [--out DIR] [--fail-on violation|crit|none] [--policy SRC] [--clone-dir DIR] [--dry-run]
+lenscheck dashboard sync    [--policy SRC] --clone-dir DIR [--out DIR]
+lenscheck dashboard worker  --clone-dir DIR [--policy SRC] [--out DIR] [--once] [--poll-every N]
+                            [--refresh-every N] [--backfill N] [--fail-on violation|crit|none]
+                            [--prs N] [--alert-webhook URL] [--url URL]
 ```
 
 - `refresh` — analyze the repos (local clones) and write `dashboard.json`. One broken repo is reported,
   never fatal. `--prs N` reads the last N PRs per repo from GitHub (`GITHUB_TOKEN` for private repos).
   `--alert-webhook` posts to Slack only what got worse since the last refresh: a new 🔴 endpoint, or
-  more invariant violations.
+  more invariant violations. `--clone-dir DIR` clones/updates the repos in Settings → Monitored repos
+  and analyzes those clones (with no repo args and no `--repos-file`).
 - `digest` — print the weekly summary; `--slack` posts it. Schedule it weekly.
 - `poll` — the PR bot for repos **without GitHub Actions**: reviews each new PR push once, posts the
   sticky comment and the `lenscheck:*` label, and sets a `lenscheck` commit status. Require that status
   in branch protection to block merges. `--dry-run` prints everything and posts nothing. It also writes
-  `bot-reviews.json` (the per-PR findings the PR feed shows).
+  `bot-reviews.json` (the per-PR findings the PR feed shows). `--clone-dir DIR` works like refresh's.
+- `sync` — clone or update every monitored repo under `--clone-dir` and write `sync.json`; prints one
+  ✓/✗ line per repo and exits non-zero if any failed.
+- `worker` — sync, poll and refresh on a schedule (see below); `--once` runs one cycle and exits.
 
 Output goes to `--out`, default `$LENSCHECK_DASHBOARD_DIR` or `~/.cache/lenscheck/dashboard`;
 `lenscheck serve` reads the same place.
@@ -157,22 +166,49 @@ Settings has three editors, all reading and writing the policy file through `GET
 
 ## Running it for a team
 
-Run `refresh` on a schedule next to `lenscheck serve`, behind your SSO proxy. One pod is enough:
+One `lenscheck dashboard worker` process does everything: it clones/updates the monitored repos, polls
+the PRs, refreshes the dashboard on a schedule and posts the weekly digest. Run it next to
+`lenscheck serve`, behind your SSO proxy. One pod is enough:
 
 ```
  oauth2-proxy :4180 ──► lenscheck serve (HOST=127.0.0.1) ──reads──► /data/dashboard
- worker loop: git pull repos · poll every 5 min · refresh every 15 min · digest weekly ──writes──┘
+ worker: sync · poll every 5 min · refresh every 15 min · digest weekly ──writes──┘
 ```
 
 ```bash
-# the worker loop, in its simplest form
-while true; do
-  for r in /data/repos/*; do git -C "$r" pull -q; done
-  lenscheck dashboard poll /data/repos/svc-without-actions --out /data/dashboard
-  lenscheck dashboard refresh /data/repos/* --prs 30 --out /data/dashboard --alert-webhook "$SLACK_WEBHOOK_URL"
-  sleep 900
-done
+lenscheck dashboard worker --clone-dir /data/repos --out /data/dashboard     # settings from LENSCHECK_POLICY
 ```
+
+Prefer cron / k8s / Actions? Run one cycle with `--once` on a schedule:
+
+```bash
+# cron
+*/15 * * * * lenscheck dashboard worker --once --clone-dir /data/repos --out /data/dashboard
+```
+```yaml
+# k8s CronJob
+containers:
+  - name: lenscheck
+    args: ["dashboard", "worker", "--once", "--clone-dir", "/data/repos", "--out", "/data/dashboard"]
+```
+```yaml
+# GitHub Actions
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - run: lenscheck dashboard worker --once --clone-dir /data/repos --out /data/dashboard
+```
+
+- The repo list comes from Settings → Monitored repos (the policy's top-level `"monitor"`), and it is
+  re-read every cycle — a merged "add repo" PR takes effect on the next cycle.
+- Private repos need `GITHUB_TOKEN` with **Contents: read**. Set `LENSCHECK_GIT_BASE` for GitHub
+  Enterprise (defaults to `https://github.com/`).
+- Clones are partial (`--filter=blob:none`): full history for `--backfill`, blobs fetched lazily.
+- A repo removed from the list stops being analyzed; its clone stays on disk.
 
 The settings for `serve`:
 
