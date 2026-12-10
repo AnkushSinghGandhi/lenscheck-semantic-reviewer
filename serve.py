@@ -658,6 +658,7 @@ def _restrict_risky(data):
         if isinstance(review, dict):
             review["changes"] = []
             review["flow"] = None
+            review["guards"] = []
 
 
 def _norm_repo(r):

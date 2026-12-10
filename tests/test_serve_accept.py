@@ -85,3 +85,17 @@ def test_viewers_dont_get_the_violating_routes(tmp_path, stop):
     assert viewer["repos"][0]["invariants"]["findings"][0]["count"] == 1          # the count stays
     eng = json.loads(_get(httpd, "/api/dashboard", _as("acme:backend"))[1])
     assert eng["repos"][0]["invariants"]["findings"][0]["routes"][0]["route"] == "orders/"
+
+
+def test_a_viewer_does_not_get_guard_detail(tmp_path, stop):
+    data = copy.deepcopy(DATA)
+    data["prs"] = [{"repo": "shop", "number": 7, "review": {"counts": {"crit": 1},
+                    "guards": [{"kind": "widened", "text": "guard weakened on write `orders`", "route": "orders/"}]}}]
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps(dict(copy.deepcopy(POL), access=copy.deepcopy(ROLES))))
+    httpd = _start(tmp_path, data=data, policy=f"file:{f}", trust_proxy=True)
+    stop(httpd)
+    viewer = json.loads(_get(httpd, "/api/dashboard", _as("acme"))[1])
+    assert viewer["prs"][0]["review"]["guards"] == []
+    eng = json.loads(_get(httpd, "/api/dashboard", _as("acme:backend"))[1])
+    assert eng["prs"][0]["review"]["guards"][0]["kind"] == "widened"

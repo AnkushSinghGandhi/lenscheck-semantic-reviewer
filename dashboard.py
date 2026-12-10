@@ -581,11 +581,14 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                     sev = SEV_KEY.get(c.get("sev"))
                     if sev in counts:
                         counts[sev] += 1
+                rg = (res.get("review") or {}).get("guards") or []
                 bot["reviews"][key] = {
                     "sha": sha, "reviewed_at": now, "blocked": blocked, "counts": counts,
                     "changes": [{"sev": SEV_KEY.get(c.get("sev")), "kind": c.get("kind"),
                                  "route": c.get("route"), "why": c.get("why")} for c in rc[:5]],
                     "flow": rc[0].get("flow") if rc else None,
+                    "guards": [{"sev": g.get("sev"), "kind": g.get("kind"), "route": g.get("route"),
+                                "text": g.get("text"), "loc": g.get("loc")} for g in rg[:10]],
                 }
             results.append({"repo": name, "number": number, "sha": sha, "blocked": blocked})
     if not dry:
@@ -734,7 +737,7 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
                 rv = (bot.get("reviews") or {}).get(f"{slug}#{p.get('number')}")
                 if rv and rv.get("sha") == p.get("sha"):
                     p["review"] = {k: rv.get(k) for k in
-                                   ("reviewed_at", "blocked", "counts", "changes", "flow")}
+                                   ("reviewed_at", "blocked", "counts", "changes", "flow", "guards")}
                     if p.get("runner") is None:
                         p["runner"] = "bot"
                 else:
