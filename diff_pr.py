@@ -683,10 +683,97 @@ def mermaid_sequence(changes, cap=12):
     return "\n".join(L)
 
 
+def _short(s, n=100):
+    s = str(s or "")
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _anchor(c):
+    """The one file:line a reviewer should open for a change — its first fact, else the handler."""
+    for loc in (c.get("locs") or []):
+        _, _, where = loc.partition(" @ ")
+        if where:
+            return where
+    ep = c.get("ep")
+    return f"{ep.file}:{ep.line}" if ep is not None else ""
+
+
+def _verdict(changes, findings, contradictions):
+    """(emoji, headline, reason line) — the one-glance answer at the top of the comment."""
+    alerts = [f for f in findings if f.get("kind") in ("NEW VIOLATION", "WEAKENING")]
+    crit = [c for c in changes if c["sev"] == CRIT]
+    high = [c for c in changes if c["sev"] == HIGH]
+    med = [c for c in changes if c["sev"] == MED]
+    bits = []
+    if alerts:
+        bits.append(f"{len(alerts)} invariant alert" + ("s" if len(alerts) != 1 else ""))
+    if contradictions:
+        bits.append(f"{len(contradictions)} intent mismatch" + ("es" if len(contradictions) != 1 else ""))
+    sev = [f"{len(crit)} 🔴" for _ in [0] if crit] + [f"{len(high)} 🟠" for _ in [0] if high]
+    if sev:
+        bits.append(" / ".join(sev) + " change" + ("s" if len(crit) + len(high) != 1 else ""))
+    total = len(changes)
+    if alerts or crit or contradictions:
+        return CRIT, "Behavior change needs review", " · ".join(bits)
+    if high:
+        return HIGH, "Check these behavior changes", " · ".join(bits)
+    if med:
+        return MED, "New behavior — give it a look", f"{total} behavior change" + ("s" if total != 1 else "")
+    tail = (f"{total} refactor / low-risk change" + ("s" if total != 1 else "")) if total else "no behavior changes"
+    return LOW, "Looks safe — no risky behavior change", tail
+
+
+def _top_findings(changes, findings, contradictions, n=3):
+    """What to look at first: intent mismatches, then invariant alerts, then changes worst-first."""
+    out = []
+    for c in contradictions:                     # `why` already reads "claims X, but does Y `route` @ `loc`"
+        out.append(f'🔴 intent — {_short(c.get("why", ""), 150)}')
+    for f in findings:
+        if f.get("kind") not in ("NEW VIOLATION", "WEAKENING"):
+            continue
+        rows = f.get("rows") or []
+        route, _, where = (rows[0] if rows else ("", "", ""))
+        txt = f'{f.get("sev", CRIT)} {f.get("stmt", "")}'
+        txt += f" — `{route}`" if route else ""
+        txt += f" — verify `{where}`" if where else ""
+        out.append(txt)
+    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    for c in sorted(changes, key=lambda c: order.get(c["sev"], 9)):
+        anchor = _anchor(c)
+        txt = f'{c["sev"]} {c["kind"]} `{c["route"]}` — {_short(c["why"])}'
+        txt += f" — verify `{anchor}`" if anchor else ""
+        txt += f" · shares data with {c['blast']} endpoint(s)" if c.get("blast") else ""
+        out.append(txt)
+    return out[:n]
+
+
 def render(changes, meta):
+    findings = meta.get("findings") or []
+    contradictions = meta.get("contradictions") or []
+    emoji, headline, reason = _verdict(changes, findings, contradictions)
+    L = [f"# Semantic Review — {meta['title']}",
+         f"\n`{meta['base']}` → `{meta['head']}`  |  line diff: {meta['shortstat']}\n",
+         f"### {emoji} {headline}"]
+    if reason:
+        L.append(reason + "\n")
+    tops = _top_findings(changes, findings, contradictions)
+    if tops:
+        L.append("**Review these first**")
+        L += [f"{i}. {t}" for i, t in enumerate(tops, 1)]
+        L.append("")
+    body = _body(changes, meta)
+    if changes and body.strip():
+        L.append("<details>")
+        L.append(f"<summary>Full analysis — {len(changes)} change(s), flows and sections</summary>\n")
+        L.append(body)
+        L.append("</details>")
+    elif body.strip():                               # nothing to collapse — just the footer / any sections
+        L.append(body)
+    return "\n".join(L)
+
+
+def _body(changes, meta):
     L = []
-    L.append(f"# Semantic Review — {meta['title']}")
-    L.append(f"\n`{meta['base']}` → `{meta['head']}`  |  line diff: {meta['shortstat']}\n")
     if meta.get("summary"):
         L.append(f"> **{meta['summary']}**\n")
     if meta.get("intent_section"):
@@ -1228,6 +1315,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
+                findings=findings,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
