@@ -851,10 +851,13 @@ def main(argv=None):
     if not specs:
         specs = ["."]
 
+    # no --policy / LENSCHECK_POLICY: use the settings saved from the dashboard, next to its data
+    local = os.path.join(args.out, "policy.json")
+    pol_src = args.policy or (f"file:{local}" if os.path.exists(local) else None)
     try:
         data = refresh(specs, args.out, name=args.name, backfill_weeks=args.backfill,
                        prs=args.prs, alert_webhook=args.alert_webhook, url=args.url,
-                       policy=args.policy)
+                       policy=pol_src)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2

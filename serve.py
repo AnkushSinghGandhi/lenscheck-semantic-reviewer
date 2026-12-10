@@ -119,7 +119,7 @@ def make_handler(cfg):
         def _access_section(self):
             """The policy's access section, cached for policy_ttl; unreadable fails closed."""
             src = cfg.get("policy")
-            if not src:
+            if not src or _default_missing(cfg):        # nothing saved yet is "no policy", not a broken one
                 return None
             with self._access_lock:
                 now = time.time()
@@ -139,6 +139,9 @@ def make_handler(cfg):
                 return section
 
         def _who(self):
+            if cfg.get("local_owner"):                  # your own machine, no proxy in front: you own it
+                return {"user": "local", "email": None, "groups": [], "roles": ["admin"],
+                        "caps": access_mod.caps(["admin"])}
             ident = access_mod.identity(self.headers, cfg.get("trust_proxy"))
             section = self._access_section()
             m = access_mod.mapping(section, cfg.get("pii_groups") or [],
@@ -337,7 +340,8 @@ def make_handler(cfg):
                     http = cfg.get("policy_http")
                     out = {"source": src or None, "kind": None, "policy": None, "sha": None,
                            "error": None, "can_edit": False, "can_edit_access": False,
-                           "can_accept": False,
+                           "can_accept": False, "roles": who["roles"], "path": None,
+                           "default": bool(cfg.get("policy_default")), "exists": True,
                            "editor": who["email"] or who["user"], "pending": [],
                            "history_url": None, "allowed_orgs": cfg.get("allowed_orgs") or []}
                     if not src:
@@ -352,8 +356,14 @@ def make_handler(cfg):
                         out["error"] = str(e)
                         return self._json(200, out)
                     out["kind"] = s["kind"]
+                    if s["kind"] == "file":
+                        out["path"] = s["path"]
                     try:
-                        pol, sha = policy_mod.load(src, http=http)
+                        if _default_missing(cfg):         # first visit: show the starter, the first Save writes it
+                            out["exists"] = False
+                            pol, sha = policy_mod.starter(), None
+                        else:
+                            pol, sha = policy_mod.load(src, http=http)
                     except Exception as e:
                         out["error"] = str(e)
                     else:
@@ -572,7 +582,8 @@ def make_handler(cfg):
                             return self._json(400, {"errors": org_errs})
                     http = cfg.get("policy_http")
                     try:
-                        cur, _ = policy_mod.load(src, http=http)
+                        # nothing saved yet: an empty current file (a roles section in `new` still needs admin)
+                        cur = {} if _default_missing(cfg) else policy_mod.load(src, http=http)[0]
                     except (policy_mod.PolicyError, ValueError):
                         # with no readable current file there's no roles section to compare against, so a
                         # lead could drop it and reopen everything: only an admin may replace it
@@ -661,6 +672,33 @@ def _restrict_risky(data):
             review["guards"] = []
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def local_owner(host, trust_proxy):
+    """Only this machine can reach the server and no SSO proxy speaks for users, so its user owns it."""
+    return host in LOOPBACK and not trust_proxy
+
+
+def policy_source(env_value, dashboard_dir):
+    """(source, is_default): LENSCHECK_POLICY when set, else `<dashboard dir>/policy.json`."""
+    if env_value:
+        return env_value, False
+    import dashboard as dashboard_mod
+    return f"file:{os.path.join(dashboard_dir or dashboard_mod.default_out(), 'policy.json')}", True
+
+
+def _default_missing(cfg):
+    """The settings are the built-in default file and nothing has been saved there yet."""
+    if not cfg.get("policy_default"):
+        return False
+    try:
+        s = policy_mod.parse_source(cfg.get("policy") or "")
+    except ValueError:
+        return False
+    return s["kind"] == "file" and not os.path.exists(s["path"])
+
+
 def _norm_repo(r):
     return r if (not r or is_url(r)) else os.path.abspath(r)
 
@@ -701,7 +739,6 @@ def main(argv=None, app="full"):
         "dashboard_dir": os.environ.get("LENSCHECK_DASHBOARD_DIR", ""),
         "pii_groups": [s.strip() for s in os.environ.get("LENSCHECK_PII_GROUPS", "").split(",") if s.strip()],
         "trust_proxy": os.environ.get("LENSCHECK_TRUST_PROXY") == "1",
-        "policy": os.environ.get("LENSCHECK_POLICY", ""),
         "admin_groups": [s.strip() for s in os.environ.get("LENSCHECK_ADMIN_GROUPS", "").split(",") if s.strip()],
         "allowed_orgs": [s.strip() for s in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if s.strip()],
         "app": app,
@@ -711,6 +748,9 @@ def main(argv=None, app="full"):
         "demo_dir": args.demo_dir,
         "demos": _load_demos(args.demo_dir),
     }
+    cfg["policy"], cfg["policy_default"] = policy_source(os.environ.get("LENSCHECK_POLICY", ""),
+                                                         cfg["dashboard_dir"])
+    cfg["local_owner"] = local_owner(args.host, cfg["trust_proxy"])
     if app == "dashboard" and args.host not in ("127.0.0.1", "localhost", "::1") \
             and not cfg["token"] and not cfg["trust_proxy"] and not args.insecure:
         print(f"refusing to serve the dashboard on {args.host} with no login: put it behind an SSO "
@@ -722,10 +762,11 @@ def main(argv=None, app="full"):
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
     if app == "dashboard":
         print(f"Lenscheck dashboard → {url}dashboard")
-        if cfg["policy"]:
-            print("roles: from the policy's access section")
+        print(f"settings: {cfg['policy']}" + (" (created on first Save)" if _default_missing(cfg) else ""))
+        if cfg["local_owner"]:
+            print("access: you own this server (127.0.0.1, no proxy) — everything is editable")
         else:
-            print("roles: default (everyone can see and trace; PII per LENSCHECK_PII_GROUPS)")
+            print("access: roles from the settings' access section (or the open default without one)")
     else:
         print(f"Lenscheck  →  {url}")
     print(f"  dashboard: {url}dashboard")

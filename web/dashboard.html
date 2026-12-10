@@ -1529,7 +1529,13 @@ function renderPolicy(){
   function saveLabel(){return P.kind==="github"?"Save as PR":"Save"}
 
   if(pol){
-    sub.textContent=P.kind==="github"?"Saving opens a pull request on the rules file.":"Saving writes the rules file directly.";
+    if(P.kind==="github") sub.textContent="Saving opens a pull request on the rules file.";
+    else if(P.default&&!P.exists) sub.textContent="No settings saved yet — your first Save creates "+String(P.path||"policy.json")+".";
+    else sub.textContent="Saving writes "+String(P.path||"the rules file")+".";
+    if(!P.can_edit){                                  // say why the editors are locked, not just disable them
+      const r=Array.isArray(P.roles)&&P.roles.length?P.roles.join(", "):"none";
+      sub.append(el("br"),"Read-only — your role: "+r+". Changing branch rules needs lead or admin.");
+    }
   }
 
   /* ---- branch rules table ---- */
