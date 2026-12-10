@@ -1837,9 +1837,14 @@ function renderPolicy(){
     }else{
       const mq=$("#monQ")?$("#monQ").value:"";
       const list=MON.filter(slug=>matchQ(mq,slug));
+      const fullRepos=((RAW||D||{}).repos)||[];
+      const hasRepo=slug=>{const low=String(slug).toLowerCase(),repoPart=low.split("/").pop();
+        return fullRepos.some(r=>r&&(String(r.slug||"").toLowerCase()===low
+          ||String(r.name||"").toLowerCase()===low||String(r.name||"").toLowerCase()===repoPart))};
       const ul=el("ul");
       list.forEach(slug=>{
         const li=el("li",null,el("span",null,slug));
+        if(!hasRepo(slug))li.append(" ",el("span",{class:"rmeta"},"not synced yet — the worker clones it on its next run"));
         if(P.can_edit_access)li.append(" ",el("button",{class:"btn",type:"button","aria-label":"Stop monitoring "+slug,onclick:()=>{
           MON=MON.filter(s=>s!==slug);renderPolicy();
         }},"✕"));
@@ -1990,6 +1995,8 @@ function renderSetRepos(){
       :r.invariants?String(r.invariants.confirmed)+" confirmed"
       :"none — run lenscheck invariants";
     const status=r.error?el("span",{class:"bad"},String(r.error))
+      :r.sync&&r.sync.error?el("span",{class:"bad"},"stale — "+String(r.sync.error))
+      :r.sync?el("span",null,"synced "+ago(r.sync.synced_at)+" · "+shortSha(r.sync.commit))
       :(()=>{const parts=[ci.poll_error,r.flows_error,r.prs_error].filter(Boolean);
         return parts.length?el("span",null,parts.join(" · ")):el("span",null,r.dirty?"dirty":"clean")})();
     tb.append(el("tr",null,

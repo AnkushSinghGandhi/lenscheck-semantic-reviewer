@@ -9,13 +9,16 @@ trend snapshots. One repo groups by Django app; 2+ repos group by repo.
     lenscheck dashboard poll [REPO ...] [--repos-file F] [--out DIR] [--fail-on M] [--dry-run]
 """
 import argparse
+import base64
 import datetime
 import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
 import crossrepo
@@ -235,6 +238,134 @@ def github_slug(path):
     url = gitutil.sh("git", "-C", path, "remote", "get-url", "origin")
     m = re.search(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$", url or "")
     return m.group(1) if m else None
+
+
+def _err_tail(res):
+    """The last non-empty stderr line — enough to tell why git refused."""
+    lines = (res.stderr or "").strip().splitlines()
+    return lines[-1] if lines else ""
+
+
+def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, run=subprocess.run):
+    """Clone or update every repo in the settings' `monitor` list; one failure never stops the others.
+
+    Returns `{slug: {"path", "commit", "synced_at", "error"}}` in monitor order (deduped ignoring case)."""
+    base_url = base_url or os.environ.get("LENSCHECK_GIT_BASE") or "https://github.com/"
+    if not base_url.endswith("/"):
+        base_url += "/"
+    if allowed_orgs is None:
+        allowed_orgs = [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if o.strip()]
+    allowed = [o.lower() for o in allowed_orgs]
+    if token is None:
+        token = os.environ.get("GITHUB_TOKEN")
+
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if token:
+        # auth through env config: never in argv, a URL, or .git/config. Basic with x-access-token is what
+        # GitHub's git endpoint accepts for PATs, GITHUB_TOKEN and App tokens alike (same as actions/checkout).
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
+        env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: basic {basic}"
+
+    result, seen = {}, set()
+    for slug in monitor:
+        key = slug.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        entry = {"path": None, "commit": None, "synced_at": None, "error": None}
+        if not policy_mod._SLUG.match(slug):
+            entry["error"] = "must be owner/name"
+            result[slug] = entry
+            continue
+        owner, name = slug.split("/", 1)
+        dest = os.path.join(clone_dir, owner, name)
+        # `acme/..` passes the slug pattern but would clone outside clone_dir — over the dashboard data, say
+        if {owner, name} & {".", ".."} or not os.path.realpath(dest).startswith(
+                os.path.realpath(clone_dir) + os.sep):
+            entry["error"] = "must be owner/name"
+            result[slug] = entry
+            continue
+        if allowed and owner.lower() not in allowed:
+            entry["error"] = f"owner {owner} is not in the allowed orgs ({', '.join(allowed)})"
+            result[slug] = entry
+            continue
+        url = f"{base_url}{slug}.git"
+        entry["path"] = dest
+        entry["synced_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not os.path.isdir(os.path.join(dest, ".git")):
+            r = run(["git", "clone", "-q", "--filter=blob:none", url, dest],
+                    env=env, capture_output=True, text=True)
+            if r.returncode != 0:
+                entry["error"] = "clone failed: " + _err_tail(r)
+        else:
+            f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
+            if f.returncode != 0:
+                entry["error"] = "update failed: " + _err_tail(f)
+            else:
+                rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
+                         env=env, capture_output=True, text=True)
+                if rs.returncode != 0:
+                    rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
+                             env=env, capture_output=True, text=True)
+                if rs.returncode != 0:
+                    entry["error"] = "update failed: " + _err_tail(rs)
+        if os.path.isdir(os.path.join(dest, ".git")):
+            h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
+            entry["commit"] = (h.stdout or "").strip() or None
+        result[slug] = entry
+
+    _write_json(os.path.join(out, "sync.json"), result)
+    return result
+
+
+def monitored_specs(policy_src, clone_dir, out, **sync_kw):
+    """The local clones to analyze and the sync result; empty when the settings name no repos."""
+    pol, _ = policy_mod.load(policy_src)
+    monitor = (pol or {}).get("monitor") or []
+    if not monitor:
+        return [], {}
+    res = sync(monitor, clone_dir, out, **sync_kw)
+    specs = [e["path"] for e in res.values()
+             if e.get("path") and os.path.isdir(os.path.join(e["path"], ".git"))]
+    return specs, res
+
+
+def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900, backfill=12,
+           fail_on="violation", prs=30, alert_webhook=None, url=None, name=None, sleep=time.sleep):
+    """Sync + poll + refresh on a schedule; a failing step is warned about, never fatal."""
+    tick = 0
+    while True:
+        try:
+            specs, sync_res = monitored_specs(policy, clone_dir, out)
+        except Exception as e:
+            print(f"warning: sync failed: {type(e).__name__}: {e}", file=sys.stderr)
+            specs, sync_res = [], {}
+        if not specs:
+            print("no repos in the settings' monitor list — add some in Settings")
+        else:
+            try:
+                poll(specs, out, fail_on=fail_on, policy=policy)
+            except Exception as e:
+                print(f"warning: poll failed: {type(e).__name__}: {e}", file=sys.stderr)
+            if once or tick % max(1, refresh_every // poll_every) == 0:
+                first = not os.path.exists(os.path.join(out, "dashboard.json"))
+                try:
+                    refresh(specs, out, name=name, backfill_weeks=backfill if first else 0, prs=prs,
+                            alert_webhook=alert_webhook, url=url, policy=policy, sync=sync_res)
+                except Exception as e:
+                    print(f"warning: refresh failed: {type(e).__name__}: {e}", file=sys.stderr)
+            if not once:
+                now = datetime.datetime.now(datetime.timezone.utc)
+                tod = now.hour * 3600 + now.minute * 60 + now.second
+                start = 4 * 3600 + 30 * 60
+                if now.weekday() == 0 and start <= tod < start + poll_every:
+                    main(["digest", "--out", out])
+        if once:
+            return 0
+        tick += 1
+        sleep(poll_every)
 
 
 def _gate(slug, sha, fetch):
@@ -603,7 +734,7 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
 
 
 def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
-            alert_webhook=None, url=None, policy=None):
+            alert_webhook=None, url=None, policy=None, sync=None):
     """Analyze the specs and write `dashboard.json` (plus today's snapshot / backfill) atomically."""
     today = today or datetime.date.today()
     names = [os.path.basename(os.path.abspath(p)) for p in specs]
@@ -636,6 +767,26 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
         rec["slug"] = slug
         repos.append(rec)
         ok_eps.append((rec, eps, recs))
+
+    if sync:
+        by_path = {}
+        for entry in sync.values():
+            if entry.get("path"):
+                by_path[os.path.abspath(entry["path"])] = entry
+        for rec in repos:
+            entry = by_path.get(rec["path"])
+            if entry is not None:
+                rec["sync"] = {"commit": entry.get("commit"), "synced_at": entry.get("synced_at"),
+                               "error": entry.get("error")}
+        # every entry with no clone on disk is an error row (e.g. a clone failure) — not an ok repo
+        for slug, entry in sync.items():
+            p = entry.get("path")
+            if p and os.path.isdir(os.path.join(p, ".git")):
+                continue
+            parts = slug.split("/", 1)
+            well_formed = policy_mod._SLUG.match(slug) and not set(parts) & {".", ".."}
+            repos.append({"name": parts[1] if well_formed else slug, "slug": slug, "path": p,
+                          "error": entry.get("error") or "not cloned"})
 
     ok = [r for r in repos if not r.get("error")]
     unit = "repo" if len(ok) >= 2 else "app"
@@ -785,11 +936,13 @@ def main(argv=None):
         return serve_mod.main(argv[1:], app="dashboard") or 0
     ap = argparse.ArgumentParser(prog="lenscheck dashboard",
                                  description="Org-wide roll-up for the dashboard. "
-                                             "Subcommands: refresh | digest | poll | serve (dashboard-only web app).")
+                                             "Subcommands: refresh | digest | poll | sync | worker | serve "
+                                             "(dashboard-only web app).")
     sub = ap.add_subparsers(dest="command", required=True)
     r = sub.add_parser("refresh", help="analyze repos and write dashboard.json")
     r.add_argument("repos", nargs="*", help="local repo paths (default: .)")
     r.add_argument("--repos-file", help="file of repo paths, one per line")
+    r.add_argument("--clone-dir", help="clone/update the settings' monitored repos under this directory")
     r.add_argument("--out", default=default_out(), help="output directory")
     r.add_argument("--name", help="org name (default: a single repo's name, else 'org')")
     r.add_argument("--backfill", type=int, default=0,
@@ -811,14 +964,39 @@ def main(argv=None):
                     help="dashboard URL to link in the digest")
 
     pb = sub.add_parser("poll", help="review new open PR heads and post each review")
-    pb.add_argument("repos", nargs="*", default=["."], help="local repo paths (default: .)")
+    pb.add_argument("repos", nargs="*", default=[], help="local repo paths (default: .)")
     pb.add_argument("--repos-file", help="file of repo paths, one per line")
+    pb.add_argument("--clone-dir", help="clone/update the settings' monitored repos under this directory")
     pb.add_argument("--out", default=default_out(), help="output directory")
     pb.add_argument("--fail-on", choices=["violation", "crit", "none"], default="violation",
                     help="what blocks the PR (default: violation)")
     pb.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
                     help="branch rules source: file:PATH or github:OWNER/REPO/PATH@REF")
     pb.add_argument("--dry-run", action="store_true", help="print instead of posting")
+
+    sy = sub.add_parser("sync", help="clone or update every monitored repo")
+    sy.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
+                    help="rules + monitor source: file:PATH or github:OWNER/REPO/PATH@REF")
+    sy.add_argument("--clone-dir", required=True, help="clone/update the monitored repos under this directory")
+    sy.add_argument("--out", default=default_out(), help="output directory")
+
+    wk = sub.add_parser("worker", help="sync, poll and refresh on a schedule")
+    wk.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
+                    help="rules + monitor source: file:PATH or github:OWNER/REPO/PATH@REF")
+    wk.add_argument("--clone-dir", required=True, help="clone/update the monitored repos under this directory")
+    wk.add_argument("--out", default=default_out(), help="output directory")
+    wk.add_argument("--once", action="store_true", help="run one cycle and exit (cron / k8s CronJob)")
+    wk.add_argument("--poll-every", type=int, default=300, help="seconds between poll cycles")
+    wk.add_argument("--refresh-every", type=int, default=900, help="seconds between full refreshes")
+    wk.add_argument("--backfill", type=int, default=12, help="weeks to backfill on the first run")
+    wk.add_argument("--fail-on", choices=["violation", "crit", "none"], default="violation",
+                    help="what blocks the PR (default: violation)")
+    wk.add_argument("--prs", type=int, default=30, help="recent PRs per repo for the PR feed")
+    wk.add_argument("--alert-webhook", default=os.environ.get("LENSCHECK_ALERT_WEBHOOK"),
+                    help="Slack webhook to post alerts to")
+    wk.add_argument("--url", default=os.environ.get("LENSCHECK_DASHBOARD_URL"),
+                    help="dashboard URL to link in the digest")
+    wk.add_argument("--name", help="org name shown on the dashboard (default: 'org' for many repos)")
 
     args = ap.parse_args(argv)
 
@@ -836,10 +1014,50 @@ def main(argv=None):
             print("[posted to Slack]")
         return 0
 
+    if args.command == "sync":
+        local = os.path.join(args.out, "policy.json")
+        pol_src = args.policy or (f"file:{local}" if os.path.exists(local) else None)
+        pol = {}
+        if pol_src:
+            try:
+                pol, _ = policy_mod.load(pol_src)
+            except Exception as e:
+                print(f"warning: policy {pol_src} unreadable: {type(e).__name__}: {e}", file=sys.stderr)
+        res = sync((pol or {}).get("monitor") or [], args.clone_dir, args.out)
+        bad = 0
+        for slug, entry in res.items():
+            if entry.get("error"):
+                bad += 1
+                print(f"✗ {slug}: {entry['error']}")
+            else:
+                print(f"✓ {slug} {(entry.get('commit') or '')[:7]}")
+        return 1 if bad else 0
+
+    if args.command == "worker":
+        local = os.path.join(args.out, "policy.json")
+        args.policy_resolved = args.policy or (f"file:{local}" if os.path.exists(local) else None)
+        return worker(args.policy_resolved, args.clone_dir, args.out, once=args.once,
+                      poll_every=args.poll_every, refresh_every=args.refresh_every,
+                      backfill=args.backfill, fail_on=args.fail_on, prs=args.prs,
+                      alert_webhook=args.alert_webhook, url=args.url, name=args.name)
+
     if args.command == "poll":
         specs = list(args.repos)
         if args.repos_file:
             specs += digest._read_repo_list(args.repos_file)
+        if args.clone_dir and not args.repos and not args.repos_file:
+            if not args.policy:
+                print("--clone-dir needs settings with a monitor list: --policy SRC or Settings in the dashboard",
+                      file=sys.stderr)
+                return 2
+            try:
+                specs, _ = monitored_specs(args.policy, args.clone_dir, args.out)
+            except Exception as e:
+                print(f"settings unreadable: {type(e).__name__}: {e}", file=sys.stderr)
+                return 2
+            if not specs:
+                print("no repos in the settings' monitor list — add some in Settings", file=sys.stderr)
+                return 1
         if not specs:
             specs = ["."]
         results = poll(specs, args.out, fail_on=args.fail_on, dry=args.dry_run, policy=args.policy)
@@ -854,16 +1072,32 @@ def main(argv=None):
     specs = list(args.repos)
     if args.repos_file:
         specs += digest._read_repo_list(args.repos_file)
-    if not specs:
-        specs = ["."]
 
     # no --policy / LENSCHECK_POLICY: use the settings saved from the dashboard, next to its data
     local = os.path.join(args.out, "policy.json")
     pol_src = args.policy or (f"file:{local}" if os.path.exists(local) else None)
+
+    sync_res = None
+    if args.clone_dir and not args.repos and not args.repos_file:
+        if not pol_src:
+            print("--clone-dir needs settings with a monitor list: --policy SRC or Settings in the dashboard",
+                  file=sys.stderr)
+            return 2
+        try:
+            specs, sync_res = monitored_specs(pol_src, args.clone_dir, args.out)
+        except Exception as e:
+            print(f"settings unreadable: {type(e).__name__}: {e}", file=sys.stderr)
+            return 2
+        if not specs and not sync_res:          # nothing to analyze: keep the last good dashboard.json
+            print("no repos in the settings' monitor list — add some in Settings", file=sys.stderr)
+            return 1
+    elif not specs:
+        specs = ["."]
+
     try:
         data = refresh(specs, args.out, name=args.name, backfill_weeks=args.backfill,
                        prs=args.prs, alert_webhook=args.alert_webhook, url=args.url,
-                       policy=pol_src)
+                       policy=pol_src, sync=sync_res)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2

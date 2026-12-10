@@ -149,7 +149,8 @@ def validate(pol):
         else:
             seen = set()
             for i, slug in enumerate(monitor):
-                if not isinstance(slug, str) or not _SLUG.match(slug):
+                # `.`/`..` parts match the pattern but name a path, not a repo (the worker clones these)
+                if not isinstance(slug, str) or not _SLUG.match(slug) or set(slug.split("/")) & {".", ".."}:
                     errors.append(f"monitor[{i}]: must be owner/name")
                     continue
                 low = slug.lower()

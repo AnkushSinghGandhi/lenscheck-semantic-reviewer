@@ -251,6 +251,8 @@ def test_the_monitored_repo_list_is_checked():
     for monitor, expect in [
         ("acme/shop", "monitor: must be a list of owner/name"),
         (["acme"], "monitor[0]: must be owner/name"),
+        (["acme/.."], "monitor[0]: must be owner/name"),
+        (["../x"], "monitor[0]: must be owner/name"),
         (["acme/shop", "ACME/shop"], "monitor[1]: duplicate repo (names ignore case)"),
         ([f"acme/r{i}" for i in range(201)], "monitor: at most 200 repos"),
     ]:
