@@ -1,50 +1,454 @@
-# ✦ Lenscheck — Semantic PR Review
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/lenscheck-logo-dark.png">
+    <img src="docs/images/lenscheck-logo.png" alt="Lenscheck — semantic reviewer" width="280">
+  </picture>
+</p>
 
-**Git tells you what *lines* changed. Lenscheck tells you what those changes *mean* — and where to look.**
+<h3 align="center">Git tells you what lines changed. Lenscheck tells you what they <em>mean</em>.</h3>
 
-Lenscheck reads a Python web backend (Django first; Flask and FastAPI too) and, for any pull request, branch, or commit, turns a huge
-diff into a short, ranked list of the things that actually matter: new endpoints, new database
-writes, new external calls, data that now leaves the system, and anything that breaks a rule your
-team cares about. It points you at the exact lines to read — and it's honest about what it
-couldn't figure out.
+<p align="center">
+  <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/pypi/v/lenscheck-semantic-reviewer?color=7c6cf0" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/badge/python-3.9%2B-3776ab" alt="Python 3.9+"></a>
+  <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml"><img src="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Elastic%202.0-blue" alt="License: Elastic 2.0"></a>
+</p>
 
-> One line: it makes it impossible for an important change to hide inside a large PR.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#set-it-up-for-your-team-4-steps">Set up for a team</a> ·
+  <a href="#step-2--comment-on-every-pr">GitHub Action</a> ·
+  <a href="#step-4--one-dashboard-for-every-repo">Dashboard</a> ·
+  <a href="#all-commands">Commands</a> ·
+  <a href="blog/lenscheck-complete-guide.md">Complete guide</a>
+</p>
 
-**Free.** No account, no API key, no paid tier, and nothing is uploaded: everything runs on your machine or in your CI.
-**New in 3.6:** `lenscheck dashboard` — every repo you own on one page: risk trend, PII inventory, shared tables, invariants, flow catalog, PR feed and a weekly Slack digest, plus a PR bot for repos without GitHub Actions and branch rules (review only `base_feat`, gate `release/*` harder, skip the rest). Works for a single repo too. [Dashboard guide](DASHBOARD.md). Plus 3.5's `lenscheck flow` (one feature end to end), 3.4's content-cached near-instant re-runs and column-level cross-repo write tracking, 3.3's in-review diff viewer, and 3.2's cross-repo graph. [Cross-repo guide](CROSSREPO.md).
+Lenscheck reviews pull requests on **Python web backends** (Django, Flask, FastAPI). It reads your code
+— it never runs it, uses no AI, and uploads nothing — and turns a big diff into the few things a reviewer
+must check: a new public endpoint, a write without login, personal data leaving the app, a safety check
+that got weaker, or a rule your team has always followed that this PR breaks.
 
-**How accurate is it?** When it names a table it's right (0 invented in a real-world spot check); it doesn't see everything yet. Measured numbers, and exactly what it can and can't see: [COVERAGE.md](COVERAGE.md).
+![A Lenscheck review comment on a pull request](docs/images/readme/pr-comment.png)
 
-**📖 New here? Read [The Complete Guide](blog/lenscheck-complete-guide.md)** — every feature, command,
-flag, and concept explained in plain English, with screenshots.
+<sub>Every screenshot here comes from `acme`, a small demo organisation built for these docs.</sub>
 
-**🏢 Want it on all your repos?** The guide's
-[§10 — Set up Lenscheck for all your repos](blog/lenscheck-complete-guide.md#10-set-up-lenscheck-for-all-your-repos)
-is the step-by-step playbook — one central workflow, observe mode, the moat, and gating — for a
-personal account, a team, or a whole org.
-
-**What Lenscheck finds:** new/changed endpoints & auth · new DB writes · external calls · **PII that
-actually leaves** (traced, not guessed) · **dependency bumps that gain new powers** (network /
-subprocess / native code) · PR **descriptions that contradict the code** · rules your codebase has
-always followed (and the commit that broke one). Outputs to the terminal, a web UI, JSON, HTML,
-**SARIF** (GitHub Security tab), inline PR comments, a triage label, and a Mermaid flow diagram.
+**Free.** No account, no API key, no paid tier. Runs on your laptop or in your CI.
 
 ---
 
-## Install
+## How it works
+
+![How Lenscheck works: it reads your backend, records facts per endpoint, and shows them in a PR comment, a CI gate, a review UI, an org dashboard and SARIF](docs/images/readme/diagram-how.png)
+
+- **It reads, never runs.** Lenscheck parses the source. Nothing executes, so it is safe on any branch.
+- **It is honest.** Every fact is `✓ verified`, `⚠ potential` or `? unknown`. It never says "safe" about
+  something it couldn't trace.
+- **One engine everywhere.** The PR comment, the web UI, the CI gate and the dashboard use the same
+  analysis, so they never disagree.
+
+## What it catches
+
+| Finding | Example from the demo |
+|---|---|
+| 🔴 **A new or opened-up endpoint** | `POST api/refunds/notify` is new and open to anyone (`AllowAny`) |
+| 🔴 **A database write without login** | `POST api/payments/webhook` writes `payments_payment` with no auth |
+| 🔴 **Personal data leaving the app** | `customer.email` is sent to `api.mailgun.net` |
+| 🟡 **A safety check that got weaker** | `if amount <= paid and not refunded` became `if amount <= paid` before a Stripe refund |
+| 🔴 **A broken team rule** | "personal data only leaves from authenticated endpoints" — held for months, broken by this PR |
+| 🔴 **A new destination for data** | the allow-list of external hosts grows by one |
+| 🟠 **A money path** | a change touches an endpoint that charges or refunds |
+| **Tables shared across services** | `shop_order` is written by both `shop` and `billing` |
+| **Risky dependency bumps** | a bumped package gains network, subprocess or native-code powers |
+| **A PR description that contradicts the code** | "refactor, no behaviour change" — but it adds an endpoint |
+
+Severity: 🔴 look first (security, data flow) · 🟠 money path · 🟡 new write or external call · 🟢 read-only or refactor.
+
+---
+
+## Quick start
 
 ```bash
 pip install lenscheck-semantic-reviewer      # gives you the `lenscheck` command
+
+cd your-django-repo
+lenscheck review                             # this branch vs the default branch, in the terminal
+lenscheck serve                              # the same review in your browser → http://127.0.0.1:8765
 ```
 
-Zero third-party dependencies (pure Python standard library). Needs **Python 3.9+**, plus **git**
-and **tar** on the PATH.
+Needs **Python 3.9+**, plus `git` and `tar` on the PATH. No other dependencies.
 
-*From source instead?* `git clone https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer` and use
-`python3 diff_pr.py …` / `python3 serve.py …` / `python3 invariants.py …` — the exact same
-commands as `lenscheck review` / `lenscheck serve` / `lenscheck invariants`.
+`lenscheck serve` shows every finding with its flow graph, the diff, and the exact `file:line` to read:
 
-### Framework support
+![The Lenscheck review UI: invariant alerts, guard changes, the semantic change list and the diff](docs/images/readme/review-ui.png)
+
+---
+
+## Set it up for your team (4 steps)
+
+![Adopt it one step at a time: try locally, comment on every PR, lock in your rules, see every repo](docs/images/readme/diagram-ladder.png)
+
+Each step is useful on its own. A good rhythm: run step 2 for a week, read what it says, then turn on
+the gate in step 3.
+
+### Step 1 — Try it on your machine
+
+```bash
+lenscheck review                                    # current branch vs default branch
+lenscheck review . --base main --head my-feature    # any two branches or commits
+lenscheck review . --commit 9cca6d24                # one commit
+lenscheck review https://github.com/acme/shop --pr 481     # a GitHub PR (GITHUB_TOKEN for private repos)
+lenscheck map . --html map.html                     # every endpoint in the repo, worst first
+```
+
+The repo can be a local path or a GitHub URL (URLs are cloned into `~/.cache/lenscheck` and reused).
+
+<details>
+<summary><b>See the whole-repo map</b> (<code>lenscheck map</code>)</summary>
+
+![lenscheck map: every endpoint grouped by app, worst first, with open/write/PII tags](docs/images/readme/repo-map.png)
+
+</details>
+
+### Step 2 — Comment on every PR
+
+In each repo:
+
+```bash
+lenscheck init                                      # writes .github/workflows/lenscheck.yml
+git add .github/workflows/lenscheck.yml
+git commit -m "add lenscheck review" && git push
+```
+
+That's it. The next PR gets:
+
+- a **sticky comment** (the screenshot at the top): a verdict, the three things to check first, and the
+  full analysis folded underneath. It updates in place on every push;
+- **inline comments** pinned to the exact changed lines;
+- one **triage label**: `lenscheck:🔴security`, `lenscheck:🟠payment`, `lenscheck:🟡new-write` or
+  `lenscheck:🟢safe-refactor`;
+- findings in the **GitHub Security tab** (SARIF).
+
+It never blocks a merge in this mode. The workflow `lenscheck init` writes:
+
+```yaml
+name: Lenscheck Semantic Review
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write     # post the review comment
+  issues: write            # apply the lenscheck:* label
+  security-events: write   # upload SARIF (needs GitHub Advanced Security on private repos)
+jobs:
+  lenscheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+        with:
+          fail_on: none
+```
+
+> **Private repo without GitHub Advanced Security?** Add `upload_sarif: 'false'` under `with:` so the
+> SARIF upload is skipped and the check stays green.
+
+<details>
+<summary><b>All Action inputs</b></summary>
+
+| Input | Default | What it does |
+|---|---|---|
+| `fail_on` | `none` | `none` = comment only · `violation` = fail on a broken confirmed rule · `crit` = fail on any 🔴 |
+| `invariants` | — | path to your confirmed rules file (step 3), e.g. `.lenscheck/invariants.json` |
+| `comment` | `true` | post / update the sticky PR comment |
+| `inline` | `true` | pin each finding to its changed line |
+| `label` | `true` | apply one `lenscheck:*` label |
+| `upload_sarif` | `true` | send findings to the Security tab |
+| `scan_deps` | `true` | look up bumped dependencies on PyPI (off = no network, shown as ⚠) |
+| `policy` | — | branch rules file: `github:OWNER/REPO/PATH@REF` or a path ([branch rules](#branch-rules)) |
+| `policy_token` | `github_token` | token that can read the policy repo |
+| `github_token` | `${{ github.token }}` | for PR data and posting |
+
+`@v3` always points at the latest 3.x release. Pin a full commit SHA if you need fully reproducible builds.
+
+</details>
+
+### Step 3 — Lock in your rules
+
+Your codebase already follows rules nobody wrote down — "every DB write needs a logged-in user", "personal
+data only leaves from authenticated endpoints". Lenscheck finds the ones your git history has kept, and
+fails a PR that breaks one.
+
+```bash
+curl -O https://raw.githubusercontent.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/main/org-baseline.sample.json
+lenscheck invariants . --bootstrap --baseline org-baseline.sample.json --out .lenscheck/invariants.json
+git add .lenscheck && git commit -m "confirm lenscheck rules" && git push
+```
+
+`--bootstrap` confirms the safe rules and **freezes today's exceptions as a baseline**. Old debt is
+grandfathered; only **new** breaks fail. Then point the workflow at the file:
+
+```yaml
+    steps:
+      - uses: actions/checkout@v4                 # so the Action can read your rules file
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+        with:
+          invariants: .lenscheck/invariants.json
+          fail_on: violation                      # block a PR that breaks a confirmed rule
+```
+
+A PR that breaks a rule now fails its check, and the comment opens with the rule, the endpoint and the line:
+
+```
+🔴 NEW VIOLATION — PII read + egress only on authenticated endpoints · CWE-359
+   api/refunds/notify — open (AllowAny) @ refunds/views.py:25
+🔴 WEAKENING — External/PII egress limited to known destinations · CWE-201
+   new destination(s) not among the 1 approved: https://api.mailgun.net/v3/acme/messages
+```
+
+- **A finding you've checked and accept?** Accept it with a reason and an expiry, so it stops failing
+  until that date ([how](RULES.md#accepting-a-finding)).
+- **Want `main` strict and feature branches relaxed?** Use [branch rules](#branch-rules).
+- **Why did a rule break?** `lenscheck invariants . --blame <rule-id>` finds the commit.
+- Every rule and finding is explained in [RULES.md](RULES.md) — what it means, why it matters, how to fix it.
+
+### Step 4 — One dashboard for every repo
+
+![The org dashboard: endpoints, critical and high findings with trend, open writes, PII, worst repos first](docs/images/readme/dashboard-overview.png)
+
+**On your laptop** — point it at local clones:
+
+```bash
+lenscheck dashboard refresh ~/code/shop ~/code/billing ~/code/accounts --name acme --backfill 12
+lenscheck dashboard serve                    # → http://127.0.0.1:8765/dashboard
+```
+
+`--backfill 12` replays 12 weeks of git history, so the trend isn't empty on day one. On your own
+machine you are the admin: **Settings** is editable and saves to `~/.cache/lenscheck/dashboard/policy.json`.
+
+**For the team** — one small server runs two processes:
+
+![Running the dashboard for a team: a worker clones the monitored repos, polls PRs, refreshes and posts a digest; serve shows the page behind your SSO proxy](docs/images/readme/diagram-team.png)
+
+1. **Make a settings file** in a separate repo (say `acme/lenscheck-config`). This one file lists the repos
+   to watch, who can see what, and how strict each branch is:
+
+   ```json
+   {
+     "version": 1,
+     "monitor": ["acme/shop", "acme/billing", "acme/accounts", "acme/insta"],
+     "default": {"runner": "actions", "rules": [{"base": "*", "fail_on": "violation"}]},
+     "repos": {
+       "acme/insta": {"runner": "bot", "rules": [{"base": "*", "fail_on": "none"}]}
+     },
+     "access": {"viewer": ["acme"], "engineer": ["acme:eng"], "security": ["acme:security"],
+                "lead": ["acme:leads"], "admin": ["acme:platform"]}
+   }
+   ```
+
+   Check it with `lenscheck policy validate file:lenscheck-policy.json`.
+
+2. **Start the worker and the page:**
+
+   ```bash
+   export GITHUB_TOKEN=...                       # Contents: read on the monitored repos
+   export LENSCHECK_POLICY=github:acme/lenscheck-config/lenscheck-policy.json@main
+   export LENSCHECK_POLICY_TOKEN=...             # can open PRs on lenscheck-config (Settings saves)
+   export LENSCHECK_DASHBOARD_DIR=/data/dashboard
+
+   lenscheck dashboard worker --clone-dir /data/repos --name acme &   # clone · PR bot · refresh · digest
+   LENSCHECK_TRUST_PROXY=1 lenscheck dashboard serve                  # 127.0.0.1:8765, behind your SSO proxy
+   ```
+
+   The worker clones every repo in `monitor`, re-reads the settings every cycle (adding a repo is just a
+   merged PR), refreshes every 15 minutes, and with `--alert-webhook <slack-url>` posts alerts and a
+   Monday digest to Slack. Prefer cron, a Kubernetes CronJob or a scheduled Action? Run `worker --once`
+   on a schedule, plus `lenscheck dashboard digest --slack <url>` once a week.
+
+3. **Sign-in:** put [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (or your ingress) in front of
+   `serve`. Lenscheck maps the user's groups to five roles — viewer, engineer, security, lead, admin — and
+   trims the data on the server, so a viewer never even receives per-endpoint detail.
+
+Full deployment guide — Kubernetes, cron, scheduled Actions, every env var: **[DASHBOARD.md](DASHBOARD.md)**.
+
+#### A quick tour
+
+| | |
+|---|---|
+| **Pick one repo → see its apps**<br>![Drill into one repo to see its apps](docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](docs/images/readme/dashboard-shared.png) |
+| **PII inventory** — every endpoint that touches personal data, and where it goes<br>![PII inventory](docs/images/readme/dashboard-pii.png) | **Invariants** — each confirmed rule × repo, with accepted findings<br>![Invariants by repo](docs/images/readme/dashboard-inv.png) |
+
+**Settings** — how each repo is reviewed, branch rules, monitored repos, roles and accepted findings,
+all editable from the page (with a `github:` settings file, saving opens a pull request):
+
+![Settings: repositories, branch rules, monitored repos and roles](docs/images/readme/dashboard-settings.png)
+
+#### Branch rules
+
+One rule list per repo decides **who reviews a PR** (the GitHub Action or the server bot) and **how strict
+the gate is**, by the PR's base branch:
+
+```json
+"acme/shop": {"runner": "actions", "rules": [
+  {"base": "main",      "fail_on": "violation"},
+  {"base": "release/*", "fail_on": "crit"},
+  {"base": "*",         "fail_on": "none"}
+]}
+```
+
+Point the Action at it with `policy: github:acme/lenscheck-config/lenscheck-policy.json@main`. Keep the
+file on a protected branch of a separate repo — a PR must never be able to edit its own gate.
+Details: [DASHBOARD.md → Branch rules](DASHBOARD.md#branch-rules).
+
+#### Repos that can't use GitHub Actions
+
+Set `"runner": "bot"` for them. The worker's PR bot reviews each new push, posts the same comment and
+label, and sets a `lenscheck` commit status you can require in branch protection.
+
+---
+
+## Reading a review
+
+![One endpoint through the lens: auth, tables, external calls, PII, blast radius and rules](docs/images/readme/diagram-lens.png)
+
+For every endpoint Lenscheck follows the same edges: **route → handler**, **auth**, **tables read and
+written** (resolved to the real SQL table), **external calls**, **background jobs**, **cache keys**,
+**personal data**, and the **checks guarding each write**. A review is the difference in those facts
+between the base and the head of a PR.
+
+- **Severity:** 🔴 look first · 🟠 money path · 🟡 new write / external call · 🟢 safe or refactor.
+- **Status:** `✓` sure · `⚠` probably (follow the location) · `?` couldn't tell.
+- **"via call":** found one hop from the handler (for example a write inside a service function); the
+  location points at the real line.
+- A rename with no behaviour change shows as a green "refactor, nothing to see" — facts match on the
+  URL route, not on class names.
+
+---
+
+## All commands
+
+| Command | What it does |
+|---|---|
+| `lenscheck review` | review a PR, branch range or commit |
+| `lenscheck serve` | the review in a web UI, with flow graphs |
+| `lenscheck init` | add the GitHub Action to a repo |
+| `lenscheck invariants` | discover, confirm, enforce and blame your codebase's rules |
+| `lenscheck dashboard` | `refresh` · `serve` · `worker` · `sync` · `poll` · `digest` — the org dashboard ([guide](DASHBOARD.md)) |
+| `lenscheck policy` | `validate` / `check` the branch rules file |
+| `lenscheck map` | every endpoint in a repo, grouped by app, worst first |
+| `lenscheck flow` | one feature end to end: ordered steps, conditions and tables ([guide](FLOW.md)) |
+| `lenscheck crossrepo` | tables shared by 2+ repos: who writes, who reads, cross-service calls ([guide](CROSSREPO.md)) |
+| `lenscheck provenance` | table → endpoint map as JSON (facts only, no source — safe to share) |
+| `lenscheck post` | post a review to a GitHub PR: sticky comment, inline comments, label |
+| `lenscheck digest` | open PRs across an org by `lenscheck:*` label, for leadership |
+
+<details>
+<summary><b><code>lenscheck review</code> — every option</b></summary>
+
+```bash
+lenscheck review <repo> --pr 481                    # a GitHub PR
+lenscheck review <repo> --commit 9cca6d24           # one commit vs its parent
+lenscheck review <repo> --merge <merge-sha>         # a merge commit (^1..merge)
+lenscheck review <repo> --base main --head feature  # any two refs
+
+# outputs (Markdown is always written, for CI comments)
+lenscheck review <repo> --pr 481 --out review.md --json review.json --html review.html --sarif review.sarif
+
+# enforce your rules and gate CI
+lenscheck review <repo> --pr 481 --invariants .lenscheck/invariants.json --fail-on violation   # or: crit
+
+# how far the change reaches into other services (shared DB, HTTP calls, Celery tasks)
+lenscheck review ./orders --base main --head feature --crossrepo ../billing ../notifications
+
+# confirm static findings with runtime evidence from lenscheck-contract's record mode
+lenscheck review ./orders --base main --head feature --runtime observed.json
+```
+
+With `--invariants`, the review opens with a 🛡 panel that separates violations this PR **introduced**
+from pre-existing ones, and flags any **weakening** of a rule (such as a new allowed external
+destination). `--crossrepo` adds a 🔗 section listing every endpoint in the other repos that reads data
+the change writes, up to 3 hops ([details](CROSSREPO.md#change-impact)). `--runtime` takes
+[lenscheck-contract](https://github.com/AnkushSinghGandhi/lenscheck-contract)'s observations: it can
+confirm a ⚠ or add what only runtime saw, but never removes a static fact.
+
+Set `GITHUB_TOKEN` for private repos and to avoid GitHub API rate limits.
+
+</details>
+
+<details>
+<summary><b><code>lenscheck serve</code> — the web UI</b></summary>
+
+```bash
+cd /path/to/repo && lenscheck serve      # auto-selects this repo and opens a browser
+lenscheck serve --pr 481                 # open straight into a PR
+lenscheck serve --base A --head B        # or a range, --commit SHA, --merge SHA
+```
+
+Paste a GitHub PR link, pick a PR / branch / commit (each picker has a search box), and get a flow graph
+per change (`route → handler → tables / external / jobs`, PII flagged), a **Where to look** tab, guard
+changes, invariant alerts and the full diff. Tabs for **Repo Map**, **Cross-repo**, **Flow** and
+**Dashboard** sit along the top. Options: `--repo <path-or-url>` · `--port 8765` · `--invariants <file>` ·
+`--host` · `--no-open`.
+
+> `lenscheck serve` listens on all interfaces by default (so it can be deployed). On a shared network
+> use `--host 127.0.0.1`, or set `LENSCHECK_TOKEN`.
+
+</details>
+
+<details>
+<summary><b><code>lenscheck invariants</code> — discover, confirm, blame</b></summary>
+
+```bash
+lenscheck invariants . --snapshots 8          # discover → invariants_report.md + invariants.discovered.json
+lenscheck invariants . --bootstrap --baseline org-baseline.sample.json --out .lenscheck/invariants.json
+lenscheck invariants . --blame <rule-id>      # which commit broke it
+```
+
+Rules are ranked by how long they have held in git history — a rule that held for 800 commits was
+almost certainly on purpose. Example: *"Authenticated access before any DB write"* held at 100% for most
+of the project's history, then dropped to 80% — here are the 4 endpoints that broke it. Seed many repos
+from one shared [`org-baseline.sample.json`](org-baseline.sample.json); auto-confirmed rules are tagged
+`owner: auto-bootstrap` for later human review.
+
+</details>
+
+<details>
+<summary><b><code>lenscheck crossrepo</code>, <code>flow</code>, <code>map</code>, <code>provenance</code>, <code>digest</code></b></summary>
+
+```bash
+lenscheck crossrepo ./orders ./billing --html crossrepo.html       # shared tables + API calls across repos
+lenscheck flow . "user login" --html flow.html                     # one feature end to end
+lenscheck flow . --list                                            # every entrypoint to pick from
+lenscheck map . --risky --html map.html                            # only 🔴/🟠 endpoints
+lenscheck provenance . --out facts.json                            # table → endpoint facts as JSON
+lenscheck digest --org acme --slack "$SLACK_WEBHOOK"               # open PRs by lenscheck:* label
+```
+
+- **crossrepo** groups shared tables worst first: 🔴 **multi-writer** (2+ services write it — they must
+  agree on schema and write logic), 🟡 **producer → consumer**, and read-only. `--schema` adds column-level
+  rules. Guide: [CROSSREPO.md](CROSSREPO.md).
+- **flow** walks one route, task or command step by step, with the tables each step touches and the
+  conditions that branch it. `--explain` adds a plain-language overview written by Claude (needs the
+  Claude Code CLI); everything else is deterministic. Guide: [FLOW.md](FLOW.md).
+- **digest** counts open PRs per `lenscheck:*` label across an org. No re-analysis and no GitHub Advanced
+  Security needed; a tier it couldn't fetch shows `?`, never a fake `0`.
+
+</details>
+
+### Already on SonarQube or code scanning?
+
+Lenscheck adds the layer those tools don't see — which endpoints share a table, auth before write, where
+personal data goes — and shows up inside them:
+
+```bash
+lenscheck review . --sarif lenscheck.sarif
+sonar-scanner -Dsonar.sarifReportPaths=lenscheck.sarif
+```
+
+Security rules carry their CWE and OWASP category (`auth-before-write` → CWE-306 / A07:2021,
+`pii-egress-authed` → CWE-359 / A01:2021, `external-egress-allowlist` → CWE-201 / A01:2021). SonarQube
+can't mark imported issues as false positives, so accept those in Lenscheck instead.
+
+---
+
+## Framework support
 
 | | Django | Flask / FastAPI |
 |---|---|---|
@@ -52,386 +456,62 @@ commands as `lenscheck review` / `lenscheck serve` / `lenscheck invariants`.
 | DB reads / writes | ✓ Django ORM, raw SQL | ✓ SQLAlchemy models (`__tablename__`) |
 | External calls, PII leaving the system | ✓ | ✓ |
 | Background jobs | ✓ Celery tasks, management commands, signal receivers | ✓ Celery tasks |
-| Test depth | most of the suite | focused fixture tests (`tests/test_frameworks.py`) |
 
-Django is the most battle-tested path. Flask and FastAPI share the same engine; if a route or write
-is missed there, please open an issue with a small example.
+Django is the most battle-tested path. If a route or write is missed on Flask or FastAPI, please open an
+issue with a small example.
 
----
+## How accurate is it?
 
-## Commands
+When it names a table it is right (0 invented in a real-world spot check), but it doesn't see everything
+yet. Measured numbers, and exactly what it can and can't see: [COVERAGE.md](COVERAGE.md).
 
-Lenscheck has twelve commands:
+**What it does not see, on purpose:**
 
-| Command | What it does |
-|---------|--------------|
-| `lenscheck review` | semantic diff of a PR / commit / branch range (for the terminal & CI) |
-| `lenscheck flow` | one feature end to end: ordered steps, conditions & tables for a route, command, or task |
-| `lenscheck post` | post a review to a GitHub PR: sticky comment, inline comments, triage label |
-| `lenscheck serve`  | the interactive web UI (graph view), auto-selects your current repo |
-| `lenscheck dashboard` | **new:** every repo on one page — trend, PII, shared tables, flows, PR feed, Slack digest — and a PR bot for repos without Actions |
-| `lenscheck policy` | **new:** branch rules — per repo and PR base branch, who reviews (Action or bot) and how strict the gate is ([guide](DASHBOARD.md#branch-rules)) |
-| `lenscheck invariants` | learn, **confirm**, enforce, and **blame** the rules your codebase follows |
-| `lenscheck digest` | org-wide roll-up: open PRs by `lenscheck:*` label across every repo (for leadership) |
-| `lenscheck crossrepo` | **new:** shared DB tables across 2+ repos: who writes, who reads, cross-service API calls |
-| `lenscheck map` | every endpoint in a repo, grouped by app, worst-first |
-| `lenscheck provenance` | table → endpoint map + data-consistency rules as JSON (facts only, shareable) |
-| `lenscheck init` | add the GitHub Action to a repo in one command |
+- **Logic inside a function** — ordering, off-by-one, a wrong condition. Tests catch those.
+- **Very dynamic Python** — runtime-generated behaviour, string-dispatched tasks. Shown as ⚠ or ?.
+- **Data after it leaves the process** — through a queue or another service, static reading stops.
+- **Field-level data flow inside objects** — a whole `user` passed around is PII *potential*, never proven.
 
-Run `lenscheck review` with **no arguments** inside a repo to review the current branch vs. the default
-branch. Full flag-by-flag reference: **[the Complete Guide](blog/lenscheck-complete-guide.md)**.
+## FAQ
 
-The **repo** can be a **local path** *or* a **GitHub URL** (URLs are cloned into a cache at
-`~/.cache/lenscheck` and reused).
+**Does my code leave my machine?** No. Lenscheck runs locally or in your CI. It calls the GitHub API for
+PR data (`--pr`, the Action, the dashboard's PR feed) and PyPI for dependency bumps
+(`LENSCHECK_SCAN_DEPS=0` turns that off).
 
-### `lenscheck dashboard` — every repo on one page (new in 3.6)
+**Does it use an LLM?** No. The only optional exception is `lenscheck flow --explain`, which asks the
+Claude Code CLI for a written overview.
 
-```bash
-lenscheck dashboard refresh . --backfill 12          # one repo: grouped by app, 12 weeks of trend from git
-lenscheck dashboard refresh ~/code/* --prs 30        # many repos: grouped by repo, with the PR feed
-lenscheck serve                                      # → http://127.0.0.1:8765/dashboard
-```
+**Will it block my team on day one?** No. The Action comments only (`fail_on: none`) until you choose
+`violation` or `crit`, and bootstrapped rules only fail on **new** breaks.
 
-One page for the risk across all your repos (or just one): 🔴/🟠 trend, unauthenticated writes, the PII
-inventory, shared tables, invariants, a flow catalog that opens `lenscheck flow`, a PR feed with
-Lenscheck's verdict, and a weekly Slack digest
-(`lenscheck dashboard digest`). `lenscheck dashboard poll` is a PR bot for repos without GitHub Actions:
-it reviews each new push, comments, labels, and sets a `lenscheck` status you can require. Analysis runs
-ahead of time into one `dashboard.json`, so the page is instant. Per-endpoint PII detail can be limited
-to an SSO group. Details: [DASHBOARD.md](DASHBOARD.md).
-
-### `lenscheck crossrepo` — shared tables across services (new in 3.0)
-
-```bash
-lenscheck crossrepo ./orders ./billing --html crossrepo.html     # 2+ repos, PATH or PATH@BRANCH
-lenscheck crossrepo ./orders ./billing --writes-only --schema schema.json
-lenscheck crossrepo ./orders ./billing --changed ./orders --since main   # only what this change touches
-```
-
-Give it two or more repos that share a database. For every shared table it lists who **writes** and who
-**reads**, down to `route → handler → file:line`, across views **and background jobs** (Celery tasks,
-management commands, signal receivers), grouped worst-first:
-
-- 🔴 **multi-writer**: 2+ services write it → they must agree on schema and write logic
-- 🟡 **producer → consumer**: one writes, the others read → the writer owns the shape
-- **read-only**: a shared lookup, usually safe
-
-It also lists **cross-repo API calls** (service A calls a route service B serves). `--schema` adds a
-column-level rule ("coordinate on unique key (order_id, user_id)"). Results are cached per repo by git
-HEAD. Also in the UI: `lenscheck serve` → **Cross-repo** tab (with a graph and a change-impact trace). Details: [CROSSREPO.md](CROSSREPO.md).
-
-### `lenscheck flow` — one feature, end to end (new in 3.5)
-
-```bash
-lenscheck flow . "user login"          # a route, command, or task — by name
-lenscheck flow . --list                # browse every entrypoint to pick from
-lenscheck flow . "checkout" --html flow.html   # self-contained interactive page
-```
-
-Picks one entrypoint and walks it end to end — the ordered steps, the conditions that branch it, and the
-tables each step reads or writes — as an interactive infographic (click any step to its source). It's the
-single-feature counterpart to `map`'s whole-repo view, and it follows background jobs and cross-repo hops
-too. `--catalog` lists every entrypoint grouped by app; `--explain` adds a written overview. Also in the
-UI: `lenscheck serve` → **Flow** tab. Details: [FLOW.md](FLOW.md).
-
-### `lenscheck map` — every endpoint, worst-first
-
-```bash
-lenscheck map .                      # whole repo, grouped by app
-lenscheck map . --risky --html map.html
-```
-
-### `lenscheck provenance` — table → endpoint map as JSON
-
-```bash
-lenscheck provenance . --out facts.json   # facts only (table/endpoint names, no source) — safe to share
-```
-
-### `lenscheck init` — one-command GitHub Action setup
-
-```bash
-lenscheck init            # writes .github/workflows/lenscheck.yml in advisory mode
-lenscheck init --gate     # block merges on a confirmed-rule violation
-```
-
-### `lenscheck review`
-
-```bash
-# a GitHub Pull Request by number (works on a URL repo)
-lenscheck review https://github.com/owner/repo --pr 481
-
-# a single commit (its diff vs its parent)
-lenscheck review /path/to/repo --commit 9cca6d24
-
-# a merge commit (base = ^1, head = ^2)
-lenscheck review /path/to/repo --merge <merge-sha>
-
-# any two refs — branches or commits
-lenscheck review /path/to/repo --base master --head feature-branch
-lenscheck review /path/to/repo --base 9cca6d24 --head 34e8237b
-```
-
-You get a ranked review — **🔴 security/data-flow · 🟠 money/payment · 🟡 new write/external ·
-🟢 read-only or refactor** — and for each item: *why it matters*, the *flow*, the exact
-*file:line* locations to inspect, and any *unknowns*. A rename with no behavior change shows as a
-green "refactor, nothing to see" — facts are matched on the URL route, not class names, so
-refactors don't create noise.
-
-**Output formats** (Markdown is written by default, for CI comments):
-
-```bash
-lenscheck review <repo> --pr 481 \
-    --out review.md \        # Markdown (used by CI to post a sticky PR comment)
-    --json review.json \     # structured data (for any other UI)
-    --html review.html \     # a self-contained clickable report — open it in a browser
-    --sarif review.sarif     # GitHub code scanning — findings on the changed line + Security tab
-```
-
-**See how far a change reaches into your other services** (shared database, HTTP calls, Celery
-tasks):
-
-```bash
-lenscheck review ./orders --base main --head feature --crossrepo ../billing ../notifications
-```
-
-The review gains a **🔗 Cross-repo impact** section: every endpoint in the other repos that gets the
-changed data (readers of a table the change writes, and whatever they call or dispatch, up to 3 hops),
-depends on a changed route or task, or also writes the same table — each with its file:line and the
-path that connects it. A path through an unverified (`tail`) match is marked ⚠ verify. See
-[CROSSREPO.md](CROSSREPO.md#change-impact).
-
-**Add runtime evidence** from [lenscheck-contract](https://github.com/AnkushSinghGandhi/lenscheck-contract)'s record mode (run your tests with the guard in `record`, save `guard.suggestions()` as JSON):
-
-```bash
-lenscheck review ./orders --base main --head feature --runtime observed.json
-```
-
-On the endpoints the PR changed, runtime confirms a static ⚠ (→ ✓) or adds what only runtime saw (e.g. the host of a call whose URL is built at runtime), in a **🔬 Runtime evidence** section and `runtime` in the JSON. It never removes a static fact: a path your tests didn't run is still kept.
-
-**Enforce your rules & gate CI:**
-
-```bash
-lenscheck review <repo> --pr 481 \
-    --invariants lenscheck-invariants.json \   # confirmed rules to check
-    --fail-on violation                    # exit non-zero on a new violation (or: crit)
-```
-
-With `--invariants`, the review *opens* with a 🛡 panel that separates violations this PR
-**introduced** from pre-existing ones, and flags any **weakening** of a rule (e.g. a new allowed
-external destination) as its own event.
-
-Flags: `--pr` · `--commit` · `--merge` · `--base/--head` · `--out` · `--json` · `--html` ·
-`--sarif` · `--invariants` · `--fail-on {violation,crit}`.
-Set `GITHUB_TOKEN` for private repos / to avoid GitHub API rate limits.
-
-### `lenscheck serve` — the web UI
-
-```bash
-# run it inside a git repo → that repo is auto-selected, browser opens
-cd /path/to/repo
-lenscheck serve
-```
-
-Three ways to open a review in the UI:
-
-- **paste a GitHub PR link** (`https://github.com/owner/repo/pull/123`) and hit **Review PR**;
-- **browse** a repo's PRs (Load PRs → pick one), or type a **PR #**, **commit sha**, or **base +
-  head**;
-- **preload from the command line** — the UI opens straight into it:
-
-```bash
-lenscheck serve --pr 481             # open a PR on load
-lenscheck serve --commit 9cca6d24    # open a commit's diff on load
-lenscheck serve --merge <sha>        # open a merge commit
-lenscheck serve --base A --head B     # open a range
-```
-
-Each change shows an **interactive flow graph** (`route → handler → tables / external services /
-background jobs`, colored by kind, PII flagged) plus a **Where-to-look** tab with exact
-`file:line` locations.
-
-Options: `--repo <path-or-url>` (default: the git repo of the current directory) · `--port 8765`
-· `--invariants <file>` · `--no-open` (don't launch a browser).
-
-### `lenscheck invariants` — discover rules from history
-
-```bash
-lenscheck invariants /path/to/repo --snapshots 8
-```
-
-Ranks properties by how long they've survived in git history (a rule that held for 800 commits
-was almost certainly on purpose). Writes `invariants_report.md` (readable) and
-`invariants.discovered.json` (a corpus with each rule, its history, and current exceptions). Set
-`"confirmed": true` on the ones you want, then pass that file to `lenscheck review --invariants`.
-
-**Turn the moat on across many repos without hand-confirming each** —
-`lenscheck invariants <repo> --bootstrap --baseline org-baseline.json` auto-confirms the safe rules and
-**freezes today's state as a baseline** (a ratchet — only *new* violations fire, existing debt is
-grandfathered). Seed it with a shared org baseline (see
-[`org-baseline.sample.json`](org-baseline.sample.json)) so every repo inherits the same universal
-rules; each repo's own exceptions are filled in automatically. Auto-confirmed rules are tagged
-`owner: auto-bootstrap` for later human review.
-
-> Example finding: **"Authenticated access before any DB write"** held at 100% for most of the
-> project's history, then dropped to 80% — here are the 4 endpoints that broke it, with locations.
-
-### `lenscheck digest` — org-wide roll-up for leadership
-
-```bash
-lenscheck digest --org my-org --slack "$SLACK_WEBHOOK"
-```
-
-Turns per-PR reviews into one number a leader can read. It counts the **open** PRs across a whole
-org that still carry each `lenscheck:*` triage label — no re-analysis, and **no GitHub Advanced
-Security** needed (it reads labels Lenscheck already applied):
-
-```
-🔴  4  security / PII / unauth write
-🟠  9  money path
-🟡 12  new DB write / external
-```
-
-A tier it couldn't fetch shows `?`, never a fake `0`. Needs a `GITHUB_TOKEN` with org read
-access. Add `--repos repos.txt` (one `owner/repo` per line) for an adoption line — how many repos
-have the workflow live and a confirmed invariants file. Run it on a schedule and pipe it to Slack.
-
----
-
-## GitHub Action
-
-Get an automatic semantic review comment (and an optional merge gate) on every PR:
-
-```yaml
-# .github/workflows/lenscheck.yml
-name: Lenscheck
-on: { pull_request: {} }
-permissions:
-  contents: read
-  pull-requests: write        # needed to post the comment
-jobs:
-  lenscheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
-        with:
-          fail_on: violation                 # violation | crit | none (default: none)
-          invariants: lenscheck-invariants.json  # optional: enforce your confirmed rules
-          comment: 'true'                     # post/update a sticky PR comment (default: true)
-```
-
-Inputs: `github_token` (default `${{ github.token }}`), `fail_on`, `invariants`, `comment`,
-`inline`, `label`, `scan_deps`, `upload_sarif` (set `false` on private repos without GitHub
-Advanced Security so the code-scanning upload is skipped and the check stays green). The Action
-installs Lenscheck from its own checkout (so `@v3` always runs the code that tag points to; pin a full commit SHA for fully reproducible builds), reviews the PR, posts a sticky
-comment, and (with `fail_on`) fails the check when the PR introduces a violation. With `inline`
-(default `true`) it also pins each finding as an inline review comment on the exact changed line —
-findings whose location isn't in the PR's diff stay in the sticky comment.
-
-### Rules, CWE and SonarQube
-
-Every finding links to its rule in [RULES.md](RULES.md): what it means, why it matters, how to fix it.
-The security invariants carry their weakness and OWASP category (`auth-before-write` → CWE-306 /
-A07:2021, `pii-egress-authed` → CWE-359 / A01:2021, `external-egress-allowlist` → CWE-201 / A01:2021),
-in the PR comment and as CodeQL-style tags in the SARIF.
-
-Already on SonarQube? Lenscheck adds the layer it doesn't see (which endpoints share a table, auth before
-write, where personal data goes) and shows up inside it:
-
-```bash
-lenscheck review . --sarif lenscheck.sarif        # before the scanner
-sonar-scanner -Dsonar.sarifReportPaths=lenscheck.sarif
-```
-
-SonarQube can't mark imported issues as false positives, so accept those in Lenscheck instead
-([accepting a finding](RULES.md#accepting-a-finding)). Each invariant alert keeps one identity (`inv::<id>::<route>`), so it stays the same
-alert in code scanning when it goes from new to pre-existing.
-
----
-
-## Why this exists
-
-AI writes a lot of code now. A single PR can be 60 files and 18,000 lines. A normal line-diff
-hides the one important change inside thousands of mechanical ones. You don't need to read all of
-it — you need to know **what changed** in behavior, **how it flows**, **where to look**, and
-**whether it broke a promise** ("user data never leaves without auth"). Lenscheck doesn't replace your
-code or ask you to maintain diagrams; it re-reads the real code every time, so its view can't go
-stale.
-
-## What it looks at (the "lens")
-
-For every HTTP endpoint it follows seven **edges**:
-
-| Edge | Question |
-|------|----------|
-| **route → handler** | which URL maps to which view? |
-| **auth** | does it require login/permission? |
-| **db tables** | which tables does it read and write? (resolved to the real SQL table name) |
-| **external calls** | does it call another service (payment, email, …)? |
-| **async** | does it kick off a background job / thread / signal? |
-| **cache** | does it read or invalidate a cache key? |
-| **PII** | does personal data travel toward something that leaves the app? |
-
-**It never pretends to be sure.** Every fact is `✓ verified` / `⚠ potential` (found via a call,
-or destination behind config) / `? unknown` / `n/a`. It will **never** say "no PII leaves here"
-when it just didn't see it — absence is shown as *unknown*, not *safe*.
-
-## The three layers
-
-```
-        WHAT IS                    WHAT SHOULD BE
-     (derived facts)   ── gap ──   (rules you confirmed)
-```
-
-1. **Observation** — read the code, derive the facts (no upkeep).
-2. **Attention** — for a PR, show what changed, how it flows, where to look.
-3. **Intent** — learn the rules your code has always followed, confirm them, enforce them.
-
-The product is the **gap** between what the code does and what you said it should do.
-
-## Reading the output
-
-- **Severity:** 🔴 look first (security/data-flow) · 🟠 money path · 🟡 new write/external · 🟢 safe/refactor.
-- **Status:** ✓ sure · ⚠ probably (follow the location) · ? couldn't tell.
-- **"via call":** the fact was found one hop from the handler (e.g. a write hidden in a service or
-  model method) — still real; the location points at the actual line.
-
-## What it does **not** see (on purpose)
-
-- **Logic inside a function** — ordering, off-by-one, a wrong condition (tests catch those).
-- **Very dynamic Python** — runtime-generated behavior, string-dispatched tasks — shown as ⚠/?.
-- **Cross-process data flow** — once it goes through a queue/another service, static reading stops.
-- **Object-level data flow** — a whole `user` object passed around, a field read deep inside → PII
-  flagged as *potential*, never proven.
+**Where do I learn everything?** [The Complete Guide](blog/lenscheck-complete-guide.md) explains every
+command, flag and concept in plain English.
 
 ## What's in the repo
 
 ```
-diff_pr.py     # lenscheck review — the semantic diff engine (+ enforce + outputs)
-serve.py       # lenscheck serve  — the web UI / API
-invariants.py  # lenscheck invariants — discover rules from git history
-digest.py      # lenscheck digest — org-wide roll-up from lenscheck:* labels (no GHAS needed)
-dashboard.py   # lenscheck dashboard — refresh / digest / poll (the data behind /dashboard)
-crossrepo.py   # lenscheck crossrepo — shared tables + API calls across repos
-map_repo.py    # lenscheck map — whole-repo endpoint map
-provenance.py  # lenscheck provenance — table → endpoint facts as JSON
-schema_dump.py # dump DB unique keys for crossrepo --schema
-enforce.py     # check a PR against confirmed rules
-policy.py      # lenscheck policy — branch rules (who reviews which PRs, how strict); stdlib only
-access.py      # dashboard roles: SSO groups → viewer / engineer / security / lead / admin
-RULES.md       # every finding's rule: what it means, why it matters, how to fix, CWE / OWASP
-deps.py        # dependency capability-delta scan (bumped deps that gain new powers)
-extractor/     # reads code → facts (the 7-edge lens)
-gitutil.py     # git helpers (URL clone/cache, repo detection)
-cli.py         # the `lenscheck` entry point
-web/           # app.html (live UI + graph), dashboard.html, map.html, crossrepo.html, glossary.js, viewer.template.html
-docs/          # the landing site (index, features, compare, contract, docs)
-ci/            # post_review.py (sticky PR comment), reusable workflow
-action.yml     # the published GitHub Action
+diff_pr.py     lenscheck review — the semantic diff engine and its outputs
+guards.py      weakened-guard detection (checks before writes and external calls)
+serve.py       lenscheck serve — the web UI and API
+dashboard.py   lenscheck dashboard — refresh / serve / worker / sync / poll / digest
+policy.py      branch rules, monitored repos, roles (stdlib only, runs before install in the Action)
+access.py      dashboard roles: SSO groups → viewer / engineer / security / lead / admin
+invariants.py  lenscheck invariants — discover rules from git history
+enforce.py     check a PR against confirmed rules
+crossrepo.py   shared tables and API calls across repos
+flow.py        one entrypoint end to end
+map_repo.py    the whole-repo endpoint map
+provenance.py  table → endpoint facts as JSON
+deps.py        dependency capability scan
+digest.py      org-wide roll-up from lenscheck:* labels
+extractor/     reads code → facts
+web/           app.html, dashboard.html, map.html, crossrepo.html
+ci/            post_review.py (sticky comment, inline comments, label)
+action.yml     the published GitHub Action
+RULES.md       every rule: what it means, why it matters, how to fix it, CWE / OWASP
 ```
 
 ## License
 
-[Elastic License 2.0](LICENSE) — free to use, self-host internally, and modify; you may **not**
-resell it or offer it as a hosted service. There is no paid tier.
+[Elastic License 2.0](LICENSE) — free to use, self-host internally, and modify. You may **not** resell it
+or offer it as a hosted service. There is no paid tier.

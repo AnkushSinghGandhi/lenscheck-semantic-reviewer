@@ -1,0 +1,154 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Lenscheck diagrams</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c2230;--line:#30363d;--ink:#e6edf3;--mut:#8b949e;--acc:#a78bfa;--acc2:#7c6cf0;
+  --red:#f85149;--org:#f0883e;--yel:#d29922;--grn:#3fb950;--blu:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+section{display:none;padding:36px 40px;width:1200px}
+section:target{display:block}
+h2{margin:0 0 4px;font-size:22px} .sub{color:var(--mut);margin:0 0 26px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.box h3{margin:0 0 6px;font-size:15px} .box p{margin:0;color:var(--mut);font-size:13.5px}
+.acc{border-color:var(--acc2);box-shadow:0 0 0 1px rgba(124,108,240,.35),0 8px 30px rgba(124,108,240,.15)}
+.row{display:flex;align-items:center;gap:0}
+.arrow{flex:0 0 46px;height:2px;background:var(--line);position:relative;margin:0 4px}
+.arrow:after{content:"";position:absolute;right:-1px;top:-5px;border:6px solid transparent;border-left:8px solid var(--line);border-right:0}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12.5px;color:var(--mut);margin:3px 4px 0 0}
+.tag{display:inline-block;border-radius:6px;padding:0 7px;font-size:12px;font-weight:600}
+.k{color:var(--acc)}
+/* how it works */
+#how .grid{display:grid;grid-template-columns:230px 46px 300px 46px 1fr;align-items:center}
+#how .outs{display:grid;gap:10px}
+#how .outs .box{padding:10px 14px}
+.lenses{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.lenses span{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font-size:12.5px}
+/* ladder */
+#ladder .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;align-items:stretch}
+#ladder .step{display:flex;flex-direction:column} #ladder .step pre{flex:1}
+#ladder .step{border-top:4px solid var(--acc2)}
+#ladder .n{display:inline-flex;width:28px;height:28px;border-radius:50%;background:var(--acc2);color:#fff;font-weight:700;align-items:center;justify-content:center;margin-bottom:8px}
+#ladder pre{margin:10px 0 0;background:#0b0f15;border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre;font-size:12px;color:#c9d1d9}
+#ladder .t{color:var(--mut);font-size:12.5px;margin-top:10px}
+/* team setup */
+#team .grid{display:grid;grid-template-columns:250px 44px 1fr 44px 290px;align-items:stretch}
+#team .gut{display:flex;flex-direction:column;justify-content:space-around;align-items:center;color:var(--acc);font-size:22px;padding-top:24px}
+#team .col{display:grid;gap:12px;align-content:start}
+#team .lbl{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}
+#team .tick{display:grid;grid-template-columns:96px 1fr;gap:6px 10px;font-size:13.5px;margin-top:8px}
+#team .tick b{color:var(--acc);font-weight:600}
+/* lens */
+#lens .wrap{display:grid;grid-template-columns:260px 1fr;gap:28px;align-items:center}
+#lens .edges{display:grid;gap:10px}
+#lens .edge{display:grid;grid-template-columns:150px 1fr auto;align-items:center;gap:12px}
+#lens .edge .q{color:var(--mut);font-size:13px}
+</style></head><body>
+
+<!-- 1. how it works -->
+<section id="how">
+  <h2>How Lenscheck works</h2>
+  <p class="sub">It reads your code like a reviewer would — no running it, no AI guessing — and turns a diff into the few facts that matter.</p>
+  <div class="grid">
+    <div class="box">
+      <h3>📦 Your Python backend</h3>
+      <p>Django · Flask · FastAPI<br>a PR, a branch, a commit — or the whole repo</p>
+    </div>
+    <div class="arrow"></div>
+    <div class="box acc">
+      <h3>🔍 Lenscheck reads it</h3>
+      <p>Parses the source (AST). Never executes it, no LLM, nothing uploaded. For every endpoint it records:</p>
+      <div class="lenses">
+        <span>route → handler</span><span>🔐 auth</span><span>🗄 tables read / written</span><span>🌐 external calls</span>
+        <span>⏱ background jobs</span><span>🧊 cache keys</span><span>🔒 personal data (PII)</span><span>🛡 guards before writes</span>
+      </div>
+    </div>
+    <div class="arrow"></div>
+    <div class="outs">
+      <div class="box"><h3>💬 PR comment</h3><p>verdict + the 3 things to check, with file:line</p></div>
+      <div class="box"><h3>🚦 CI gate</h3><p>fail the check when a confirmed rule breaks</p></div>
+      <div class="box"><h3>🖥 Review UI</h3><p>flow graph, diff, where to look</p></div>
+      <div class="box"><h3>📊 Org dashboard</h3><p>every repo: trend, PII, shared tables</p></div>
+      <div class="box"><h3>🛡 SARIF</h3><p>GitHub Security tab · SonarQube</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. adoption ladder -->
+<section id="ladder" style="width:1300px">
+  <h2>Adopt it one step at a time</h2>
+  <p class="sub">Each step is useful on its own. Most teams stop at step 2 for a week, then turn on the gate.</p>
+  <div class="steps">
+    <div class="box step"><div class="n">1</div><h3>Try it locally</h3><p>Review your current branch in the terminal or the web UI.</p>
+      <pre class="mono">pip install \
+  lenscheck-semantic-reviewer
+lenscheck review
+lenscheck serve</pre><div class="t">⏱ 2 minutes · nothing to configure</div></div>
+    <div class="box step"><div class="n">2</div><h3>Comment on every PR</h3><p>A GitHub Action posts the review as a sticky comment, inline notes and a label. Never blocks.</p>
+      <pre class="mono">lenscheck init
+git add .github && git push</pre><div class="t">⏱ 5 minutes · advisory</div></div>
+    <div class="box step"><div class="n">3</div><h3>Lock in your rules</h3><p>Learn the rules your code already follows, confirm them, and fail PRs that break one.</p>
+      <pre class="mono">lenscheck invariants . --bootstrap
+# fail_on: violation</pre><div class="t">⏱ 15 minutes · only new breaks fail</div></div>
+    <div class="box step"><div class="n">4</div><h3>See every repo</h3><p>One dashboard for the org: risk trend, PII map, shared tables, PR feed, weekly Slack digest.</p>
+      <pre class="mono">lenscheck dashboard worker \
+  --clone-dir /data/repos
+lenscheck dashboard serve</pre><div class="t">⏱ an hour · one small server</div></div>
+  </div>
+</section>
+
+<!-- 3. team setup -->
+<section id="team">
+  <h2>Running the dashboard for a team</h2>
+  <p class="sub">Two processes share one data folder. The settings file decides which repos are watched and who can change what.</p>
+  <div class="grid">
+    <div class="col">
+      <div class="lbl">Source of truth</div>
+      <div class="box"><h3>🐙 GitHub</h3><p>your repos and their open PRs</p></div>
+      <div class="box acc"><h3>📄 lenscheck-policy.json</h3><p>monitored repos · branch rules · roles · accepted findings</p>
+        <div><span class="pill">a file</span><span class="pill">or a repo path — saving opens a PR</span></div></div>
+    </div>
+    <div class="gut"><span>→</span><span>→</span></div>
+    <div class="col">
+      <div class="lbl">On your server (VM · container · k8s · or cron)</div>
+      <div class="box acc"><h3>⚙️ lenscheck dashboard worker</h3>
+        <p>re-reads the settings every cycle, so “add a repo” is just a merged PR</p>
+        <div class="tick">
+          <b>every 5 min</b><span>sync — clone / update each monitored repo</span>
+          <b></b><span>poll — PR bot reviews new pushes on bot repos</span>
+          <b>every 15 min</b><span>refresh — rebuild <span class="mono">dashboard.json</span>, post alerts</span>
+          <b>Monday</b><span>digest — weekly summary to Slack</span>
+        </div></div>
+      <div class="box"><h3>🗂 /data</h3><p><span class="mono">repos/</span> clones · <span class="mono">dashboard/</span> dashboard.json, snapshots, sync.json</p></div>
+      <div class="box acc"><h3>🖥 lenscheck dashboard serve</h3><p>reads <span class="mono">dashboard.json</span> — instant page loads, no analysis on request</p></div>
+    </div>
+    <div class="gut"><span>⇄</span><span>→</span><span>→</span></div>
+    <div class="col">
+      <div class="lbl">People</div>
+      <div class="box"><h3>🔐 SSO proxy</h3><p>oauth2-proxy / your ingress passes the user's groups</p></div>
+      <div class="box"><h3>👥 5 roles</h3><p>viewer · engineer · security · lead · admin<br>groups → roles in the settings file</p></div>
+      <div class="box"><h3>💬 Slack</h3><p>alerts when 🔴 goes up · weekly digest</p></div>
+      <div class="box"><h3>🐙 PR comments</h3><p>from the Action, or the bot for repos without Actions</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. one endpoint through the lens -->
+<section id="lens">
+  <h2>One endpoint, through the lens</h2>
+  <p class="sub">What Lenscheck knows about <span class="mono">POST api/refunds/notify</span> without running anything. Each fact links to its line.</p>
+  <div class="wrap">
+    <div class="box acc"><h3 class="mono">POST api/refunds/notify</h3><p class="mono">refunds/views.py:25<br>RefundNotifyView</p>
+      <div style="margin-top:10px"><span class="tag" style="background:rgba(248,81,73,.15);color:var(--red)">🔴 NEW ENDPOINT</span></div></div>
+    <div class="edges">
+      <div class="box edge"><b>🔐 auth</b><span class="q">who can call it?</span><span class="tag" style="background:rgba(248,81,73,.15);color:var(--red)">open (AllowAny)</span></div>
+      <div class="box edge"><b>🗄 tables</b><span class="q">what does it read and write?</span><span class="mono">reads shop_customer, shop_order</span></div>
+      <div class="box edge"><b>🌐 external</b><span class="q">does data leave the app?</span><span class="mono">POST api.mailgun.net</span></div>
+      <div class="box edge"><b>🔒 PII</b><span class="q">which personal data travels?</span><span class="tag" style="background:rgba(248,81,73,.15);color:var(--red)">customer.email → mailgun</span></div>
+      <div class="box edge"><b>🔗 blast radius</b><span class="q">who else uses that data?</span><span class="mono">2 other endpoints share it</span></div>
+      <div class="box edge"><b>🛡 rules</b><span class="q">does it break a confirmed rule?</span><span class="tag" style="background:rgba(248,81,73,.15);color:var(--red)">PII egress only when authed</span></div>
+    </div>
+  </div>
+  <p class="sub" style="margin:22px 0 0">Every fact is <b style="color:var(--grn)">✓ verified</b>, <b style="color:var(--yel)">⚠ potential</b> or <b style="color:var(--mut)">? unknown</b> — Lenscheck never reports “safe” for something it didn't trace.</p>
+</section>
+</body></html>
