@@ -149,6 +149,45 @@
   .rules code{font:500 12.5px/1.5 var(--mono);color:var(--w-acc);background:none;border:0;padding:0}
   @media(max-width:860px){.rules .row{grid-template-columns:1fr;gap:8px}}
 
+  /* ---- how it compares ---- */
+  .cmp3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:38px}
+  @media(max-width:900px){.cmp3{grid-template-columns:1fr}}
+  .cmp3 .card{display:flex;flex-direction:column;padding:24px}
+  .cmp3 .card:hover{transform:none}
+  .cmp3 .who{font:600 11px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted-2)}
+  .cmp3 h3{margin:10px 0 16px;font-size:1.18rem;line-height:1.25}
+  .cmp3 ul{list-style:none;margin:0;padding:0}
+  .cmp3 li{padding:9px 0 9px 24px;border-top:1px solid var(--line);font-size:14.5px;color:var(--muted);position:relative;line-height:1.45}
+  .cmp3 li::before{position:absolute;left:3px;top:9px;font:700 14px/1.45 var(--mono)}
+  .cmp3 li.plus::before{content:"+";color:var(--low)}
+  .cmp3 li.minus::before{content:"−";color:var(--crit)}
+  .cmp3 li.meh::before{content:"·";color:var(--muted-2)}
+  .cmp3 .us{border:1px solid var(--accent);box-shadow:0 0 0 3px var(--accent-wash),var(--plate-depth)}
+  .cmp3 .us .who{color:var(--accent-ink)}
+  .cmpwrap{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--plate-depth);padding:4px 18px 8px;overflow-x:auto}
+  .cmpwrap .cmp{margin-top:0}
+  .cmpwrap .cmp td:first-child{max-width:420px}
+  .cmpnote{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font:500 12px/1.6 var(--mono);color:var(--muted-2);margin-top:12px}
+  .sonar{margin-top:30px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:center;padding:24px 26px;border:1px dashed var(--line-strong);border-radius:var(--radius)}
+  .sonar h3{font-size:1.2rem}
+  .sonar p{color:var(--muted);font-size:15px;margin-top:8px}
+  .sonar .codeblock{margin-top:0}
+  .sonar .codeblock pre{font-size:12.5px;padding:14px 16px}
+  @media(max-width:860px){.sonar{grid-template-columns:1fr}}
+
+  /* ---- free · source-available · stays in your infra ---- */
+  .promise{display:grid;grid-template-columns:repeat(3,1fr);margin-top:38px;background:var(--well-bg);border:1px solid var(--well-edge);
+    box-shadow:var(--well-depth);border-radius:var(--radius);color:var(--well-ink)}
+  .promise > div{padding:28px 28px 26px;border-right:1px solid var(--well-line)}
+  .promise > div:last-child{border-right:0}
+  .promise .k{font:700 clamp(1.9rem,3.2vw,2.6rem)/1 var(--mono);color:var(--accent);text-shadow:0 0 18px var(--w-glow);letter-spacing:-.02em}
+  .promise h3{color:var(--w-head);margin:16px 0 8px;font-size:1.15rem}
+  .promise p{color:var(--well-dim);font-size:14.5px}
+  .promise p b{color:var(--well-ink)}
+  @media(max-width:860px){.promise{grid-template-columns:1fr}.promise > div{border-right:0;border-bottom:1px solid var(--well-line)}.promise > div:last-child{border-bottom:0}}
+  .fine{font:500 12px/1.7 var(--mono);color:var(--muted-2);margin-top:14px;max-width:96ch}
+  .fine code{font-size:11.5px}
+
   /* ---- evidence ladder ---- */
   .ladder{background:var(--well-bg);border:1px solid var(--well-edge);box-shadow:var(--well-depth);border-radius:var(--radius)}
   .ladder .rung{display:grid;grid-template-columns:36px 120px 1fr;gap:16px;align-items:center;padding:20px 24px;border-bottom:1px solid var(--well-line)}
@@ -204,6 +243,7 @@
   <div class="links">
     <a href="#how">How it works</a>
     <a href="#catches">What it catches</a>
+    <a href="#compare">Compare</a>
     <a href="#setup">Setup</a>
     <a href="#dashboard">Dashboard</a>
     <a href="docs.html">Docs</a>
@@ -228,7 +268,7 @@
         <code>pip install lenscheck-semantic-reviewer</code>
         <button type="button" data-copy="pip install lenscheck-semantic-reviewer">Copy</button>
       </div>
-      <p class="then">then <b>lenscheck review</b> in any repo · no account · no API key · nothing uploaded</p>
+      <p class="then">then <b>lenscheck review</b> in any repo · free · source on GitHub · your code never leaves your machine</p>
       <div class="hero-links">
         <a class="btn dark" href="#setup">Add it to GitHub →</a>
         <a class="btn ghost" href="https://demo.lenscheck.dev/?demo=insta-growth-212">See a live review</a>
@@ -440,6 +480,88 @@
   </div>
 </div></section>
 
+<!-- ============ HOW IT COMPARES ============ -->
+<section id="compare"><div class="wrap">
+  <div class="eyebrow">How it compares</div>
+  <h2>An AI reviewer guesses. A scanner flags lines. Lenscheck diffs behaviour.</h2>
+  <p class="lead">Every tool here is good at its own job. Lenscheck does a narrower one: tell you, reliably, what a pull request changed in what your backend <b>does</b> — without your code leaving your infrastructure.</p>
+  <div class="cmp3">
+    <div class="card">
+      <span class="who">AI reviewers · CodeRabbit, Copilot review</span>
+      <h3>Reads like a teammate — and guesses like one</h3>
+      <ul>
+        <li class="plus">Plain-language comments with context</li>
+        <li class="minus">The same PR can get a different review twice</li>
+        <li class="minus">Can invent a problem, or miss one and stay quiet</li>
+        <li class="minus">Your code goes to the vendor and an LLM provider</li>
+        <li class="minus">Paid per seat or per review</li>
+      </ul>
+    </div>
+    <div class="card">
+      <span class="who">Static scanners · SonarQube</span>
+      <h3>Exact, but it reads lines, not behaviour</h3>
+      <ul>
+        <li class="plus">Deterministic, self-hosted, a huge rule library</li>
+        <li class="minus">Flags rule matches line by line — not what the PR changed</li>
+        <li class="minus">Won't say which endpoint became public or where data now goes</li>
+        <li class="minus">No view across endpoints, or across services sharing a database</li>
+        <li class="minus">Pull-request analysis is in the paid editions</li>
+      </ul>
+    </div>
+    <div class="card us">
+      <span class="who">Lenscheck</span>
+      <h3>Exact like a scanner, aware of behaviour like a reviewer</h3>
+      <ul>
+        <li class="plus">Same PR, same review — and it can't make one up</li>
+        <li class="plus">Shows the behaviour change, each with its <code>file:line</code></li>
+        <li class="plus">Traces personal data and shared tables across endpoints and repos</li>
+        <li class="plus">Learns your repo's rules; fails only new breaks</li>
+        <li class="plus">Free and runs on your machine or your CI</li>
+        <li class="meh">Python backends only, and it doesn't check logic inside a function — keep your tests</li>
+      </ul>
+    </div>
+  </div>
+  <div class="cmpwrap">
+  <table class="cmp">
+    <thead><tr><th></th><th>AI reviewers</th><th>SonarQube</th><th class="col-lenscheck">Lenscheck</th></tr></thead>
+    <tbody>
+      <tr><td>Same PR, same review — every time</td><td class="n">✗</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Can't invent a finding (no LLM)</td><td class="n">✗</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Your code isn't sent to an AI vendor</td><td class="n">✗</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Says what the PR changed in <b>behaviour</b>: an endpoint opened, a new write, a new place data goes</td><td class="p">~</td><td class="n">✗</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Spots a <b>weakened check</b> before a write or an external call</td><td class="p">~</td><td class="n">✗</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Traces personal data to where it leaves the app</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Sees tables shared across endpoints and across repos</td><td class="p">~</td><td class="n">✗</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Learns the rules your git history kept — fails only <b>new</b> breaks</td><td class="n">✗</td><td class="n">✗</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Free, with every feature</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="cmpnote"><span><span class="y">✓</span> yes · <span class="p">~</span> partly, on some plans, or with extra setup · <span class="n">✗</span> no</span><span>Each tool's default PR-review setup, December 2026 · <a href="compare.html">full comparison incl. Semgrep →</a></span></div>
+
+  <div class="sonar">
+    <div>
+      <h3>Already on SonarQube? Keep it.</h3>
+      <p>They see different things: SonarQube checks code quality line by line; Lenscheck checks what changed in behaviour across endpoints. Lenscheck's findings show up inside SonarQube and the GitHub Security tab as SARIF, with their CWE and OWASP tags.</p>
+    </div>
+    <div class="codeblock"><div class="bar"><span class="label">before the scanner, in CI</span><button class="copy" type="button" data-copy="lenscheck review . --sarif lenscheck.sarif&#10;sonar-scanner -Dsonar.sarifReportPaths=lenscheck.sarif">Copy</button></div>
+<pre><span class="tok-cmd">lenscheck</span> review . --sarif lenscheck.sarif
+<span class="tok-cmd">sonar-scanner</span> -Dsonar.sarifReportPaths=lenscheck.sarif</pre></div>
+  </div>
+</div></section>
+
+<!-- ============ FREE · SOURCE-AVAILABLE · YOUR INFRA ============ -->
+<section id="yours"><div class="wrap">
+  <div class="eyebrow">Free and private</div>
+  <h2>Free. Source on GitHub. Your code never leaves your infra.</h2>
+  <div class="promise">
+    <div><div class="k">$0</div><h3>Free, every feature</h3><p>No account, no API key, no paid tier, no seat limit. Reviews, rules, the dashboard and the PR bot — <b>all of it</b>, for every repo.</p></div>
+    <div><div class="k">100%</div><h3>Every line is public</h3><p>Read the code before you run it, self-host it, change it. Source-available under the <b>Elastic License 2.0</b> — the one thing you can't do is resell it as a hosted service.</p></div>
+    <div><div class="k">0 bytes</div><h3>Nothing leaves your infra</h3><p>It runs on your laptop or your own CI runner. <b>No Lenscheck server and no LLM provider</b> ever sees your code — there's nothing to upload it to.</p></div>
+  </div>
+  <p class="fine">The only network calls: the GitHub API for PR data, when you review a PR · PyPI for the names of bumped packages (<code>LENSCHECK_SCAN_DEPS=0</code> turns that off). The one AI feature, <code>lenscheck flow --explain</code>, is opt-in.</p>
+</div></section>
+
 <!-- ============ HONEST ============ -->
 <section id="honest"><div class="wrap">
   <div class="split" style="margin-top:0;align-items:start">
@@ -572,14 +694,14 @@
   <div class="eyebrow">Questions</div>
   <h2>The honest answers.</h2>
   <div class="faq">
-    <details><summary>Does my code leave my machine?</summary><p>No. Lenscheck runs on your laptop or in your CI. It only talks to the GitHub API for PR data (when you review a PR, or use the Action or the dashboard's PR feed) and to PyPI to check bumped dependencies — set <code>LENSCHECK_SCAN_DEPS=0</code> to turn that off.</p></details>
+    <details><summary>Does my code leave my machine — or my company's infra?</summary><p>No. Lenscheck runs on your laptop or in your CI. It only talks to the GitHub API for PR data (when you review a PR, or use the Action or the dashboard's PR feed) and to PyPI to check bumped dependencies — set <code>LENSCHECK_SCAN_DEPS=0</code> to turn that off.</p></details>
     <details><summary>Does it use an LLM? Can it hallucinate?</summary><p>No LLM in the analysis, so there is nothing to hallucinate and no per-token bill. It reads your code with Python's parser and reports facts with their certainty. The one optional exception is <code>lenscheck flow --explain</code>, which asks the Claude Code CLI to write a plain-language overview of a feature.</p></details>
     <details><summary>Will it block my team on day one?</summary><p>No. <code>lenscheck init</code> writes an advisory workflow that only comments. You choose when to gate (<code>fail_on: violation</code> or <code>crit</code>), and bootstrapped rules only fail on new breaks — existing debt is frozen as a baseline.</p></details>
     <details><summary>Won't it be noisy?</summary><p>It is a diff of facts, so it only speaks about what a PR changed. A rename with no behaviour change shows as a green "refactor, nothing to see". Facts match on the URL route, not class names, so refactors don't create noise.</p></details>
     <details><summary>Does it run my code?</summary><p>Never. It reads clean git snapshots in a temp folder and never executes anything or touches your working tree. Safe to point at any branch.</p></details>
     <details><summary>Do I need GitHub Advanced Security?</summary><p>No. Comments, labels, gating, the dashboard and the org digest all work without it. GHAS only powers the optional SARIF upload to the Security tab — set <code>upload_sarif: 'false'</code> on private repos without it.</p></details>
     <details><summary>What doesn't it see?</summary><p>Logic inside a function (off-by-one, wrong conditions — tests catch those), very dynamic Python (shown as ⚠ or ?), data after it leaves the process, and field-level flow inside objects (marked as potential, never proven).</p></details>
-    <details><summary>Is it free?</summary><p>Yes. No account, no API key, no paid tier. It's source-available under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a> — use, self-host and modify it; just don't resell it or offer it as a hosted service.</p></details>
+    <details><summary>Is it free? Is it open source?</summary><p>Free: yes — no account, no API key, no paid tier, every feature. The code is public on GitHub under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a>: read, use, self-host and modify all of it. That makes it <b>source-available</b> rather than OSI open source — the one thing you can't do is resell it or offer it as a hosted service.</p></details>
   </div>
 
   <div class="cta-band">
