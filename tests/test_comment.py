@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from diff_pr import render_comment, _md, _route_label, CRIT, HIGH, MED, LOW
+from diff_pr import render_comment, endpoint_risk, _md, _route_label, CRIT, HIGH, MED, LOW
 from extractor.analyzer import Edge, Endpoint
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -89,6 +89,31 @@ def test_every_new_fact_is_a_plain_line_and_the_egress_rule_names_destinations()
     assert "- New background task: send\\_leads" in c
     assert "- New personal data: email (can leave the app via requests.post)" in c
     assert "settings.ASSIGN\\_URL — called at apps/shop/mock.py:25" in c and "reached by POST /{pk}/" in c
+
+
+def test_a_new_endpoint_says_who_can_call_it():
+    def new(route, auth, **kw):
+        ep = Endpoint(route=route, handler="V", file="apps/a/v.py", line=3, methods=["GET"], **kw)
+        ep.e2_auth = auth
+        return dict(sev=LOW, kind="NEW ENDPOINT", route=route, ep=ep, why="new read-only endpoint",
+                    detail="", locs=[], entry="http")
+    c = render_comment([new("open/", Edge("✓", ["AllowAny"])),
+                        new("authed/", Edge("✓", ["IsAuthenticated"])),
+                        new("unknown/", Edge("?", []))], META, report_url="u")
+    assert "- 🔓 Open to the public: no login needed" in c
+    assert "- 🔒 Login required (IsAuthenticated)" in c
+    assert "- ⚠️ Could not tell whether login is required" in c
+
+
+def test_a_new_read_only_endpoint_is_low_only_when_it_needs_a_login():
+    def ep(auth):
+        e = Endpoint(route="leads/", handler="V", file="apps/a/v.py", line=3, methods=["GET"])
+        e.e1_route_handler, e.e3_db_tables = Edge("✓", []), Edge("✓", ["Lead:read"])
+        e.e4_external, e.e6_pii, e.e2_auth = Edge("✓", []), Edge("✓", []), auth
+        return e
+    assert endpoint_risk(ep(Edge("✓", ["AllowAny"])))[0] == HIGH          # anyone can call it
+    assert endpoint_risk(ep(Edge("✓", ["IsAuthenticated"])))[0] == LOW
+    assert endpoint_risk(ep(Edge("?", [])))[0] == LOW                      # unresolved is not "public"
 
 
 def test_a_guard_shows_only_when_its_line_changed():

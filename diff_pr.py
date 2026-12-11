@@ -336,6 +336,8 @@ def endpoint_risk(ep):
         return CRIT, "new endpoint reads PII and has an egress path"
     if money:
         return HIGH, "new endpoint on a money/payment path"
+    if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
+        return HIGH, "new endpoint is open to the public: no login needed"
     if ext or writes:
         return MED, "new endpoint with a DB write / external call"
     return LOW, "new read-only endpoint"
@@ -853,6 +855,18 @@ def _plain_sub(sub):
     return [str(sub)]
 
 
+def _auth_line(ep):
+    """Who can call a new endpoint, in one plain line."""
+    if _kind(ep) != "http":
+        return "Not reachable over the web (runs in the background)"
+    e = ep.e2_auth
+    if e.status == "?":
+        return "⚠️ Could not tell whether login is required — verify"
+    if is_open(ep):
+        return "🔓 Open to the public: no login needed"
+    return "🔒 Login required" + (f" ({_md(', '.join(e.items))})" if e.items else "")
+
+
 def _dest_line(dest, changes, blob):
     """One approved-list miss: the destination, the line that calls it, and the endpoints that reach it."""
     reach, where = [], ""
@@ -943,9 +957,10 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
             continue
         ep = c.get("ep")
         label = _route_label(c.get("route", ""), getattr(ep, "methods", None) or ())
+        why = c.get("why", "")
         items.append(dict(sev=c.get("sev", MED), title="New endpoint " + label,
-                          detail=_md(_short(c.get("why", ""), 150)), where=_anchor(c),
-                          routes=[label], check=True))
+                          detail="" if "open to the public" in why else _md(_short(why, 150)), where=_anchor(c),
+                          routes=[label], check=True, lines=[_auth_line(ep)] if ep is not None else []))
 
     removed = [c for c in changes if c.get("kind") == "REMOVED ENDPOINT"]
     if removed:
@@ -1017,7 +1032,9 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
 
     whys = " ".join(str(c.get("why", "")) for c in changes).lower()
     categories = []
-    if not re.search(r"\bauth\b", whys):
+    opened = any(c.get("kind") == "NEW ENDPOINT" and c.get("ep") is not None and is_open(c["ep"])
+                 for c in changes)
+    if not re.search(r"\bauth\b", whys) and not opened:     # a new public endpoint is a login-check change
         categories.append("login checks")
     if "pii" not in whys:
         categories.append("personal data leaving the app")
