@@ -11,7 +11,7 @@ import ast
 import re
 
 from diff_pr import CRIT, HIGH, MED, LOW  # noqa: F401  (severity emojis, shared vocabulary)
-from extractor.trace import trace, _iter_all
+from extractor.trace import trace
 
 SENSITIVE = ("write", "external", "async")
 
@@ -70,8 +70,8 @@ def _widened(before, after):
 
 def delta(before, after):
     """Compare the guard chains around one matched sensitive op → findings, worst (removed) first."""
-    nb = [x for x in (_norm(g) for g in before) if x]
-    na = [x for x in (_norm(g) for g in after) if x]
+    nb = list(dict.fromkeys(x for x in (_norm(g) for g in before) if x))    # one finding per guard, not per write
+    na = list(dict.fromkeys(x for x in (_norm(g) for g in after) if x))
     subj_of = {g: _subject(g) for g in na}
     leftover = [g for g in na if g not in nb]
     out = []
@@ -93,19 +93,25 @@ def delta(before, after):
 
 
 def op_guards(ep, index):
-    """{(kind, table): [guard strings]} for one endpoint's sensitive ops — the signature we diff.
+    """{(kind, table, function): {"guards": [...], "loc": "file:line"}} for one endpoint's sensitive ops.
 
-    Keyed by (kind, table) so the same write is matched between base and head even if it moved lines.
+    Guards are local to the function holding the op, so ops are matched per function: a new write in a
+    new helper, or an op the trace budget cut off, is never read as "the check was removed".
     Returns {} when the endpoint can't be traced (never fatal)."""
     try:
         tr = trace(ep, index)
     except Exception:
         return {}
     sig = {}
-    for s in _iter_all(tr.get("steps") or []):
-        if s.get("kind") in SENSITIVE:
-            key = (s["kind"], s.get("table") or s.get("text", ""))
-            sig.setdefault(key, []).extend(s.get("guards") or [])
+
+    def walk(steps, fn):
+        for s in steps:
+            if s.get("kind") in SENSITIVE:
+                rec = sig.setdefault((s["kind"], s.get("table") or s.get("text", ""), fn),
+                                     {"guards": [], "loc": s.get("loc", "")})
+                rec["guards"].extend(s.get("guards") or [])
+            walk(s.get("children") or [], s.get("target") or (s.get("text") if s.get("boundary") else fn))
+    walk(tr.get("steps") or [], "")
     return sig
 
 
@@ -135,15 +141,15 @@ def _message(d, where):
 def compare(route, base_sig, head_sig):
     """Guard findings for one route. Each: route, kind, op, sev, text, before/after, loc."""
     out = []
-    for key, head_guards in head_sig.items():
-        base_guards = base_sig.get(key)
-        if base_guards is None:                          # a brand-new op is a NEW ENDPOINT/CHANGED finding, not this
+    for key, head in head_sig.items():
+        base = base_sig.get(key)
+        if base is None:                                 # a brand-new op is a NEW ENDPOINT/CHANGED finding, not this
             continue
-        kind, table = key
-        for d in delta(base_guards, head_guards):
+        kind, table = key[0], key[1]
+        for d in delta(base["guards"], head["guards"]):
             out.append({"route": route, "kind": d["kind"], "op": f"{kind} {table}",
                         "sev": _SEV[d["kind"]], "text": _message(d, _where(kind, table)),
-                        "before": d["before"], "after": d.get("after")})
+                        "before": d["before"], "after": d.get("after"), "loc": head["loc"]})
     order = {"removed": 0, "widened": 1, "changed": 2}
     out.sort(key=lambda f: order[f["kind"]])
     return out

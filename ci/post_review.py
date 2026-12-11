@@ -21,6 +21,7 @@ Uses `gh api` (present on GitHub runners) with GITHUB_TOKEN.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 from urllib.parse import quote
@@ -75,14 +76,33 @@ def _split_loc(where):
     return path, int(line)
 
 
+def _human_why(why):
+    """Readable why text: drop :read/:write suffixes and code marks, capitalise the first letter."""
+    s = re.sub(r":(read|write)\b", "", why or "").replace("`", "")
+    return s[:1].upper() + s[1:] if s else s
+
+
+def _route_label(route):
+    s = re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", route or "")
+    if not s.startswith("/") and not re.match(r"^[a-z]+:", s):
+        s = "/" + s
+    return s
+
+
+def _worst_sev(sevs):
+    known = [s for s in sevs if s in _SEV_ORDER]
+    return min(known, key=_SEV_ORDER.index) if known else ""
+
+
 def build_inline_comments(review):
-    """(comments, n_unanchored): at most one anchored comment per change.
+    """(comments, n_unanchored): one anchored comment per changed line, at most five.
 
     A change is anchored to the first of its `investigate` locations that falls on a changed
     line — preferring a specific fact line (a write/external/PII) over the handler definition.
+    Changes anchored to the same line are merged; each distinct why becomes one plain text line.
     Changes with no in-diff location are counted as unanchored and left to the sticky comment."""
     changed = {p: set(v) for p, v in (review.get("changed_lines") or {}).items()}
-    comments, unanchored = [], 0
+    groups, unanchored = {}, 0
     for c in review.get("changes", []):
         hits = []
         for i, inv in enumerate(c.get("investigate", [])):
@@ -94,10 +114,38 @@ def build_inline_comments(review):
             continue
         facts = [h for h in hits if h[0] >= 1]          # index 0 is the handler def; >=1 is a fact
         _, (path, line), fact = (facts or hits)[0]
-        head = f"{c.get('sev', '')} **{c.get('kind', '')}** — {c.get('why', '')}".strip()
-        body = f"{MARKER}\n{head}" + (f"\n\n`{fact}`" if fact else "")
-        comments.append({"path": path, "line": line, "side": "RIGHT", "body": body})
-    return comments, unanchored
+        by_why = groups.setdefault((path, line), {})
+        entry = by_why.setdefault(c.get("why", ""),
+                                  {"sev": c.get("sev", ""), "routes": []})
+        entry["routes"].append(_route_label(c.get("route", "")))
+        entry["sev"] = _worst_sev([entry["sev"], c.get("sev", "")]) or entry["sev"]
+
+    comments = []
+    for (path, line), by_why in groups.items():
+        lines, sevs = [], []
+        for why, entry in by_why.items():
+            n = len(entry["routes"])
+            human = _human_why(why)
+            if n > 1:
+                text = (f"{entry['sev']} {human} — reached from {n} endpoints: "
+                        f"{', '.join(entry['routes'][:3])}")
+                if n > 3:
+                    text += f" +{n - 3} more"
+            else:
+                text = f"{entry['sev']} {human} — on {entry['routes'][0]}"
+            lines.append(text)
+            sevs.append(entry["sev"])
+        comments.append({"path": path, "line": line, "side": "RIGHT",
+                         "body": MARKER + "\n" + "\n".join(lines),
+                         "_sev": _worst_sev(sevs)})
+
+    comments.sort(key=lambda c: _SEV_ORDER.index(c["_sev"]) if c["_sev"] in _SEV_ORDER
+                  else len(_SEV_ORDER))
+    n_dropped = max(0, len(comments) - 5)
+    comments = comments[:5]
+    for c in comments:
+        c.pop("_sev", None)
+    return comments, unanchored + n_dropped
 
 
 def post_inline(repo, pr, review, dry):
