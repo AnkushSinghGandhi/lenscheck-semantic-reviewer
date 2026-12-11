@@ -26,6 +26,7 @@ from extractor.analyzer import RepoIndex        # noqa: E402
 from gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
 import enforce as enforce_mod                  # noqa: E402
+from invariants import ext_dests               # noqa: E402
 import deps as deps_mod                        # noqa: E402
 import xrepo_graph                             # noqa: E402
 import runtime_merge                           # noqa: E402
@@ -830,6 +831,45 @@ def _routes_text(routes):
     return shown
 
 
+def _plain_sub(sub):
+    """One raw 'new external call: requests.post -> settings.X' fact as plain-language lines, one per
+    thing (so nothing hides behind '+2 more'). Unknown shapes pass through unchanged."""
+    head, _, rest = str(sub).partition(": ")
+    items = [i.strip() for i in rest.split(", ") if i.strip()]
+    if head == "new external call" and items:
+        out = []
+        for i in items:
+            fn, _, dest = i.partition(" -> ")
+            verb = fn.rsplit(".", 1)[-1].upper()
+            out.append(f"New external call: {verb} request to {dest}" if dest and verb in
+                       ("GET", "POST", "PUT", "PATCH", "DELETE") else f"New external call: {i}")
+        return out
+    if head == "new async dispatch" and items:
+        return [f"New background task: {i.partition(' -> ')[2] or i}" for i in items]
+    if head == "new PII signal" and items:
+        fields = sorted({re.split(r"\s*(?:→|->)\s*", i)[0] for i in items})
+        out = sorted({re.split(r"\s*(?:→|->)\s*", i)[1] for i in items if re.search(r"→|->", i)})
+        return [f"New personal data: {', '.join(fields)}" + (f" (can leave the app via {', '.join(out)})" if out else "")]
+    return [str(sub)]
+
+
+def _dest_line(dest, changes, blob):
+    """One approved-list miss: the destination, the line that calls it, and the endpoints that reach it."""
+    reach, where = [], ""
+    for c in changes:
+        ep = c.get("ep")
+        if ep is None or dest not in ext_dests(ep):
+            continue
+        reach.append(_route_label(c.get("route", ""), getattr(ep, "methods", None) or ()))
+        for loc in ([] if where else c.get("locs") or []):
+            what, _, w = loc.partition(" @ ")
+            if dest in what and w:
+                where = w
+                break
+    line = _md(dest) + (f" — called at {_link(where, blob)}" if where else "")
+    return line + (f" · reached by {_routes_text(reach)}" if reach else "")
+
+
 def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
     """A short triage note for the PR: verdict, at most five things to check, what else changed,
     and a link to the full report (or the report folded below when there is no link)."""
@@ -850,9 +890,13 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     for f in alerts:
         rows = f.get("rows") or []
         where = rows[0][2] if rows and len(rows[0]) > 2 else ""
-        items.append(dict(sev=f.get("sev", CRIT), title=_md(f.get("stmt", "")), detail="",
-                          where=where, routes=[_route_label(r[0]) for r in rows if r],
-                          check=True))
+        item = dict(sev=f.get("sev", CRIT), title=_md(f.get("stmt", "")), detail="",
+                    where=where, routes=[_route_label(r[0]) for r in rows if r], check=True)
+        if f.get("dests"):      # allowlist rule: name every new destination, where it is called, who reaches it
+            item["detail"] = ("This PR calls outside addresses that are not on the approved list. "
+                              "Approve them in the team rules file, or remove the call:")
+            item["lines"] = [_dest_line(d, changes, blob) for d in f["dests"]]
+        items.append(item)
 
     if changed_lines is not None:
         grouped = {}
@@ -880,9 +924,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     for (sub, anchor), group in changed_groups.items():
         first = group[0]
         why = first.get("why", "")
-        label = _human(sub[0])
-        if len(sub) > 1:
-            label += f" (+{len(sub) - 1} more)"
+        lines = [_human(p) for s in sub for p in _plain_sub(s)]
+        label = lines[0]
         if len(group) > 1:
             label += f" on {len(group)} endpoints"
         check = (first.get("sev") in (CRIT, HIGH)
@@ -893,7 +936,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
             methods = getattr(ep, "methods", None) or ()
             routes.append(_route_label(c.get("route", ""), methods))
         items.append(dict(sev=first.get("sev", MED), title=label, detail="", where=anchor,
-                          routes=routes, check=check))
+                          routes=routes, check=check, lines=lines[1:]))
 
     for c in changes:
         if c.get("kind") != "NEW ENDPOINT":
@@ -925,6 +968,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     if alerts:
         n = len(alerts)
         headline = f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
+        if n == 1:
+            headline += f": {_md(alerts[0].get('stmt', ''))}"
     elif check_items:
         n = len(check_items)
         worst = min((i["sev"] for i in check_items), key=lambda s: order.get(s, 9))
@@ -949,6 +994,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
             L.append(f"{i}. {it['sev']} **{it['title']}**")
             if it["detail"]:
                 L.append(f"   {it['detail']}")
+            for extra in it.get("lines") or []:
+                L.append(f"   - {extra}")
             parts = [p for p in [_link(it["where"], blob), _routes_text(it["routes"])] if p]
             if parts:
                 L.append("   " + " · ".join(parts))

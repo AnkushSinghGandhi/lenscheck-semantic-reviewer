@@ -5,7 +5,7 @@ import re
 import sys
 
 from diff_pr import render_comment, _md, _route_label, CRIT, HIGH, MED, LOW
-from extractor.analyzer import Endpoint
+from extractor.analyzer import Edge, Endpoint
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 META = dict(title="PR #7: touch campaigns", shortstat=" 3 files changed, 20 insertions(+)",
@@ -72,6 +72,23 @@ def test_only_rules_this_pr_breaks_are_shown():
     assert "PII only from logged-in endpoints" in c
     nothing = [ln for ln in c.splitlines() if ln.startswith("**Nothing new on:**")]
     assert not nothing or "team rules" not in nothing[0]
+
+
+def test_every_new_fact_is_a_plain_line_and_the_egress_rule_names_destinations():
+    sub = ["new external call: requests.post -> settings.ASSIGN_URL",
+           "new async dispatch: celery.delay -> send_leads",
+           "new PII signal: email, email → requests.post"]
+    ch = _changed("<int:pk>/", sub, "requests.post -> settings.ASSIGN_URL @ apps/shop/mock.py:25", sev=HIGH)
+    ch["ep"].e4_external = Edge("⚠", ["requests.post -> settings.ASSIGN_URL"])
+    meta = dict(META, findings=[{"kind": "WEAKENING", "sev": CRIT, "dests": ["settings.ASSIGN_URL"],
+                                 "stmt": "External/PII egress limited to known destinations", "locs": []}])
+    c = render_comment([ch], meta, report_url="u")
+    assert c.startswith("### Lenscheck · 🔴 Breaks 1 team rule: External/PII egress limited to known destinations")
+    assert "+1 more" not in c and "more)" not in c                      # nothing hides behind a count
+    assert "New external call: POST request to settings.ASSIGN\\_URL" in c
+    assert "- New background task: send\\_leads" in c
+    assert "- New personal data: email (can leave the app via requests.post)" in c
+    assert "settings.ASSIGN\\_URL — called at apps/shop/mock.py:25" in c and "reached by POST /{pk}/" in c
 
 
 def test_a_guard_shows_only_when_its_line_changed():
