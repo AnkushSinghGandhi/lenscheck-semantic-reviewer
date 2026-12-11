@@ -247,11 +247,30 @@ def is_open(ep):
     return ep.e2_auth.status == "?" or any(_open_item(x) for x in ep.e2_auth.items)
 
 
-def index(eps):
-    d = {}
-    for e in eps:
-        d.setdefault(e.route, e)   # first handler on a route wins
-    return d
+def pair_endpoints(base_eps, head_eps):
+    """Match each base endpoint to its head version → (pairs, added, removed).
+
+    A route alone isn't an identity: two apps can both route `<int:pk>/publish/`. Match on
+    route+file+handler first, then route+handler (file moved), then route alone when it's 1:1
+    (handler renamed)."""
+    pairs, left_b, left_h = [], list(base_eps), list(head_eps)
+    keys = (lambda e: (e.route, e.file, e.handler), lambda e: (e.route, e.handler), lambda e: e.route)
+    for i, key in enumerate(keys):
+        bk, hk = {}, {}
+        for e in left_b:
+            bk.setdefault(key(e), []).append(e)
+        for e in left_h:
+            hk.setdefault(key(e), []).append(e)
+        for k, bs in bk.items():
+            hs = hk.get(k, [])
+            if i == 0:
+                pairs += list(zip(bs, hs))           # the same view registered twice is still itself
+            elif len(bs) == 1 and len(hs) == 1:      # looser keys pair only when it's unambiguous
+                pairs.append((bs[0], hs[0]))
+        done_b, done_h = {id(b) for b, _ in pairs}, {id(h) for _, h in pairs}
+        left_b = [e for e in left_b if id(e) not in done_b]
+        left_h = [e for e in left_h if id(e) not in done_h]
+    return pairs, left_h, left_b
 
 
 def flow(ep):
@@ -368,28 +387,26 @@ def task_enqueues(eps):
 
 
 def diff(base_eps, head_eps):
-    base, head = index(base_eps), index(head_eps)
+    pairs, added, removed = pair_endpoints(base_eps, head_eps)
     changes = []
 
     # added / removed endpoints
-    for route, ep in head.items():
-        if route not in base:
-            sev, why = endpoint_risk(ep)
-            risky = (locs_for(ep, "e4_external", items(ep, "e4_external"))
-                     + locs_for(ep, "e6_pii", items(ep, "e6_pii"))
-                     + [x for x in (ep.e3_db_tables.items or []) if ":write" in norm(x)])
-            changes.append(dict(sev=sev, kind="NEW ENDPOINT", route=route, ep=ep, why=why,
-                                detail=f"auth: {auth_str(ep)}", locs=risky, entry=_kind(ep)))
-    for route, ep in base.items():
-        if route not in head:
-            gone = ("endpoint no longer routed" if _kind(ep) == "http"
-                    else f"{_NOUN.get(_kind(ep), _kind(ep))} no longer defined")
-            changes.append(dict(sev=MED, kind="REMOVED ENDPOINT", route=route, ep=ep,
-                                why=gone, detail=f"was: {ep.handler}", entry=_kind(ep)))
+    for ep in added:
+        sev, why = endpoint_risk(ep)
+        risky = (locs_for(ep, "e4_external", items(ep, "e4_external"))
+                 + locs_for(ep, "e6_pii", items(ep, "e6_pii"))
+                 + [x for x in (ep.e3_db_tables.items or []) if ":write" in norm(x)])
+        changes.append(dict(sev=sev, kind="NEW ENDPOINT", route=ep.route, ep=ep, why=why,
+                            detail=f"auth: {auth_str(ep)}", locs=risky, entry=_kind(ep)))
+    for ep in removed:
+        gone = ("endpoint no longer routed" if _kind(ep) == "http"
+                else f"{_NOUN.get(_kind(ep), _kind(ep))} no longer defined")
+        changes.append(dict(sev=MED, kind="REMOVED ENDPOINT", route=ep.route, ep=ep,
+                            why=gone, detail=f"was: {ep.handler}", entry=_kind(ep)))
 
     # changed endpoints
-    for route in set(base) & set(head):
-        b, h = base[route], head[route]
+    for b, h in pairs:
+        route = h.route
         sub, locs = [], []
         # auth change
         if auth_str(b) != auth_str(h):
@@ -754,6 +771,232 @@ def _top_findings(changes, findings, contradictions, guards=(), n=3):
         txt += f" · shares data with {c['blast']} endpoint(s)" if c.get("blast") else ""
         out.append(txt)
     return out[:n]
+
+
+def _md(text):
+    """Plain text safe for GitHub markdown: no code marks, escaped markdown and angle brackets."""
+    out = []
+    for ch in str(text or ""):
+        if ch == "`":
+            continue
+        if ch in "\\*_[]|~":
+            out.append("\\" + ch)
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _route_label(route, methods=()):
+    s = re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", str(route or ""))
+    if not s.startswith("/") and not re.match(r"^[a-z]+:", s):
+        s = "/" + s
+    if methods:
+        s = ",".join(methods) + " " + s
+    return _md(s)
+
+
+def _link(where, blob=None):
+    where = str(where or "")
+    if not where:
+        return ""
+    path, sep, line = where.rpartition(":")
+    if sep and line.isdigit():
+        text = "/".join(path.split("/")[-3:]) + ":" + line
+        text_md = _md(text)
+        if blob:
+            return f"[{text_md}]({blob}{path}#L{line})"
+        return text_md
+    return _md("/".join(where.split("/")[-3:]))
+
+
+def _human(s):
+    return _upper_first(_md(re.sub(r":(read|write)\b", "", str(s or ""))))
+
+
+def _upper_first(s):
+    return s[:1].upper() + s[1:] if s else s
+
+
+def _routes_text(routes):
+    if not routes:
+        return ""
+    shown = ", ".join(routes[:4])
+    if len(routes) > 4:
+        shown += f" +{len(routes) - 4} more"
+    return shown
+
+
+def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
+    """A short triage note for the PR: verdict, at most five things to check, what else changed,
+    and a link to the full report (or the report folded below when there is no link)."""
+    findings = meta.get("findings") or []
+    contradictions = meta.get("contradictions") or []
+    guards = meta.get("guards") or []
+    title = meta.get("title") or ""
+    shortstat = meta.get("shortstat") or ""
+    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    alerts = [f for f in findings if f.get("kind") in ("NEW VIOLATION", "WEAKENING")]
+    items = []
+
+    for c in contradictions:
+        items.append(dict(sev=CRIT, title="Intent mismatch",
+                          detail=_md(_short(c.get("why", ""), 150)), where="",
+                          routes=[], check=True))
+
+    for f in alerts:
+        rows = f.get("rows") or []
+        where = rows[0][2] if rows and len(rows[0]) > 2 else ""
+        items.append(dict(sev=f.get("sev", CRIT), title=_md(f.get("stmt", "")), detail="",
+                          where=where, routes=[_route_label(r[0]) for r in rows if r],
+                          check=True))
+
+    if changed_lines is not None:
+        grouped = {}
+        for g in guards:
+            loc = g.get("loc") or ""
+            path, sep, line = loc.rpartition(":")
+            if not sep or not line.isdigit():
+                continue
+            if int(line) not in changed_lines.get(path, ()):
+                continue
+            key = (g.get("text", ""), loc)
+            entry = grouped.setdefault(key, dict(sev=g.get("sev", MED), title="", detail="",
+                                                 where=loc, routes=[], check=True))
+            entry["routes"].append(_route_label(g.get("route", "")))
+        for (text, loc), entry in grouped.items():
+            entry["title"] = _upper_first(_md(text))
+            items.append(entry)
+
+    changed_groups = {}
+    for c in changes:
+        if c.get("kind") != "CHANGED":
+            continue
+        sub = tuple(c.get("sub") or [c.get("why", "")])
+        changed_groups.setdefault((sub, _anchor(c)), []).append(c)
+    for (sub, anchor), group in changed_groups.items():
+        first = group[0]
+        why = first.get("why", "")
+        label = _human(sub[0])
+        if len(sub) > 1:
+            label += f" (+{len(sub) - 1} more)"
+        if len(group) > 1:
+            label += f" on {len(group)} endpoints"
+        check = (first.get("sev") in (CRIT, HIGH)
+                 or re.search(r"\b(write|external|pii|auth|async)\b", why.lower()) is not None)
+        routes = []
+        for c in group:
+            ep = c.get("ep")
+            methods = getattr(ep, "methods", None) or ()
+            routes.append(_route_label(c.get("route", ""), methods))
+        items.append(dict(sev=first.get("sev", MED), title=label, detail="", where=anchor,
+                          routes=routes, check=check))
+
+    for c in changes:
+        if c.get("kind") != "NEW ENDPOINT":
+            continue
+        ep = c.get("ep")
+        label = _route_label(c.get("route", ""), getattr(ep, "methods", None) or ())
+        items.append(dict(sev=c.get("sev", MED), title="New endpoint " + label,
+                          detail=_md(_short(c.get("why", ""), 150)), where=_anchor(c),
+                          routes=[label], check=True))
+
+    removed = [c for c in changes if c.get("kind") == "REMOVED ENDPOINT"]
+    if removed:
+        routes = []
+        for c in removed:
+            ep = c.get("ep")
+            routes.append(_route_label(c.get("route", ""), getattr(ep, "methods", None) or ()))
+        items.append(dict(sev=MED, title=f"{len(removed)} endpoint(s) removed", detail="",
+                          where="", routes=routes, check=False))
+
+    refactors = [c for c in changes if c.get("kind") == "REFACTOR"]
+    if refactors:
+        items.append(dict(sev=LOW, title=f"{len(refactors)} handler(s) renamed, behaviour unchanged",
+                          detail="", where="", routes=[], check=False))
+
+    items.sort(key=lambda i: (0 if i["check"] else 1, order.get(i["sev"], 9), -len(i["routes"])))
+    check_items = [i for i in items if i["check"]]
+    other_items = [i for i in items if not i["check"]]
+
+    if alerts:
+        n = len(alerts)
+        headline = f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
+    elif check_items:
+        n = len(check_items)
+        worst = min((i["sev"] for i in check_items), key=lambda s: order.get(s, 9))
+        headline = f"{worst} {n} thing" + ("s" if n != 1 else "") + " to check"
+        if worst != CRIT:
+            headline += " · no security findings"
+    elif other_items:
+        n = len(other_items)
+        headline = f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
+    else:
+        headline = "🟢 No behavior change"
+
+    L = [f"### Lenscheck · {headline}"]
+    subline = " · ".join(p for p in [_md(title), _md(shortstat.strip())] if p)
+    if subline:
+        L.append(subline)
+    L.append("")
+
+    if check_items:
+        L.append("**Check these**")
+        for i, it in enumerate(check_items[:5], 1):
+            L.append(f"{i}. {it['sev']} **{it['title']}**")
+            if it["detail"]:
+                L.append(f"   {it['detail']}")
+            parts = [p for p in [_link(it["where"], blob), _routes_text(it["routes"])] if p]
+            if parts:
+                L.append("   " + " · ".join(parts))
+        if len(check_items) > 5:
+            L.append(f"+{len(check_items) - 5} more to check in the full report")
+        L.append("")
+
+    if other_items:
+        L.append("**Also changed**")
+        for it in other_items[:5]:
+            line = f"- {it['sev']} {it['title']}"
+            link = _link(it["where"], blob)
+            if link:
+                line += f" — {link}"
+            L.append(line)
+        if len(other_items) > 5:
+            L.append(f"- +{len(other_items) - 5} more in the full report")
+        L.append("")
+
+    whys = " ".join(str(c.get("why", "")) for c in changes).lower()
+    categories = []
+    if not re.search(r"\bauth\b", whys):
+        categories.append("login checks")
+    if "pii" not in whys:
+        categories.append("personal data leaving the app")
+    if "external" not in whys:
+        categories.append("external calls")
+    if findings and not alerts:
+        held = sum(1 for f in findings if f.get("kind") == "HELD")
+        categories.append("team rules" + (f" ({held} held)" if held else ""))
+    if categories:
+        L.append("**Nothing new on:** " + " · ".join(categories))
+        L.append("")
+
+    rules = f"[What each finding means]({enforce_mod.RULES_DOC})"
+    if report_url:
+        L.append(f"[Full report]({report_url}) · {rules}")
+        return "\n".join(L)
+
+    L.append(rules)
+    prefix = "\n".join(L) + "\n<details><summary>Full report</summary>\n\n"
+    suffix = "\n</details>"
+    note = "\n\n… cut here, run lenscheck review locally for the rest"
+    budget = 60_000 - len(prefix) - len(suffix) - len(note)
+    body = full_report
+    if len(body) > budget:
+        body = body[:max(0, budget)] + note
+    return prefix + body + suffix
 
 
 def render(changes, meta):
@@ -1298,16 +1541,14 @@ def _guard_findings(base_eps, head_eps, base_index, head_index, changed_files):
     compares its guards base vs head."""
     import guards
     changed_apps = {_app(f) for f in changed_files}
-    bmap = {e.route: e for e in base_eps}
     out = []
-    for ep in head_eps:
-        base_ep = bmap.get(ep.route)
-        if base_ep is None or (ep.file not in changed_files and _app(ep.file) not in changed_apps):
+    for base_ep, ep in pair_endpoints(base_eps, head_eps)[0]:
+        if ep.file not in changed_files and _app(ep.file) not in changed_apps:
             continue
         gf = guards.compare(ep.route, guards.op_guards(base_ep, base_index),
                             guards.op_guards(ep, head_index))
         for f in gf:
-            f["loc"] = f"{ep.file}:{ep.line}"
+            f["loc"] = f.get("loc") or f"{ep.file}:{ep.line}"      # the guarded op's line, else the handler
         out += gf
     return out
 
@@ -1388,6 +1629,13 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
                 summary=intent_summary(changes, findings))
+    report = render(changes, meta)
+    slug = _review_repo_slug(url)
+    blob = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{slug}/blob/{h}/"
+            if slug else None)
+    comment = render_comment(changes, meta, changed_lines=changed, blob=blob,
+                             report_url=os.environ.get("LENSCHECK_REPORT_URL") or None,
+                             full_report=report)
     review = build_review(changes, findings, meta, changed)
     review["guards"] = guard_findings
     if xrepo is not None:
@@ -1401,7 +1649,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     review["raw_diff"] = raw
     review["diff_lines"] = sum(1 for ln in raw.splitlines()
                                if ln[:1] in "+-" and not ln.startswith(("+++", "---")))
-    return dict(review=review, report=render(changes, meta),
+    return dict(review=review, report=report, comment=comment,
                 findings=findings, changes=changes, n_base=len(base_eps), n_head=len(head_eps),
                 auto_target=auto)
 
@@ -1447,6 +1695,7 @@ def main():
     ap.add_argument("--pr", help="review a GitHub PR by number (needs a GitHub URL repo)")
     ap.add_argument("--commit", help="review a single commit (its diff vs its parent)")
     ap.add_argument("--out", default="pr_review.md")
+    ap.add_argument("--comment", help="write the short PR comment markdown")
     ap.add_argument("--invariants", help="confirmed invariant corpus JSON to enforce")
     ap.add_argument("--policy", default=os.environ.get("LENSCHECK_POLICY"),
                     help="policy source whose accepted findings should be honored")
@@ -1492,6 +1741,8 @@ def main():
         print(f"[auto-detected target: current branch vs. default — {h} vs. {b}]\n")
     open(args.out, "w").write(report)
     print(report)
+    if args.comment:
+        open(args.comment, "w", encoding="utf-8").write(res["comment"])
 
     if args.json_out:
         json.dump(review, open(args.json_out, "w"), ensure_ascii=False, indent=2)

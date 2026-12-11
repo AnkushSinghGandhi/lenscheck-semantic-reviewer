@@ -63,7 +63,8 @@ def test_op_guards_reads_the_condition_around_a_write(tmp_path):
     _shop(tmp_path, "order.status == 'paid'")
     sig = _sig(tmp_path)
     write = next((v for k, v in sig.items() if k[0] == "write"), None)
-    assert write is not None and any("paid" in g for g in write), sig
+    assert write is not None and any("paid" in g for g in write["guards"]), sig
+    assert write["loc"].startswith("orders/views.py:"), write
 
 
 def test_a_weakened_refund_guard_is_flagged(tmp_path):
@@ -140,6 +141,52 @@ def test_a_pr_that_leaves_guards_alone_says_nothing(tmp_path):
     res = run_review(str(r), base=base, head=_git(r, "rev-parse", "HEAD"))
     assert res["review"]["guards"] == []
 
+
+
+def _two_apps(root, extra_write):
+    """Two apps under one package that both route `<int:pk>/publish/` and both save the `campaigns`
+    table, each under its own guard. `extra_write` makes the second also save its own table via a helper."""
+    pkg = "apps/shop"
+    _write(root, "settings.py", "INSTALLED_APPS = ['apps.shop.campaigns', 'apps.shop.units']\n")
+    _write(root, "urls.py", "from django.urls import path, include\nurlpatterns = ["
+           "path('campaigns/', include('apps.shop.campaigns.urls')), path('units/', include('apps.shop.units.urls'))]\n")
+    for d in ("apps", pkg):
+        _write(root, f"{d}/__init__.py", "")
+    for app, model in (("campaigns", "Campaign"), ("units", "Unit")):
+        _write(root, f"{pkg}/{app}/__init__.py", "")
+        _write(root, f"{pkg}/{app}/models.py",
+               f"from django.db import models\nclass {model}(models.Model):\n    status = models.CharField(max_length=9)\n"
+               f"    active = models.BooleanField()\n    class Meta:\n        db_table = '{app}'\n")
+        _write(root, f"{pkg}/{app}/urls.py", f"from django.urls import path\nfrom . import views\n"
+               f"urlpatterns = [path('<int:pk>/publish/', views.publish_{app})]\n")
+    _write(root, f"{pkg}/campaigns/views.py", "from .models import Campaign\n\n"
+           "def publish_campaigns(request, pk):\n    c = Campaign.objects.get(pk=pk)\n"
+           "    if c.status == 'paused':\n        c.save()\n")
+    touch, call = ("def touch(pk):\n    Unit.objects.filter(pk=pk).update(status='touched')\n\n",
+                   "    touch(pk)\n") if extra_write else ("", "")
+    _write(root, f"{pkg}/units/views.py", "from apps.shop.campaigns.models import Campaign\n"
+           f"from .models import Unit\n\n{touch}def publish_units(request, pk):\n    c = Campaign.objects.get(pk=pk)\n"
+           f"{call}    if c.active:\n        c.save()\n")
+
+
+def test_a_shared_route_in_two_apps_is_not_compared_across_apps(tmp_path):
+    from diff_pr import run_review
+    r = tmp_path / "two"
+    _two_apps(r, extra_write=False)
+    _git(r, "init", "-q"); _git(r, "add", "-A"); _git(r, "commit", "-qm", "base")
+    base = _git(r, "rev-parse", "HEAD")
+    _two_apps(r, extra_write=True)                    # the PR only adds touch(); no guard is touched
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "touch on publish")
+    res = run_review(str(r), base=base, head=_git(r, "rev-parse", "HEAD"))
+    assert res["review"]["guards"] == [], res["review"]["guards"]
+    # and the new write is reported on the endpoint that got it, not hidden behind the other app's route
+    changed = [c for c in res["changes"] if c["kind"] == "CHANGED"]
+    assert [c["ep"].file for c in changed] == ["apps/shop/units/views.py"], [(c["ep"].file, c["why"]) for c in changed]
+
+
+def test_a_repeated_guard_is_reported_once():
+    d = guards.delta(["if a.ok", "if a.ok", "if b.ok"], [])
+    assert [x["before"] for x in d] == ["a.ok", "b.ok"]
 
 
 def test_both_uis_render_guard_findings():
