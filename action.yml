@@ -47,6 +47,9 @@ outputs:
   review_markdown:
     description: 'Path to the generated markdown review'
     value: 'pr_review.md'
+  review_comment:
+    description: 'Path to the short PR comment markdown'
+    value: 'pr_comment.md'
   review_sarif:
     description: 'Path to the generated SARIF file (GitHub code scanning)'
     value: 'pr_review.sarif'
@@ -94,11 +97,29 @@ runs:
         FAIL_ON: ${{ steps.policy.outputs.fail_on || inputs.fail_on }}   # the branch rule wins over the input
         LENSCHECK_POLICY: ${{ inputs.policy }}            # its accepted findings don't count as violations
         LENSCHECK_POLICY_TOKEN: ${{ inputs.policy_token || inputs.github_token }}
+        LENSCHECK_REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --json pr_review.json --sarif pr_review.sarif"
+        CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --comment pr_comment.md --json pr_review.json --sarif pr_review.sarif"
         if [ -n "${{ inputs.invariants }}" ]; then CMD="$CMD --invariants ${{ inputs.invariants }}"; fi
         if [ "$FAIL_ON" != "none" ]; then CMD="$CMD --fail-on $FAIL_ON"; fi
         echo "$CMD"; eval "$CMD"
+
+    - name: Publish the full report
+      if: ${{ always() && steps.policy.outputs.run != 'false' && hashFiles('pr_review.md') != '' }}
+      shell: bash
+      run: head -c 1000000 pr_review.md >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload the full report
+      if: ${{ always() && steps.policy.outputs.run != 'false' && hashFiles('pr_review.md') != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: lenscheck-report
+        path: |
+          pr_review.md
+          pr_review.json
+          pr_review.sarif
+        if-no-files-found: ignore
+        retention-days: 30
 
     - name: Upload SARIF to code scanning
       # Needs `permissions: security-events: write` + GitHub Advanced Security (private repos).
@@ -110,13 +131,13 @@ runs:
         category: lenscheck
 
     - name: Post sticky PR comment
-      if: ${{ always() && steps.policy.outputs.run != 'false' && inputs.comment == 'true' && hashFiles('pr_review.md') != '' }}
+      if: ${{ always() && steps.policy.outputs.run != 'false' && inputs.comment == 'true' && hashFiles('pr_comment.md') != '' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
       run: |
-        POST_ARGS="${{ github.event.pull_request.number }} pr_review.md"
+        POST_ARGS="${{ github.event.pull_request.number }} pr_comment.md"
         EXTRA=""
         if [ "${{ inputs.inline }}" = "true" ]; then EXTRA="$EXTRA --inline"; fi
         if [ "${{ inputs.label }}" = "true" ]; then EXTRA="$EXTRA --label"; fi

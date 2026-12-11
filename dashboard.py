@@ -591,7 +591,7 @@ def _post_github(slug, number, sha, res, blocked, dry):
     fd, path = tempfile.mkstemp(prefix="lenscheck-review-", suffix=".md")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(res.get("report") or "")
+            f.write(res.get("comment") or res.get("report") or "")
         post_review.post_sticky(slug, number, path, dry)
     finally:
         try:
