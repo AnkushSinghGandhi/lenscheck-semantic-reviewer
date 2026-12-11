@@ -7,7 +7,7 @@
 <meta name="description" content="How Lenscheck compares to the tools you already review code with — CodeRabbit, GitHub Copilot review, SonarQube and Semgrep. Deterministic, no LLM, reviews what a PR actually changes.">
 <meta name="keywords" content="lenscheck vs coderabbit, lenscheck vs copilot, lenscheck vs sonarqube, lenscheck vs semgrep, deterministic code review, PR reviewer comparison">
 <link rel="canonical" href="https://warriorwhocodes.com/lenscheck-semantic-reviewer/compare.html">
-<link rel="icon" type="image/png" href="images/lenscheck-mark.png">
+<link rel="icon" type="image/svg+xml" href="images/lenscheck-mark.svg">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Lenscheck vs CodeRabbit, Copilot, SonarQube & Semgrep">
 <meta property="og:description" content="Deterministic, no-LLM PR review — compared with the code-review tools you already use.">
@@ -20,7 +20,7 @@
 
 <nav><div class="wrap">
   <a class="logo" href="index.html">
-    <svg class="lc-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg>
+    <svg class="lc-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg>
     <b>lenscheck</b><span class="lc-dim">-semantic-reviewer</span>
   </a>
   <div class="links">
@@ -68,13 +68,15 @@
 <section><div class="wrap">
   <div class="eyebrow">Head to head</div>
   <h2>On a real pull request</h2>
-  <p class="lead">Rows reflect each tool's default PR-review behavior — not everything it can be configured to do.</p>
+  <p class="lead">Rows reflect each tool's default PR-review behavior (December 2026) — not everything it can be configured to do.</p>
   <div style="overflow-x:auto">
   <table class="cmp">
     <thead><tr><th></th><th>CodeRabbit</th><th>Copilot review</th><th>SonarQube</th><th>Semgrep</th><th class="col-lenscheck">Lenscheck</th></tr></thead>
     <tbody>
       <tr><td>Deterministic — same PR, same review</td><td class="n">✗</td><td class="n">✗</td><td class="y">✓</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
       <tr><td>No LLM — nothing to hallucinate</td><td class="n">✗</td><td class="n">✗</td><td class="y">✓</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Your code isn't sent to an AI vendor</td><td class="n">✗</td><td class="n">✗</td><td class="y">✓</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Free, with every feature</td><td class="p">~</td><td class="p">~</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
       <tr><td>No per-token LLM bill</td><td class="n">✗</td><td class="n">✗</td><td class="y">✓</td><td class="y">✓</td><td class="col-lenscheck y">✓</td></tr>
       <tr><td>Reviews the behavior <i>change</i>, not whole files</td><td class="p">~</td><td class="p">~</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
       <tr><td>Endpoint lens — routes · auth · PII · db · calls</td><td class="p">~</td><td class="p">~</td><td class="n">✗</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
@@ -84,7 +86,7 @@
     </tbody>
   </table>
   </div>
-  <p class="lead" style="font-size:13px;margin-top:12px"><span class="y" style="font-weight:700">✓</span> yes &nbsp;·&nbsp; <span class="p">~</span> partial / with setup &nbsp;·&nbsp; <span class="n">✗</span> no.</p>
+  <p class="lead" style="font-size:13px;margin-top:12px"><span class="y" style="font-weight:700">✓</span> yes &nbsp;·&nbsp; <span class="p">~</span> partly, on some plans, or with extra setup &nbsp;·&nbsp; <span class="n">✗</span> no.</p>
 </div></section>
 
 <!-- why -->
