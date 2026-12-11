@@ -21,13 +21,26 @@
   code,pre{font-family:var(--mono)}
   a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
   .spectrum{height:3px;background:var(--lit)}
-  nav{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-  nav .in{max-width:1180px;margin:0 auto;padding:0 24px;height:58px;display:flex;align-items:center;justify-content:space-between}
-  nav .logo{font:800 15px/1 var(--sans);text-transform:uppercase;letter-spacing:.02em;display:flex;align-items:center;gap:9px}nav .logo span{color:var(--muted);text-transform:none;font-weight:500;letter-spacing:0}
-  nav .links a{color:var(--muted);margin-left:20px;font:500 12.5px/1 var(--mono)}
-  .lc-theme{margin-left:18px;background:var(--panel);border:1px solid var(--line);color:var(--muted);width:30px;height:30px;border-radius:3px;cursor:pointer;vertical-align:middle}nav .links a:hover{color:var(--text);text-decoration:none}
+  nav{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(140%) blur(10px);border-bottom:1px solid var(--line)}
+  nav .wrap{max-width:1160px;margin:0 auto;padding:0 clamp(20px,4.5vw,64px);display:flex;align-items:center;justify-content:space-between;height:60px;gap:18px}
+  nav .logo{font:800 15px/1 var(--sans);letter-spacing:.02em;text-transform:uppercase;display:flex;align-items:center;gap:10px;color:var(--text)}
+  nav .logo:hover{text-decoration:none}nav .logo .lc-mark{color:var(--accent)}nav .logo b{font-weight:800}
+  nav .logo .lc-dim{color:var(--muted);font-weight:500;text-transform:none;letter-spacing:0;font-size:14px}
+  nav .links{display:flex;align-items:center;gap:22px}
+  nav .links a{color:var(--muted);font:500 12.5px/1 var(--mono);letter-spacing:.02em;margin:0}
+  nav .links a:hover,nav .links a.active{color:var(--text);text-decoration:none}
+  nav .links a.active{box-shadow:0 2px 0 var(--accent)}
+  nav .lc-gh{display:inline-flex}
+  .lc-theme{background:var(--panel);border:1px solid var(--line);color:var(--muted);width:32px;height:32px;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+  .lc-theme:hover{color:var(--text)}
+  nav .links a.btn{display:inline-flex;align-items:center;padding:9px 13px;border-radius:3px;font:600 12px/1 var(--mono);letter-spacing:.04em;border:1px solid #C43C13;color:#16191D;
+    background:linear-gradient(180deg,#FF6B3F,#FF5A2B 55%,#EE4B1D);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 0 #A8320F,0 8px 18px -10px rgba(19,23,26,.55)}
+  nav .links a.btn:hover{color:#16191D}
+  @media(max-width:900px){nav .links a:not(.btn):not(.lc-gh){display:none}}
+  @media(max-width:560px){nav .logo .lc-dim{display:none}}
+  @media(max-width:380px){.lc-theme{display:none}}
   .layout{max-width:1180px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:230px 1fr;gap:40px}
-  aside{position:sticky;top:58px;align-self:start;height:calc(100vh - 58px);overflow:auto;padding:28px 0}
+  aside{position:sticky;top:60px;align-self:start;height:calc(100vh - 60px);overflow:auto;padding:28px 0}
   aside h4{color:var(--muted);text-transform:uppercase;font:600 11px/1 var(--mono);letter-spacing:.14em;margin:22px 0 10px}
   aside a{display:block;color:var(--muted);font-size:14px;padding:4px 0}
   aside a:hover{color:var(--text);text-decoration:none}
@@ -59,15 +72,24 @@
 </head>
 <body>
 <div class="spectrum"></div>
-<nav><div class="in">
-  <div class="logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg> <span>Lenscheck</span> docs</div>
+<nav><div class="wrap">
+  <a class="logo" href="index.html">
+    <svg class="lc-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg>
+    <b>lenscheck</b><span class="lc-dim">-semantic-reviewer</span>
+  </a>
   <div class="links">
-    <a href="index.html">← Home</a>
-    <a href="#reviewer">Reviewer</a>
-    <a href="#contract">Contract</a>
-    <a href="#bridge">Bridge</a>
-    <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">GitHub</a>
-    <button class="lc-theme" type="button" aria-label="Toggle dark mode" title="Toggle theme" onclick="var d=document.documentElement,k=d.getAttribute('data-theme')==='dark';k?d.removeAttribute('data-theme'):d.setAttribute('data-theme','dark');try{localStorage.setItem('lc-theme',k?'light':'dark')}catch(e){}">◐</button>
+    <a href="index.html#how">How it works</a>
+    <a href="features.html">Features</a>
+    <a href="contract.html">Contract</a>
+    <a href="compare.html">Compare</a>
+    <a href="docs.html" class="active">Docs</a>
+    <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+    </a>
+    <button class="lc-theme" type="button" aria-label="Toggle dark mode" title="Toggle theme" onclick="lcTheme()">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
+    </button>
+    <a class="btn primary sm" href="index.html#setup">Install</a>
   </div>
 </div></nav>
 
@@ -404,5 +426,6 @@ jobs:
   <p style="margin-top:40px"><a href="index.html">← Back to home</a> &nbsp;·&nbsp; <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Reviewer on GitHub</a> &nbsp;·&nbsp; <a href="https://github.com/AnkushSinghGandhi/lenscheck-contract">Contract on GitHub</a></p>
 </main>
 </div>
+<script>function lcTheme(){var d=document.documentElement,dark=d.getAttribute('data-theme')==='dark';if(dark){d.removeAttribute('data-theme');try{localStorage.setItem('lc-theme','light')}catch(e){}}else{d.setAttribute('data-theme','dark');try{localStorage.setItem('lc-theme','dark')}catch(e){}}}</script>
 </body>
 </html>
