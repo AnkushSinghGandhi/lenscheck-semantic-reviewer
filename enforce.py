@@ -80,7 +80,7 @@ def _check(inv, sev, stmt, base_eps, head_eps, accepted=None):
             findings.append(dict(kind="WEAKENING", sev=CRIT, stmt=stmt,
                                  detail=f"egress allowlist would expand — new destination(s) "
                                         f"not among the {len(allowed)} approved: {', '.join(new)}",
-                                 locs=[]))
+                                 dests=new, locs=[]))
         elif preexisting:
             findings.append(dict(kind="STILL-OUT", sev=MED, stmt=stmt,
                                  detail=f"unapproved destination(s) present (pre-existing): "
