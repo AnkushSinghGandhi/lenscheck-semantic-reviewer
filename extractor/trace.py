@@ -398,8 +398,8 @@ def trace(ep, index, keep_all=False):
         return out
 
     steps = []
-    for m in walk["method_nodes"]:
-        steps.extend(trace_fn(m, walk["owner_file"], walk["class_methods"], walk["self_type"],
+    for m in walk["method_nodes"]:          # an inherited get() is read from its own module
+        steps.extend(trace_fn(m, getattr(m, "lc_file", walk["owner_file"]), walk["class_methods"], walk["self_type"],
                               walk["bindings"], None, None, 0))
     if not keep_all:
         steps = _prune(steps)

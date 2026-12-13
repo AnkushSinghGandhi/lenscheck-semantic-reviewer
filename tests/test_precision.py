@@ -27,3 +27,18 @@ def test_depth1_still_works():
     # regression: the one-hop case (handler → PaymentService().charge() → requests.post) still resolves
     f = facts(by_route(analyze_repo(BLOG), "api/orders"), "e4_external")
     assert any("PAYMENT_URL" in x for x in f)
+
+
+def test_urllib_string_helpers_are_not_external_calls(tmp_path):
+    # urlencode/parse_qsl/quote only build or parse a URL string; urlopen is the network call
+    (tmp_path / "urls.py").write_text("from django.urls import path\nimport views\n"
+                                      "urlpatterns = [path('go/', views.go)]\n")
+    (tmp_path / "views.py").write_text(
+        "import urllib\n"
+        "def go(request):\n"
+        "    q = urllib.parse.urlencode({'a': 1})\n"
+        "    p = urllib.parse.parse_qsl(q)\n"
+        "    return urllib.request.urlopen('https://api.example.com/x?' + urllib.parse.quote(q))\n")
+    f = facts(by_route(analyze_repo(str(tmp_path)), "go/"), "e4_external")
+    assert any("urllib.urlopen" in x for x in f), f
+    assert not any(h in x for x in f for h in ("urlencode", "parse_qsl", "quote")), f

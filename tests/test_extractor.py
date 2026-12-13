@@ -715,3 +715,48 @@ def test_self_save_in_a_model_method_names_the_model_but_not_a_service_class(tmp
                        "    p = Profile.objects.get(id=1)\n    p.prepare()\n    Service().run()\n")
     assert "Profile:write" in facts
     assert "Service:write" not in facts                      # a service's own save() is a method call, not a table
+
+
+def test_view_inherits_handler_methods_from_repo_bases(tmp_path):
+    # `PublicX(X): permission_classes = [AllowAny]` serves X.get(): its methods, tables and PII must show
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "models.py").write_text(
+        "from django.db import models\n"
+        "class Lead(models.Model):\n    email = models.EmailField()\n"
+        "class Audit(models.Model):\n    note = models.CharField(max_length=9)\n")
+    (app / "ledger.py").write_text("from app.models import Audit\ndef log():\n    Audit.objects.create(note='x')\n")
+    (app / "base.py").write_text("from rest_framework.views import APIView\nclass KeyedAPIView(APIView):\n    pass\n")
+    (app / "basev.py").write_text(
+        "from rest_framework.views import APIView\nfrom . import ledger\nfrom app.models import Lead\n"
+        "class XBase(APIView):\n    def get(self, r):\n        ledger.log()\n        return Lead.objects.count()\n")
+    (app / "cyc.py").write_text(
+        "from rest_framework.views import APIView\nclass APIView(APIView):\n    pass\n"
+        "class Cyc(APIView):\n    def get(self, r):\n        return None\n")
+    (app / "views.py").write_text(
+        "from app.base import KeyedAPIView as APIView\nfrom rest_framework import generics\n"
+        "from rest_framework.permissions import AllowAny\nfrom app.models import Lead, Audit\n"
+        "from app.basev import XBase\n"
+        "class LeadTable(APIView):\n    def get(self, r):\n        return list(Lead.objects.values('email'))\n"
+        "class PublicLeadTable(LeadTable):\n    permission_classes = [AllowAny]\n"
+        "class Grand(PublicLeadTable):\n    pass\n"
+        "class CrossChild(XBase):\n    permission_classes = [AllowAny]\n"
+        "class Override(LeadTable):\n    def get(self, r):\n        Audit.objects.create(note='y')\n        return None\n"
+        "class Gen(generics.ListAPIView):\n    queryset = None\n")
+    (tmp_path / "urls.py").write_text(
+        "from django.urls import path\nfrom app.views import LeadTable, PublicLeadTable, Grand, CrossChild, Override, Gen\n"
+        "from app.cyc import Cyc\n"
+        "urlpatterns = [path('lead', LeadTable.as_view()), path('pub', PublicLeadTable.as_view()),\n"
+        "    path('grand', Grand.as_view()), path('cross', CrossChild.as_view()),\n"
+        "    path('over', Override.as_view()), path('gen', Gen.as_view()), path('cyc', Cyc.as_view())]\n")
+    eps = {e.route: e for e in analyze_repo(str(tmp_path))}
+    db = {r: " ".join(eps[r].e3_db_tables.items) for r in eps}
+    for r in ("pub", "grand"):                          # thin subclass, one and two levels down
+        assert eps[r].methods == ["GET"], (r, eps[r].methods)
+        assert "Lead:read" in db[r], (r, db[r])
+        assert eps[r].e6_pii.items, r                   # the inherited get() returns emails
+    assert any("get() inherited from LeadTable" in i for i in eps["pub"].e1_route_handler.items)
+    assert "Audit:write" in db["cross"] and "Lead:read" in db["cross"], db["cross"]   # base in another module
+    assert "Audit:write" in db["over"] and "Lead:read" not in db["over"], db["over"]  # the child's own get() wins
+    assert eps["gen"].methods == []                     # an external generic base: no invented methods
+    assert eps["cyc"].methods == ["GET"]                # `class APIView(APIView)` doesn't loop

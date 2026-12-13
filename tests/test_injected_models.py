@@ -110,3 +110,56 @@ def test_no_static_chain_means_no_guess_and_unresolved_reads_are_surfaced(tmp_pa
     assert _facts(eps["x/"]) == {("<instance>", "read")}
     tables = provenance.build(root)["tables"]
     assert any(e["route"] == "x/" for e in tables["<unresolved>"]["read_by"])
+
+
+SINKS = ("from .models import Job, FreshQueue\n"
+         "class LeadSink:\n    def finish(self, lead):\n        Job.objects.filter(pk=lead).update(active=1)\n"
+         "class OtherSink:\n    def finish(self, lead):\n        FreshQueue.objects.create(lead=lead)\n"
+         "DEFAULT_SINK = LeadSink()\n")
+ENGINE2 = ("from . import sinks\n"
+           "def run_delivery(lead, sink=sinks.DEFAULT_SINK):\n    sink.finish(lead)\n"
+           "def run_unknown(lead, sink=None):\n    sink.finish(lead)\n")
+
+
+def _cmd(name, body):
+    return {f"app/management/commands/{name}.py":
+            "from django.core.management.base import BaseCommand\nfrom app import dispatch\n"
+            f"class Command(BaseCommand):\n    def handle(self, *a, **k):\n        {body}\n"}
+
+
+def test_service_object_from_a_param_default_and_a_function_alias_is_followed(tmp_path):
+    # c360's delivery: `handler = a if s else b; handler(log)` → run_delivery(log) whose `sink` defaults to a
+    # module singleton → sink.finish() writes. Both hops used to drop the write silently.
+    eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
+        "from .engine import run_delivery, run_unknown\n"
+        "def reprocess_api(log):\n    run_delivery(log)\n"
+        "def reprocess_sheet(log):\n    return None\n"
+        "def process_pending(s):\n    handler = reprocess_sheet if s else reprocess_api\n    handler(1)\n"
+        "def unknown():\n    run_unknown(1)\n",
+        **_cmd("retry", "dispatch.process_pending(False)"), **_cmd("unknown", "dispatch.unknown()")})
+    assert _facts(eps["command:retry"]) == {("Job", "write")}
+    assert _facts(eps["command:unknown"]) == set()      # `sink=None` + an unrelated `finish()`: nothing invented
+
+
+def test_a_keyword_argument_at_the_call_site_beats_the_param_default(tmp_path):
+    eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
+        "from .engine import run_delivery\nfrom .sinks import OtherSink\n"
+        "def by_ctor():\n    run_delivery(1, sink=OtherSink())\n"
+        "def by_var():\n    s = OtherSink()\n    run_delivery(1, sink=s)\n",
+        **_cmd("ctor", "dispatch.by_ctor()"), **_cmd("var", "dispatch.by_var()")})
+    for cmd in ("command:ctor", "command:var"):
+        assert _facts(eps[cmd]) == {("FreshQueue", "write")}, (cmd, _facts(eps[cmd]))
+
+
+def test_a_default_assumed_for_an_unknown_argument_is_flagged(tmp_path):
+    # c360: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)` — the type is unknown, so the
+    # default sink's writes are kept but the endpoint says it guessed; a caller that omits `sink` is not flagged.
+    eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
+        "from .engine import run_delivery\n"
+        "def by_unknown(target):\n    lead, sink = target\n    run_delivery(lead, sink=sink)\n"
+        "def by_default():\n    run_delivery(1)\n",
+        **_cmd("unk", "dispatch.by_unknown(None)"), **_cmd("dflt", "dispatch.by_default()")})
+    unk, dflt = eps["command:unk"], eps["command:dflt"]
+    assert _facts(unk) == {("Job", "write")} == _facts(dflt)
+    assert "assumed param default sink=sinks.DEFAULT_SINK" in unk.e3_db_tables.note, unk.e3_db_tables.note
+    assert "assumed" not in dflt.e3_db_tables.note
