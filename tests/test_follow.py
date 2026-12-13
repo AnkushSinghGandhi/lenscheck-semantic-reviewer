@@ -227,3 +227,23 @@ def test_get_object_or_404_skips_local_model_alias():
             "    return obj\n"
         )
     assert "Alias" not in _models_read(d), "credited a phantom table named after a local alias var"
+
+
+def test_constructed_container_is_followed_into_getitem():
+    """`return LazyRows(qs)`: a repo container whose reads run when something slices it later (Django's
+    Paginator calls __getitem__). The read sits behind a function-local import, like cnext_cms's
+    CampaignList → _fetch_live_lead_counts."""
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "models.py"), "w") as f:
+        f.write("class Lead:\n    pass\n")
+    with open(os.path.join(d, "rows.py"), "w") as f:
+        f.write("class LazyRows:\n"
+                "    def __init__(self, qs):\n        self.qs = qs\n"
+                "    def __getitem__(self, i):\n        return _counts()\n"
+                "def _counts():\n"
+                "    from models import Lead\n"                 # import inside the function body
+                "    return Lead.objects.filter(status=1).count()\n")
+    with open(os.path.join(d, "app.py"), "w") as f:
+        f.write("from fastapi import FastAPI\napp = FastAPI()\nfrom rows import LazyRows\n"
+                "@app.get('/thing')\ndef handler():\n    return LazyRows(1)\n")
+    assert "Lead" in _models_read(d)

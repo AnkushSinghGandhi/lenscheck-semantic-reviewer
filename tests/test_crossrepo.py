@@ -206,6 +206,30 @@ def test_typed_queryset_var_update_is_a_write_but_dict_update_is_not(tmp_path):
     assert "<unresolved>" not in tables      # the dict update must not leak in as an unresolved write
 
 
+def test_update_on_a_single_row_is_not_a_write_unless_the_model_defines_it(tmp_path):
+    # a model instance has no ORM .update(): `for d in rows: d.update({...})` and `x = OrderedDict(); x.update()`
+    # are dict updates. A model with its own update() method still writes.
+    r = tmp_path / "svc"
+    _write(r, "app/models.py",
+           "from django.db import models\n"
+           "class Lead(models.Model):\n    class Meta:\n        db_table = 'leads'\n"
+           "class Exam(models.Model):\n    class Meta:\n        db_table = 'exams'\n"
+           "    def update(self, **kw):\n        self.save()\n")
+    _write(r, "app/urls.py",
+           "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('rows/', views.rows), path('od/', views.od), path('own/', views.own)]\n")
+    _write(r, "app/views.py",
+           "from collections import OrderedDict\nfrom .models import Lead, Exam\n"
+           "def tag(dates):\n    for d in dates:\n        d.update({'diff': 1})\n"
+           "def rows(request):\n    leads = list(Lead.objects.filter(status=1))\n    tag(leads)\n"
+           "def od(request):\n    x = OrderedDict()\n    x.update({'a': 1})\n"
+           "def own(request):\n    e = Exam.objects.get(id=1)\n    e.update(name='x')\n")
+    tables = crossrepo.provenance.build(str(r))["tables"]
+    assert not tables["leads"].get("written_by"), tables["leads"]
+    assert "OrderedDict" not in tables and "<unresolved>" not in tables
+    assert any(e["route"] == "own/" for e in tables["exams"]["written_by"])
+
+
 def test_list_wrapped_queryset_keeps_its_model_for_the_loop_var(tmp_path):
     # `dus = list(M.objects.select_for_update().filter(...))`; `for du in dus: du.save()` — the list()
     # wrapper used to strip the type, so every du.save() fell into <unresolved> (the real cms pattern in
