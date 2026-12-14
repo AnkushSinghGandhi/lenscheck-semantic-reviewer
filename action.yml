@@ -70,7 +70,7 @@ runs:
         BASE_REF: ${{ github.base_ref }}
         FALLBACK: ${{ inputs.fail_on }}
       run: |
-        out=$(python3 "${GITHUB_ACTION_PATH}/policy.py" check --policy "$POLICY_SRC" --repo "$GITHUB_REPOSITORY" \
+        out=$(python3 "${GITHUB_ACTION_PATH}/lenscheck/rules/policy.py" check --policy "$POLICY_SRC" --repo "$GITHUB_REPOSITORY" \
           --base "$BASE_REF" --runner actions --fallback-fail-on "$FALLBACK" --github-output "$GITHUB_OUTPUT")
         echo "$out"
         echo "**Lenscheck branch rules** for \`$BASE_REF\`: $(echo "$out" | grep -v '^::' | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
@@ -85,7 +85,7 @@ runs:
       if: ${{ steps.policy.outputs.run != 'false' }}
       shell: bash
       # from this Action's own checkout, so the package always matches the tag/SHA you pinned
-      # (and ci/post_review.py below) instead of whatever is newest on PyPI
+      # (and lenscheck/review/post.py below) instead of whatever is newest on PyPI
       run: pip install "${GITHUB_ACTION_PATH}"
 
     - name: Run Lenscheck review
@@ -144,5 +144,5 @@ runs:
         if [ -n "$EXTRA" ] && [ -f pr_review.json ]; then
           POST_ARGS="$POST_ARGS --json pr_review.json$EXTRA"
         fi
-        python "${GITHUB_ACTION_PATH}/ci/post_review.py" $POST_ARGS \
+        python "${GITHUB_ACTION_PATH}/lenscheck/review/post.py" $POST_ARGS \
           || echo "::warning::could not post comment — ensure the job has 'permissions: pull-requests: write, issues: write'"
