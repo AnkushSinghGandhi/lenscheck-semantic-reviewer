@@ -1,11 +1,7 @@
 import os
-import sys
 
 import pytest
 
-# make the top-level modules (extractor, diff_pr, enforce, invariants) importable in tests
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
 
 
 @pytest.fixture(autouse=True)

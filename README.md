@@ -490,26 +490,24 @@ command, flag and concept in plain English.
 ## What's in the repo
 
 ```
-diff_pr.py     lenscheck review — the semantic diff engine and its outputs
-guards.py      weakened-guard detection (checks before writes and external calls)
-serve.py       lenscheck serve — the web UI and API
-dashboard.py   lenscheck dashboard — refresh / serve / worker / sync / poll / digest
-policy.py      branch rules, monitored repos, roles (stdlib only, runs before install in the Action)
-access.py      dashboard roles: SSO groups → viewer / engineer / security / lead / admin
-invariants.py  lenscheck invariants — discover rules from git history
-enforce.py     check a PR against confirmed rules
-crossrepo.py   shared tables and API calls across repos
-flow.py        one entrypoint end to end
-map_repo.py    the whole-repo endpoint map
-provenance.py  table → endpoint facts as JSON
-deps.py        dependency capability scan
-digest.py      org-wide roll-up from lenscheck:* labels
-extractor/     reads code → facts
-web/           app.html, dashboard.html, map.html, crossrepo.html
-ci/            post_review.py (sticky comment, inline comments, label)
-action.yml     the published GitHub Action
-RULES.md       every rule: what it means, why it matters, how to fix it, CWE / OWASP
+lenscheck/
+├── cli.py              `lenscheck <command>` router (also `python -m lenscheck`)
+├── gitutil.py          shared git helpers
+├── engine/             reads code → facts: analyzer, frameworks (Flask/FastAPI), trace
+├── review/             lenscheck review: diff (semantic diff, JSON / SARIF / HTML), report (Markdown report
+│                       and PR comment), guards, deps, runtime, post (sticky comment, inline comments, label)
+├── rules/              invariants (discover rules from history), enforce (check a PR),
+│                       policy (branch rules; stdlib only, runs before install in the Action)
+├── repo/               map, flow + narrate, provenance, crossrepo + xrepo_graph, schema_dump, factindex
+├── server/             serve (web UI + API), dashboard, digest, access (SSO groups → roles)
+└── web/                app.html, dashboard.html, map.html, crossrepo.html, templates
+action.yml              the published GitHub Action
+RULES.md                every rule: what it means, why it matters, how to fix it, CWE / OWASP
+scripts/run.py          dev-only: dump the extractor's facts for one repo
+tests/                  one folder per package (engine/, review/, rules/, repo/, server/), shared fixtures/
 ```
+
+`engine/` and `rules/` never import a feature package (`tests/test_layers.py` checks it).
 
 ## License
 
