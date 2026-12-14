@@ -27,6 +27,7 @@ import sys
 from urllib.parse import quote
 
 MARKER = "<!-- semantic-review -->"
+MAX_INLINE = 10          # inline review comments per PR, worst first
 # One triage label per severity tier — the PR's worst signal picks exactly one.
 LABELS = {"🔴": "lenscheck:🔴security", "🟠": "lenscheck:🟠payment",
           "🟡": "lenscheck:🟡new-write", "🟢": "lenscheck:🟢safe-refactor"}
@@ -141,8 +142,8 @@ def build_inline_comments(review):
 
     comments.sort(key=lambda c: _SEV_ORDER.index(c["_sev"]) if c["_sev"] in _SEV_ORDER
                   else len(_SEV_ORDER))
-    n_dropped = max(0, len(comments) - 5)
-    comments = comments[:5]
+    n_dropped = max(0, len(comments) - MAX_INLINE)
+    comments = comments[:MAX_INLINE]
     for c in comments:
         c.pop("_sev", None)
     return comments, unanchored + n_dropped

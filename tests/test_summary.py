@@ -40,7 +40,8 @@ def test_the_full_report_is_preserved_but_collapsed():
     full, head = _report()
     assert "<details>" in full and "</details>" in full
     body = full.split("<details>", 1)[1]
-    for s in ("| | change | route |", "**why:**", "blast radius", "Blindspot", "Lenscheck rules"):
+    for s in ("| | What | Endpoint |", "**What's new**", "**Who can call it:**", "What lenscheck can't see",
+              "Lenscheck rules"):
         assert s in body, s                                        # nothing lost, just folded away
     assert "Review these first" not in body                        # the top-3 isn't duplicated inside
 

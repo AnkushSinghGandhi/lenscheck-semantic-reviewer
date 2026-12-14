@@ -42,3 +42,19 @@ def test_urllib_string_helpers_are_not_external_calls(tmp_path):
     f = facts(by_route(analyze_repo(str(tmp_path)), "go/"), "e4_external")
     assert any("urllib.urlopen" in x for x in f), f
     assert not any(h in x for x in f for h in ("urlencode", "parse_qsl", "quote")), f
+
+
+def test_secret_in_an_external_url_is_redacted(tmp_path):
+    # a key hardcoded in a URL literal must not be copied into the report (it ends up in PR comments)
+    fake = "AIza" + "x" * 35
+    (tmp_path / "urls.py").write_text("from django.urls import path\nimport views\n"
+                                      "urlpatterns = [path('go/', views.go)]\n")
+    (tmp_path / "views.py").write_text(
+        "import requests\n"
+        "def go(request):\n"
+        f"    requests.get('https://maps.googleapis.com/x?key={fake}&input=' + request.GET['q'])\n"
+        "    return requests.get('https://api.example.com/y?token=s3cr3t&page=2')\n")
+    f = facts(by_route(analyze_repo(str(tmp_path)), "go/"), "e4_external")
+    text = " ".join(f)
+    assert fake not in text and "s3cr3t" not in text, f
+    assert "maps.googleapis.com/x?key=<redacted>&input=" in text and "token=<redacted>&page=2" in text, f

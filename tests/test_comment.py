@@ -31,7 +31,7 @@ def test_one_cause_on_many_endpoints_is_one_item():
     assert c.startswith("### Lenscheck · 🟡 1 thing to check · no security findings"), c[:120]
     assert re.findall(r"^\d+\. ", c, re.M) == ["1. "], c
     assert "New DB write: Campaign on 18 endpoints" in c
-    assert "+14 more" in c                                   # four routes named, the rest counted
+    assert "+10 more" in c                                   # eight routes named, the rest counted
     assert "**Also changed**" in c and "New DB access: Overlay" in c
     assert "**Nothing new on:** login checks · personal data leaving the app · external calls" in c
     assert len(c.splitlines()) <= 40, len(c.splitlines())
@@ -48,11 +48,11 @@ def test_locations_are_links_not_code():
     assert "](" not in plain.split("[Full report]")[0]       # no blob → plain text, no links
 
 
-def test_at_most_five_things_to_check():
+def test_at_most_ten_things_to_check():
     many = [_changed(f"r{i}/", [f"new DB write: T{i}:write"], f"T{i}:write @ apps/a/m{i}.py:{i + 1}")
-            for i in range(9)]
+            for i in range(14)]
     c = render_comment(many, META, report_url="u")
-    assert len(re.findall(r"^\d+\. ", c, re.M)) == 5
+    assert len(re.findall(r"^\d+\. ", c, re.M)) == 10
     assert "+4 more to check in the full report" in c
 
 
@@ -153,9 +153,9 @@ def test_route_label_is_plain_and_readable():
 
 # ---- inline comments -------------------------------------------------------------------------
 
-def test_inline_comments_merge_per_line_and_cap_at_five():
+def test_inline_comments_merge_per_line_and_cap_at_ten():
     from ci.post_review import build_inline_comments
-    review = {"changed_lines": {"apps/a/helper.py": [191], **{f"apps/a/m{i}.py": [1] for i in range(7)}},
+    review = {"changed_lines": {"apps/a/helper.py": [191], **{f"apps/a/m{i}.py": [1] for i in range(12)}},
               "changes": [{"sev": MED, "kind": "CHANGED", "route": f"<int:pk>/t{i}/",
                            "why": "new DB write: Campaign:write",
                            "investigate": [{"where": "apps/a/views.py:5", "fact": "handler"},
@@ -167,10 +167,10 @@ def test_inline_comments_merge_per_line_and_cap_at_five():
     assert "<int:pk>" not in comments[0]["body"]
 
     review["changes"] += [{"sev": HIGH, "kind": "CHANGED", "route": f"r{i}/", "why": f"new external call: h{i}",
-                           "investigate": [{"where": f"apps/a/m{i}.py:1", "fact": "x"}]} for i in range(7)]
+                           "investigate": [{"where": f"apps/a/m{i}.py:1", "fact": "x"}]} for i in range(12)]
     comments, unanchored = build_inline_comments(review)
-    assert len(comments) == 5 and unanchored >= 3
-    assert all("🟠" in c["body"] for c in comments)          # worst first: five 🟠 lines beat the 🟡 one
+    assert len(comments) == 10 and unanchored >= 3
+    assert all("🟠" in c["body"] for c in comments)          # worst first: ten 🟠 lines beat the 🟡 one
 
 
 # ---- wiring ----------------------------------------------------------------------------------
@@ -189,7 +189,7 @@ def test_run_review_returns_the_comment_and_the_cli_writes_it(tmp_path, monkeypa
     res = diff_pr.run_review(str(r), base=base, head=head)
     assert res["comment"].startswith("### Lenscheck · ")
     assert "[Full report](https://x.test/run/1)" in res["comment"]
-    assert "Semantic Review" in res["report"]                # the full report itself is unchanged
+    assert "Lenscheck review" in res["report"]                # the full report itself is unchanged
 
     out = tmp_path / "comment.md"
     monkeypatch.setattr(sys, "argv", ["lenscheck", str(r), "--base", base, "--head", head,

@@ -222,7 +222,7 @@ def test_update_on_a_single_row_is_not_a_write_unless_the_model_defines_it(tmp_p
            "from collections import OrderedDict\nfrom .models import Lead, Exam\n"
            "def tag(dates):\n    for d in dates:\n        d.update({'diff': 1})\n"
            "def rows(request):\n    leads = list(Lead.objects.filter(status=1))\n    tag(leads)\n"
-           "def od(request):\n    x = OrderedDict()\n    x.update({'a': 1})\n"
+           "def od(request):\n    x = OrderedDict()\n    x.update({'a': 1})\n    x.get(1, {}).update({'b': 2})\n"
            "def own(request):\n    e = Exam.objects.get(id=1)\n    e.update(name='x')\n")
     tables = crossrepo.provenance.build(str(r))["tables"]
     assert not tables["leads"].get("written_by"), tables["leads"]

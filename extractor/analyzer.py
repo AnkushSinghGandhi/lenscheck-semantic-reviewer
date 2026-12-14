@@ -137,6 +137,7 @@ class RepoIndex:
         self.model_managers: dict[str, str] = {}   # Model -> its custom Manager class (from `objects = X()`)
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
         self.import_aliases: dict[str, dict] = {}  # file -> {asname: name} from `from x import Name as Alias`
+        self.from_imports: dict[str, dict] = {}    # file -> {local name: [(module, name, level)]} from `from m import n`
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
@@ -188,7 +189,7 @@ class RepoIndex:
             # collect relative module imports: `from . import rows` / `from .rows import fn`
             # so `rows.fn()` typed calls can be resolved as module-level functions in rows.py
             file_dir = os.path.dirname(path)
-            mod_imports, aliases = {}, {}
+            mod_imports, aliases, from_imps = {}, {}, {}
             # `ast.walk`, not `iter_child_nodes`: the import can be *function-local* (a view that does
             # `from . import interactions` inside its `get()` to dodge a cycle), and that method-body
             # import is exactly the one whose `interactions.build_response(...)` we need to follow.
@@ -199,6 +200,8 @@ class RepoIndex:
                     continue
                 if not isinstance(node, ast.ImportFrom):
                     continue
+                for a in node.names:
+                    from_imps.setdefault(a.asname or a.name, []).append((node.module or "", a.name, node.level))
                 # `from .views import KeyedAPIView as APIView` — a base named `APIView` is really the repo class
                 aliases.update({a.asname: a.name for a in node.names if a.asname})
                 if not node.level:
@@ -220,6 +223,8 @@ class RepoIndex:
                 self.module_imports[path] = mod_imports
             if aliases:
                 self.import_aliases[path] = aliases
+            if from_imps:
+                self.from_imports[path] = from_imps
         self.global_consts = {n: v for n, v in seen.items() if n not in ambiguous}
         self.perm_consts = {n: v for n, v in pseen.items() if n not in pamb}
 
@@ -393,6 +398,34 @@ class RepoIndex:
         if cands:
             cands = [(n, p) for (n, p, tl) in cands if tl or not toplevel_only]
         return _pick(cands, near)
+
+    def find_func_imported(self, name: str, file: str):
+        """The module-level `name` that `file` explicitly imports (`from pkg.mod import name [as x]`), when
+        exactly one repo def matches that module — else (None, None). `find_func` alone only prefers the
+        nearest directory, which picks the wrong one of two same-named functions in sibling modules.
+        shortcut: module match is by dotted-path suffix (no sys.path / src-layout resolution), so an
+        ambiguous match returns nothing and the caller keeps the nearest-directory pick."""
+        memo = self.__dict__.setdefault("_imported_memo", {})
+        if (name, file) not in memo:
+            memo[(name, file)] = self._find_func_imported(name, file)
+        return memo[(name, file)]
+
+    def _find_func_imported(self, name: str, file: str):
+        found = []
+        for module, orig, level in self.from_imports.get(file, {}).get(name, ()):
+            cands = [(n, p) for (n, p, tl) in self.funcs.get(orig, ()) if tl]
+            if level:
+                parts = os.path.relpath(file, self.root)[:-3].split(os.sep)[:-1]
+                parts = parts[: len(parts) - (level - 1)] if level > 1 else parts
+                module = ".".join(parts + ([module] if module else []))
+            want = module.split(".") if module else []
+            for n, p in cands:
+                have = os.path.relpath(p, self.root)[:-3].split(os.sep)
+                if have[-1] == "__init__":
+                    have = have[:-1]
+                if want and have[len(have) - len(want):] == want:
+                    found.append((n, p))
+        return found[0] if len(set(p for _n, p in found)) == 1 else (None, None)
 
     def imports_for(self, path: str) -> dict:
         """Return {alias: module_file} for relative module imports in `path` (e.g. `from . import rows`).
@@ -680,6 +713,7 @@ class FactCollector(ast.NodeVisitor):
         self.func_aliases = {}    # local var -> the functions it may hold (`handler = a if c else b` → [a, b])
         self.call_kw_unknown = {}  # call-key -> keyword args passed whose type is unknown (`sink=sink`)
         self.assumed_defaults = []  # "param=DEFAULT @ file:line" taken although the caller passed its own object
+        self.unfollowed_params = []  # params the caller fills with an unknown object that other classes also fit
         self.instance_types = {}  # local var name -> repo class it holds (`h = mod.Helper(req)` → Helper),
                                   # so a later `h.method()` follows into Helper.method (the write hides there)
         # local var name -> resolved string (so `requests.post(url)` names the dest); seeded with
@@ -880,6 +914,8 @@ class FactCollector(ast.NodeVisitor):
             if method == "raw":
                 pass   # `<Model>.objects.raw(sql)` — the raw SQL text (parsed below into FROM/JOIN
                        # tables) names the real table; a model-level read here would double-count it.
+            elif method == "none":
+                pass   # `.none()` is an empty queryset: no query runs
             elif method not in ORM_READ and method not in ORM_WRITE and model[:1].isupper():
                 # a non-standard method on `Model.objects` is a CUSTOM MANAGER method (`Order.objects.
                 # import_batch(...)`). Follow into the Manager to get its real reads/writes; the read
@@ -954,6 +990,9 @@ class FactCollector(ast.NodeVisitor):
             # a dict, unless the repo class defines its own update()
             if who and isinstance(f.value, ast.Name) and f.value.id in self.instance_vars \
                     and self.index is not None and _find_method(self.index, who, "update")[0] is None:
+                who = None
+            # `odict.get(k, {}).update({...})` on a built non-repo object (OrderedDict, dict subclass)
+            if who and who not in self.known_models and (_root_name(_chain_root(f.value)) or "") in self.instance_vars:
                 who = None
             if who and not who.endswith(NON_MODEL_SUFFIXES):
                 self.db.append((who, "write", fl, ln))
@@ -1167,10 +1206,16 @@ class FactCollector(ast.NodeVisitor):
                     if b and not _EXT:
                         _ext_would_fire()
                     elif b:
+                        if f"?{a.arg}" in self.var_types:   # the caller passed its own object of unknown type
+                            alts = _duck_alternatives(self.index, b[0])
+                            if alts:    # any of these could arrive: following the default would be a guess
+                                self.unfollowed_params.append(
+                                    f"{a.arg} @ {self.file}:{node.lineno} (default {b[0]}; also fits "
+                                    f"{', '.join(alts[:3])}{' …' if len(alts) > 3 else ''})")
+                                continue
+                            self.assumed_defaults.append(f"{a.arg}={_dotted(d)} @ {self.file}:{node.lineno}")
                         self.inst_fields[a.arg] = b
                         self.instance_types[a.arg] = b[0]
-                        if f"?{a.arg}" in self.var_types:   # the caller passed its own object: say we guessed
-                            self.assumed_defaults.append(f"{a.arg}={_dotted(d)} @ {self.file}:{node.lineno}")
         self.generic_visit(node)
         self._fn_depth -= 1
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -2092,7 +2137,17 @@ def _placeholder(node) -> str:
     return "{?}"
 
 
+# a secret in a URL literal (`?key=AIza…`) must not be copied into reports and PR comments
+_SECRET_PARAM = re.compile(r"([?&](?:key|api_?key|apikey|token|access_token|secret|client_secret|password|pwd|sig|"
+                           r"signature)=)[^&#{\s]+", re.I)
+_SECRET_TOKEN = re.compile(r"AIza[0-9A-Za-z_-]{20,}|sk_live_[0-9A-Za-z]{10,}|gh[po]_[0-9A-Za-z]{20,}|xox[bpa]-[0-9A-Za-z-]{10,}")
+
+
 def _dest_of(node: ast.Call, str_vars: dict = None) -> str:
+    return _SECRET_TOKEN.sub("<redacted>", _SECRET_PARAM.sub(r"\1<redacted>", _raw_dest(node, str_vars)))
+
+
+def _raw_dest(node: ast.Call, str_vars: dict = None) -> str:
     if node.args:
         a = node.args[0]
         if isinstance(a, ast.Attribute):          # settings.PAYMENT_STATUS_URL
@@ -2289,7 +2344,7 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
 
 
 def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_methods=None, bindings=None,
-                ext_roots=None):
+                ext_roots=None, http=True):
     """Fill an Endpoint's behaviour edges (E3–E7 + resolved tables) by walking the handler's
     function bodies, following 1–2 levels into helpers. Framework-agnostic — Django resolves a
     class/func handler upstream and passes its methods here; Flask/FastAPI pass the single
@@ -2323,6 +2378,8 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     ep.follow_depth = max(s["depth"] for s in stops)    # deepest fact-bearing hop reached (observability)
     # 'dried_out' complete, else possibly-incomplete (either walk hitting a cap may have missed facts)
     ep.follow_stop = next((s["reason"] for s in stops if s["reason"] != "dried_out"), "dried_out")
+    if not http:          # a command/task/signal has no HTTP response: a returned value goes nowhere public
+        agg.leaks = [lk for lk in agg.leaks if lk[1] != "response"]
     ep.e3_db_tables = _score_db(agg)
     ep.e4_external = _score_external(agg)
     ep.e5_async = _score_async(agg)
@@ -2414,6 +2471,25 @@ def _arg_bindings(fn, sets):
     return out or [{}]
 
 
+def _duck_alternatives(index, cls_name):
+    """Other repo classes that define one of `cls_name`'s public methods: objects a caller could pass in its
+    place (`NonUserSink` for a `LeadSink` default). shortcut: matched by method name, so a common name
+    (`run`, `get`) counts as an alternative too, which only makes the default assumption rarer."""
+    impl = getattr(index, "_impl_memo", None)
+    if impl is None:
+        impl = {}
+        for cn, defs in index.classes.items():
+            for cnode, _p in defs:
+                for m in cnode.body:
+                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("_"):
+                        impl.setdefault(m.name, set()).add(cn)
+        index._impl_memo = impl
+    cls, _ = index.find_class(cls_name)
+    own = [m.name for m in (cls.body if cls is not None else [])
+           if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("_")]
+    return sorted(set().union(*(impl.get(n, set()) for n in own)) - {cls_name}) if own else []
+
+
 def _assumed_flags(fn, passed_unknown, arg_b):
     """`{"?sink": "?"}` for each param the caller passed with an unknown type that has a module-singleton
     default (`sink=sinks.DEFAULT_SINK`), so the callee can flag the default it then assumes. Only those
@@ -2479,6 +2555,14 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
             _ext_would_fire()
         for real in (aliases if _EXT else None) or [fname]:   # `handler(log)` → each function it may hold
             node, ffile = index.find_func(real, near=owner_file, toplevel_only=True)
+            kfile = ""
+            if node is not None:
+                inode, ifile = index.find_func_imported(real, owner_file)     # the import beats directory distance
+                if inode is not None and inode is not node:
+                    if _EXT:
+                        node, ffile, kfile = inode, ifile, "@" + _rel(index, ifile)   # own key: not the nearer namesake's
+                    else:
+                        _ext_would_fire()
             if node is None:
                 # a built repo container (`return CampaignList(qs)`): its __init__ runs now, and whoever slices
                 # or iterates it later (Django's Paginator) runs __getitem__/__iter__. Only containers: following
@@ -2501,7 +2585,7 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
                 continue
             for arg_b in _arg_bindings(node, local.call_arg_insts.get(fname)):
                 arg_b = {**arg_b, **_assumed_flags(node, local.call_kw_unknown.get(fname), arg_b)}
-                key = f"func:{real}" + _bind_sig(arg_b)
+                key = f"func:{real}{kfile}" + _bind_sig(arg_b)
                 yield _Target(key, node, ffile, {}, self_type=None,
                               seed_types=_seed_from_args(node, local.call_arg_models.get(fname)),
                               bindings=arg_b, manager_model=None)
@@ -2592,6 +2676,7 @@ def _walk_follow(fn, agg, index, owner_file, classmethods, followed, depth, self
     local = _frame_collector(index, owner_file, self_type, seed_types, bindings, manager_model)
     local.visit(fn)
     agg.assumed_defaults += [a for a in local.assumed_defaults if a not in agg.assumed_defaults]
+    agg.unfollowed_params += [a for a in local.unfollowed_params if a not in agg.unfollowed_params]
     # A custom-manager call (`Order.objects.import_batch()`) records NO fact at the call site — the
     # Manager is followed below and its body supplies the real reads/writes. If the Manager can't be
     # resolved (not in the repo), keep a fallback READ so the table isn't lost entirely.
@@ -2690,7 +2775,8 @@ def _first_loc(seen, key, f, ln):
 
 
 def _score_db(agg) -> Edge:
-    if not agg.db:
+    unfollowed = getattr(agg, "unfollowed_params", [])
+    if not agg.db and not unfollowed:
         return Edge(NA)
     seen, indirect, unknown = {}, False, False
     for model, kind, f, ln in agg.db:
@@ -2700,10 +2786,12 @@ def _score_db(agg) -> Edge:
         _first_loc(seen, f"{model}:{kind.rstrip('*')}{' (via call)' if ind else ''}", f, ln)
     items = [f"{fact} @ {loc}" for fact, loc in seen.items()]
     assumed = getattr(agg, "assumed_defaults", [])
-    status = POTENTIAL if (indirect or unknown or assumed) else VERIFIED
+    status = POTENTIAL if (indirect or unknown or assumed or unfollowed) else VERIFIED
     notes = (["write hidden in manager/service"] if indirect else []) + (
         [f"assumed param default {', '.join(assumed)} (the caller passes its own object of unknown type)"]
-        if assumed else [])
+        if assumed else []) + (
+        [f"not followed: {'; '.join(unfollowed)} (the caller passes an object of unknown type)"]
+        if unfollowed else [])
     return Edge(status, items, note="; ".join(notes))
 
 
@@ -2849,7 +2937,7 @@ def _job_ep(index, kind, route, name, method_nodes, path, trigger, self_type=Non
     ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
     ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
     build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
-                class_methods=class_methods or {}, bindings=bindings)
+                class_methods=class_methods or {}, bindings=bindings, http=False)
     return ep
 
 
