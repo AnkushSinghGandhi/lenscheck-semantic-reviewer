@@ -133,9 +133,9 @@ def _top_findings(changes, findings, contradictions, guards=(), n=3):
             continue
         rows = f.get("rows") or []
         route, _, where = (rows[0] if rows else ("", "", ""))
-        txt = f'{f.get("sev", CRIT)} {f.get("stmt", "")}'
-        txt += f" — `{route}`" if route else ""
-        txt += f" — verify `{where}`" if where else ""
+        txt = f'{f.get("sev", CRIT)} {enforce_mod.plain_rule(f)[0]}'
+        txt += f" — {_route_label(route)}" if route else ""
+        txt += f" — look at `{where}`" if where else ""
         out.append(txt)
     for g in guards:
         txt = f'{g.get("sev", MED)} {g.get("text", "")} on `{g.get("route", "")}`'
@@ -409,6 +409,25 @@ def _change_section(c):
     return L
 
 
+def _violation_line(rule_id, row, changes):
+    """One endpoint that breaks a rule: who can call it, and the data that makes the rule apply."""
+    route, auth = (list(row) + ["", ""])[:2]
+    ep = next((c["ep"] for c in changes if c.get("route") == route and c.get("ep") is not None), None)
+    what = []
+    if ep is not None and rule_id == "pii-egress-authed":
+        for x in sorted(items(ep, "e6_pii")):
+            field, arrow, sink = x.partition(" → ")
+            if arrow:
+                what.append(f"sends {field} to " + ("the response" if sink == "response" else sink))
+    elif ep is not None and rule_id == "auth-before-write":
+        tables = sorted({t.rsplit(":", 1)[0] for t in items(ep, "e3_db_tables") if t.endswith(":write")})
+        if tables:
+            what.append("writes " + ", ".join(tables))
+    who = "open to anyone, no login" if ep is not None and is_open(ep) else f"login check: {auth or 'none found'}"
+    return f"{_route_label(route, getattr(ep, 'methods', None) or ())}: {_md(who)}" + \
+        ("".join(f"; {_md(w)}" for w in what))
+
+
 def _dest_line(dest, changes, blob):
     """One approved-list miss: the destination, the line that calls it, and the endpoints that reach it."""
     reach, where = [], ""
@@ -439,18 +458,23 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     items = []
 
     for c in contradictions:
-        items.append(dict(sev=CRIT, title="Intent mismatch",
+        items.append(dict(sev=CRIT, title="Intent mismatch", rule=True,
                           detail=_md(_short(c.get("why", ""), SHOW_DETAIL)), where="",
                           routes=[], check=True))
 
     for f in alerts:
         rows = f.get("rows") or []
         where = rows[0][2] if rows and len(rows[0]) > 2 else ""
-        item = dict(sev=f.get("sev", CRIT), title=_md(f.get("stmt", "")), detail="",
-                    where=where, routes=[_route_label(r[0]) for r in rows if r], check=True)
+        rtitle, rule = enforce_mod.plain_rule(f)
+        broke = ("" if not rows else " This endpoint does not:" if len(rows) == 1
+                 else f" These {len(rows)} endpoints do not:")
+        item = dict(sev=f.get("sev", CRIT), title=_md(rtitle), rule=True,
+                    detail=_md(f"Team rule: {rule}") + broke if rule else "", where=where, routes=[], check=True,
+                    lines=[_violation_line(f.get("id") or "", r, changes) for r in rows if r])
         if f.get("dests"):      # allowlist rule: name every new destination, where it is called, who reaches it
-            item["detail"] = ("This PR calls outside addresses that are not on the approved list. "
-                              "Approve them in the team rules file, or remove the call:")
+            item["detail"] = ((_md(f"Team rule: {rule}") + " ") if rule else "") + (
+                "This PR calls outside addresses that are not on the list. "
+                "Approve them in the team rules file, or remove the call:")
             item["lines"] = [_dest_line(d, changes, blob) for d in f["dests"]]
         items.append(item)
 
@@ -501,7 +525,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         label = _route_label(c.get("route", ""), getattr(ep, "methods", None) or ())
         why = c.get("why", "")
         items.append(dict(sev=c.get("sev", MED), title="New endpoint " + label,
-                          detail="" if "open to the public" in why else _md(_short(why, SHOW_DETAIL)), where=_anchor(c),
+                          detail="" if "open to the public" in why else _md(_short(_upper_first(_say_plainly(why)), SHOW_DETAIL)), where=_anchor(c),
                           routes=[label], check=True, lines=[_auth_line(ep)] if ep is not None else []))
 
     removed = [c for c in changes if c.get("kind") == "REMOVED ENDPOINT"]
@@ -518,7 +542,9 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         items.append(dict(sev=LOW, title=f"{len(refactors)} handler(s) renamed, behaviour unchanged",
                           detail="", where="", routes=[], check=False))
 
-    items.sort(key=lambda i: (0 if i["check"] else 1, order.get(i["sev"], 9), -len(i["routes"])))
+    # broken team rules and intent mismatches lead, then the worst changes
+    items.sort(key=lambda i: (0 if i["check"] else 1, 0 if i.get("rule") else 1, order.get(i["sev"], 9),
+                              -len(i["routes"])))
     check_items = [i for i in items if i["check"]]
     other_items = [i for i in items if not i["check"]]
 
@@ -526,7 +552,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         n = len(alerts)
         headline = f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
         if n == 1:
-            headline += f": {_md(alerts[0].get('stmt', ''))}"
+            headline += f": {_md(enforce_mod.plain_rule(alerts[0])[0])}"
     elif check_items:
         n = len(check_items)
         worst = min((i["sev"] for i in check_items), key=lambda s: order.get(s, 9))

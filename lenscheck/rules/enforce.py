@@ -42,6 +42,29 @@ def _violators(inv_id, eps):
     return []
 
 
+# each team rule said plainly: (short title, what the rule asks for). A rule without an entry keeps its
+# own statement as the title.
+_PLAIN = {
+    "pii-egress-authed": ("Personal data reachable without login",
+                          "an endpoint that reads personal data and sends it out (in the response, to an "
+                          "outside service or to a background job) must require login."),
+    "auth-before-write": ("Database write without login",
+                          "an endpoint that writes to the database must require login."),
+    "external-egress-allowlist": ("Calls an outside address that is not approved",
+                                  "the app may only send data to outside addresses on the approved list."),
+}
+
+
+def plain_rule(f):
+    """(title, the rule in one plain sentence) for a finding."""
+    rid = f.get("id") or ""
+    if rid.startswith("auth-group:"):
+        g = rid.split(":", 1)[1] or "/"
+        return (f"Endpoint under {g} without login",
+                f"every endpoint under {g} must require login, like the others there already do.")
+    return _PLAIN.get(rid, (f.get("stmt", ""), ""))
+
+
 def _all_dests(eps):
     out = set()
     for e in eps:
@@ -163,7 +186,10 @@ def render_section(findings):
         if f.get("id"):
             cwe = STANDARDS.get(f["id"], ("",))[0]
             why = f" · {cwe + ' · ' if cwe else ''}[why?]({RULES_DOC}#{rule_anchor(f['id'])})"
-        L.append(f"- **{icon} — {f['stmt']}**{why}")
+        title, rule = plain_rule(f)
+        L.append(f"- **{icon} — {title}**{why}")
+        if rule:
+            L.append(f"    - Team rule: {rule}" + (f" (`{f['stmt']}`)" if title != f["stmt"] else ""))
         if f["detail"]:
             L.append(f"    - {f['detail']}")
         if f["kind"] == "ACCEPTED":
