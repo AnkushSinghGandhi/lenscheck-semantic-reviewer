@@ -1,0 +1,800 @@
+#!/usr/bin/env python3
+"""
+Lenscheck live web service — stdlib only, no dependencies.
+
+Local:
+    python3 serve.py [--repo <default-repo-or-url>] [--invariants <corpus.json>] [--port 8765]
+
+Deployed (e.g. Render) it reads these env vars:
+    PORT                 port to bind (Render sets this)                     [default 8765]
+    HOST                 interface to bind                                   [default 0.0.0.0]
+    LENSCHECK_TOKEN          if set, /api/* requires ?token=... (lock down public deploys)
+    LENSCHECK_ALLOWED_REPOS  comma-separated substrings; only matching repos may be reviewed
+    LENSCHECK_BASE_PATH      serve under a sub-path, e.g. /lenscheck (behind a reverse proxy)
+    GITHUB_TOKEN         for private repos / GitHub API rate limits
+    LENSCHECK_DEFAULT_REPO   default repo shown in the UI
+    LENSCHECK_INVARIANTS     default invariant corpus path
+    LENSCHECK_DASHBOARD_DIR  where `lenscheck dashboard refresh` wrote dashboard.json
+    LENSCHECK_PII_GROUPS     comma-separated groups allowed to see per-endpoint PII on the dashboard
+    LENSCHECK_TRUST_PROXY    1 = trust X-Forwarded-Groups (set by oauth2-proxy in front of this server)
+    LENSCHECK_POLICY         branch rules source: file:PATH or github:OWNER/REPO/PATH@REF
+    LENSCHECK_ADMIN_GROUPS   comma-separated groups treated as admins (break-glass, on top of any policy)
+    LENSCHECK_ALLOWED_ORGS   comma-separated owners that monitored repos may come from
+"""
+import argparse
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+from lenscheck.review import diff as diff_pr           # noqa: E402
+from lenscheck.rules import invariants as inv_mod                          # noqa: E402
+from lenscheck.repo import map as map_repo           # noqa: E402
+from lenscheck.repo import crossrepo          # noqa: E402  — eager: pins its cache fingerprint to the code loaded at start
+from lenscheck.rules import policy as policy_mod                           # noqa: E402
+from lenscheck.server import access as access_mod                           # noqa: E402
+from lenscheck.gitutil import (is_url, git_toplevel, ensure_local, sh,   # noqa: E402
+                     current_branch, default_branch)
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # lenscheck/, where web/ lives
+CACHE = {}       # (repo, merge, base, head, pr, inv) -> review
+INV_CACHE = {}   # (repo, n) -> [candidate dict]  (discovery is expensive; cache per repo)
+MAP_CACHE = {}   # (repo, risky, app) -> whole-repo map
+
+
+def _discovered(repo, n):
+    """Discovered invariant candidates (corpus dicts) for `repo`, cached per (repo, n)."""
+    key = (repo, n)
+    if key not in INV_CACHE:
+        _, cands = inv_mod.discover(ensure_local(repo), n)
+        INV_CACHE[key] = inv_mod.corpus(cands)
+    return INV_CACHE[key]
+
+
+def _snippet_from(text, rel, line, ctx):
+    lines = text.splitlines()
+    start = max(1, line - ctx)
+    end = min(len(lines), line + ctx)
+    return {"found": True, "path": rel, "line": line, "start": start, "lines": lines[start - 1:end]}
+
+
+def source_snippet(repo, ref, rel, line, ctx=6):
+    """A few source lines around `line` of `rel`. `ref="WORKTREE"` reads the file straight off disk
+    (what the whole-repo map analyzed — works regardless of where the git root sits); any other ref
+    reads that exact git snapshot via `git show`. `{found: False}` if missing."""
+    if ref in (None, "", "WORKTREE"):
+        # `rel` comes from the request: an absolute path makes os.path.join drop `repo` entirely, and
+        # `../` (or a symlink) walks out of it — resolve first and refuse anything outside the repo
+        root = os.path.realpath(repo)
+        full = os.path.realpath(os.path.join(root, rel))
+        if full != root and not full.startswith(root + os.sep):
+            return {"found": False, "path": rel, "line": line}
+        try:
+            with open(full, encoding="utf-8", errors="replace") as f:
+                return _snippet_from(f.read(), rel, line, ctx)
+        except OSError:
+            return {"found": False, "path": rel, "line": line}
+    for r in ([ref, "HEAD"] if ref and ref != "HEAD" else ["HEAD"]):     # fall back to HEAD
+        text = sh("git", "-C", repo, "show", f"{r}:{rel}")
+        if text:
+            return _snippet_from(text, rel, line, ctx)
+    return {"found": False, "path": rel, "line": line}
+
+
+def _read_corpus(path):
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+
+def _load_demos(demo_dir):
+    """Read the demo manifest → {id: {title, repo, pr, file}}. Empty if no manifest."""
+    if not demo_dir:
+        return {}
+    try:
+        with open(os.path.join(demo_dir, "manifest.json"), encoding="utf-8") as f:
+            entries = json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {}
+    return {e["id"]: e for e in entries if e.get("id") and e.get("file")}
+
+
+def make_handler(cfg):
+    class Handler(BaseHTTPRequestHandler):
+        _NO_SECTION = object()
+        _access_cache = {"at": 0.0, "section": _NO_SECTION}
+        _access_lock = threading.Lock()
+
+        def log_message(self, *a):
+            pass
+
+        def _access_section(self):
+            """The policy's access section, cached for policy_ttl; unreadable fails closed."""
+            src = cfg.get("policy")
+            if not src or _default_missing(cfg):        # nothing saved yet is "no policy", not a broken one
+                return None
+            with self._access_lock:
+                now = time.time()
+                ttl = cfg.get("policy_ttl", 60)
+                if self._access_cache["at"] and now - self._access_cache["at"] < ttl:
+                    return self._access_cache["section"]
+                try:
+                    pol, _ = policy_mod.load(src, http=cfg.get("policy_http"))
+                    section = pol.get("access")
+                except Exception as e:
+                    print(f"lenscheck: cannot read policy {src}: {e}", file=sys.stderr)
+                    cached = self._access_cache["section"]
+                    section = access_mod.FAIL_CLOSED if cached is self._NO_SECTION else cached
+                # a failure is cached too, so a GitHub outage costs one slow read per ttl, not one per request
+                self._access_cache["at"] = now
+                self._access_cache["section"] = section
+                return section
+
+        def _who(self):
+            if cfg.get("local_owner"):                  # your own machine, no proxy in front: you own it
+                return {"user": "local", "email": None, "groups": [], "roles": ["admin"],
+                        "caps": access_mod.caps(["admin"])}
+            ident = access_mod.identity(self.headers, cfg.get("trust_proxy"))
+            section = self._access_section()
+            m = access_mod.mapping(section, cfg.get("pii_groups") or [],
+                                   cfg.get("admin_groups") or [])
+            roles = access_mod.roles(ident["groups"], m)
+            return {**ident, "roles": roles,
+                    "caps": access_mod.caps(roles, legacy=section is None)}
+
+        def _redirect(self, location):
+            try:
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            except (BrokenPipeError, ConnectionError):
+                pass
+
+        def _send(self, code, body, ctype):
+            data = body if isinstance(body, bytes) else body.encode("utf-8")
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionError):
+                pass   # client disconnected before we finished (refresh / navigated away) — ignore
+
+        def _json(self, code, obj):
+            self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
+
+        def _authorized(self, g):
+            if not cfg["token"]:
+                return True
+            got = g("token") or self.headers.get("X-Lenscheck-Token") or ""
+            return hmac.compare_digest(got.encode(), cfg["token"].encode())    # constant-time
+
+        def _repo_ok(self, repo):
+            if not cfg["allowed"]:
+                return True
+            # match the RESOLVED path, so `<allowed>/../../home/x` can't ride an allowed substring; a URL is
+            # matched without its ?query/#fragment (else `https://evil/x?<allowed>` would pass)
+            target = repo.split("?")[0].split("#")[0] if is_url(repo) else os.path.realpath(repo)
+            return any(a and a in target for a in cfg["allowed"])
+
+        def _flow(self, path, g):
+            """/api/flow/candidates → entrypoints + saved journeys of a repo; /api/flow → one flow's page data.
+            Every path that reaches the engine (repo, crossrepo repos, journey file) passes the allowlist."""
+            from lenscheck.repo import flow as flow_mod
+            repo = g("repo") or cfg["repo"]
+            if not repo or is_url(repo) or not os.path.isdir(repo):
+                return self._json(400, {"error": "flow needs a local repo path"})
+            if not self._repo_ok(repo):
+                return self._json(403, {"error": "repo not in allowlist"})
+            if path == "/api/flow/candidates":
+                jdir = g("journeys") or os.path.join(repo, ".flows")
+                if not self._repo_ok(jdir):
+                    return self._json(403, {"error": "journeys folder not in allowlist"})
+                entries = [{k: c.get(k, "") for k in ("kind", "route", "handler", "loc")}
+                           for c in flow_mod.candidates(repo)]
+                return self._json(200, {"repo": repo, "entries": entries, "journeys": flow_mod.list_journeys(jdir)})
+            xrepo = [r.strip() for r in (g("crossrepo") or "").split(",") if r.strip()]
+            journey, query = g("journey"), g("q")
+            spec = None
+            if journey:
+                if not (journey.endswith((".yaml", ".yml", ".json")) and self._repo_ok(journey)):
+                    return self._json(403, {"error": "journey must be a .yaml/.json file inside an allowed path"})
+                try:
+                    spec = flow_mod.load_journey(journey)
+                except (OSError, ValueError) as e:
+                    return self._json(400, {"error": str(e)})
+                if not xrepo:
+                    xrepo = [os.path.normpath(os.path.join(repo, p)) for p in spec.get("crossrepo") or []]
+            elif not query:
+                return self._json(400, {"error": "give q (an entrypoint) or journey (a file)"})
+            for spec_path in xrepo:
+                head, sep, _ = spec_path.rpartition("@")
+                if not self._repo_ok(head if (sep and os.path.isdir(head)) else spec_path):
+                    return self._json(403, {"error": f"crossrepo repo not in allowlist: {spec_path}"})
+            follow = [x.strip() for x in (g("follow") or "").split(",") if x.strip()] or \
+                ((spec or {}).get("follow") or None)
+            try:
+                if spec is not None:
+                    f = flow_mod.build_journey(repo, spec, crossrepo_paths=xrepo or None, follow=follow)
+                else:
+                    pick = int(g("pick")) if (g("pick") or "").isdigit() else None
+                    f = flow_mod.build_flow(repo, query, pick=pick, crossrepo_paths=xrepo or None, follow=follow)
+            except flow_mod.Ambiguous as e:
+                return self._json(409, {"error": "several entrypoints match — pick one", "ranked": e.ranked})
+            except LookupError as e:
+                if type(e) is not LookupError:
+                    raise
+                return self._json(404, {"error": str(e)})
+            return self._json(200, flow_mod.page_data(f, explain=g("explain") == "1", refresh=g("refresh") == "1"))
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            g = lambda k, d=None: (q.get(k) or [d])[0]  # noqa: E731
+            path = u.path
+            bp = cfg["base_path"]
+            if bp and path.startswith(bp):
+                path = path[len(bp):] or "/"
+            if cfg.get("app") == "dashboard":
+                if path in ("/", "", "/index.html"):
+                    return self._redirect((bp or "") + "/dashboard")
+                allowed = {"/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js",
+                           "/healthz", "/api/dashboard", "/api/config", "/api/flow",
+                           "/api/flow/candidates", "/api/policy"}
+                if path not in allowed:
+                    return self._json(404, {"error": "not found"})
+            try:
+                if path in ("/", "/index.html", "/app", "/app.html", ""):
+                    # `lenscheck serve` goes straight to the usage page (the review UI)
+                    return self._send(200, open(os.path.join(HERE, "web", "app.html"), "rb").read(),
+                                      "text/html; charset=utf-8")
+                if path in ("/map", "/map.html"):
+                    return self._send(200, open(os.path.join(HERE, "web", "map.html"), "rb").read(),
+                                      "text/html; charset=utf-8")
+                if path in ("/crossrepo", "/crossrepo.html"):
+                    return self._send(200, open(os.path.join(HERE, "web", "crossrepo.html"), "rb").read(),
+                                      "text/html; charset=utf-8")
+                if path in ("/dashboard", "/dashboard.html"):
+                    return self._send(200, open(os.path.join(HERE, "web", "dashboard.html"), "rb").read(),
+                                      "text/html; charset=utf-8")
+                if path in ("/flow", "/flow.html"):
+                    # the export template in "served" mode: no data baked in, the page fetches /api/flow
+                    with open(os.path.join(HERE, "web", "flow.template.html"), encoding="utf-8") as f:
+                        return self._send(200, f.read().replace("__FLOW_DATA__", "null"), "text/html; charset=utf-8")
+                if path == "/glossary.js":      # the shared hover glossary every page loads
+                    return self._send(200, open(os.path.join(HERE, "web", "glossary.js"), "rb").read(),
+                                      "application/javascript; charset=utf-8")
+                if path == "/healthz":
+                    return self._json(200, {"ok": True})
+
+                # pre-baked demos are public (no token, no engine) — served before the auth gate
+                if path == "/api/demos":
+                    return self._json(200, {"demos": [
+                        {"id": e["id"], "title": e.get("title", e["id"]),
+                         "repo": e.get("repo"), "pr": e.get("pr")} for e in cfg["demos"].values()]})
+                if path == "/api/review" and g("demo"):
+                    e = cfg["demos"].get(g("demo"))
+                    if not e:
+                        return self._json(404, {"error": f"unknown demo {g('demo')!r}"})
+                    try:
+                        with open(os.path.join(cfg["demo_dir"], e["file"]), encoding="utf-8") as f:
+                            return self._send(200, f.read(), "application/json; charset=utf-8")
+                    except OSError:
+                        return self._json(500, {"error": "demo file missing"})
+
+                if path.startswith("/api/") and not self._authorized(g):
+                    return self._json(401, {"error": "unauthorized — append ?token=…"})
+                # these values end up in a git argv, where a leading "-" is parsed as an OPTION
+                # (`base=--output=/x` → `git diff --output=/x` writes a file). No real ref, sha, path or
+                # URL starts with "-", so refuse them here, at the trust boundary.
+                for k in ("repo", "repos", "base", "head", "merge", "commit", "ref", "pr", "schema",
+                          "changed", "since", "crossrepo", "journey", "journeys", "follow"):
+                    if any(v.strip().startswith("-") for v in (g(k) or "").split(",")):
+                        return self._json(400, {"error": f"invalid {k}"})
+
+                if path == "/api/dashboard":
+                    from lenscheck.server import dashboard as dashboard_mod
+                    p = os.path.join(cfg.get("dashboard_dir") or dashboard_mod.default_out(), "dashboard.json")
+                    try:
+                        with open(p, encoding="utf-8") as f:
+                            data = json.load(f)
+                    except OSError:
+                        return self._json(404, {"error": "no dashboard data yet — run: lenscheck dashboard refresh [REPO ...]"})
+                    who = self._who()
+                    caps = who["caps"]
+                    if not caps:
+                        return self._json(403, {"error": "no Lenscheck role for you here — ask an admin"})
+                    if "pii" not in caps:
+                        _restrict_pii(data)
+                    if "risky" not in caps:
+                        _restrict_risky(data)
+                    if "trace" not in caps:
+                        data["flows"] = []
+                        data["journeys"] = []
+                    data["viewer"] = {"pii": "pii" in caps, "pii_groups": cfg.get("pii_groups") or [],
+                                      "token": bool(cfg.get("token")),
+                                      "sso": bool(cfg.get("trust_proxy")),
+                                      "user": who["user"], "email": who["email"],
+                                      "roles": who["roles"], "caps": caps}
+                    if "pii" in caps and cfg.get("trust_proxy"):
+                        audit = {"audit": "pii_view", "user": who["user"], "email": who["email"],
+                                 "at": datetime.now(timezone.utc).isoformat()}
+                        print(json.dumps(audit), flush=True)
+                    return self._json(200, data)
+                if path == "/api/policy":
+                    who = self._who()
+                    caps = who["caps"]
+                    if not caps:
+                        return self._json(403, {"error": "no Lenscheck role for you here — ask an admin"})
+                    src = cfg.get("policy")
+                    http = cfg.get("policy_http")
+                    out = {"source": src or None, "kind": None, "policy": None, "sha": None,
+                           "error": None, "can_edit": False, "can_edit_access": False,
+                           "can_accept": False, "roles": who["roles"], "path": None,
+                           "default": bool(cfg.get("policy_default")), "exists": True,
+                           "editor": who["email"] or who["user"], "pending": [],
+                           "history_url": None, "allowed_orgs": cfg.get("allowed_orgs") or []}
+                    if not src:
+                        out["error"] = "no branch rules configured — set LENSCHECK_POLICY"
+                        return self._json(200, out)
+                    out["can_edit"] = "propose_rules" in caps
+                    out["can_edit_access"] = "edit_access" in caps
+                    out["can_accept"] = "accept_findings" in caps
+                    try:
+                        s = policy_mod.parse_source(src)
+                    except Exception as e:
+                        out["error"] = str(e)
+                        return self._json(200, out)
+                    out["kind"] = s["kind"]
+                    if s["kind"] == "file":
+                        out["path"] = s["path"]
+                    try:
+                        if _default_missing(cfg):         # first visit: show the starter, the first Save writes it
+                            out["exists"] = False
+                            pol, sha = policy_mod.starter(), None
+                        else:
+                            pol, sha = policy_mod.load(src, http=http)
+                    except Exception as e:
+                        out["error"] = str(e)
+                    else:
+                        out["policy"], out["sha"] = pol, sha
+                        if s["kind"] == "github":
+                            out["history_url"] = (f"https://github.com/{s['repo']}/commits/"
+                                                  f"{s['ref']}/{s['path']}")
+                    try:
+                        out["pending"] = policy_mod.pending(src, http=http)
+                    except Exception:
+                        out["pending"] = []
+                    if g("repo") and out["policy"] is not None:
+                        out["resolved"] = policy_mod.resolve(out["policy"], g("repo"), g("base"))
+                    return self._json(200, out)
+                if path == "/api/config":
+                    return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
+                                            "locked": bool(cfg["allowed"]),
+                                            "has_demos": bool(cfg["demos"]),
+                                            "preload": cfg["preload"]})
+                if path == "/api/prs":
+                    repo = g("repo") or cfg["repo"]
+                    if not repo:
+                        return self._json(400, {"error": "no repo given"})
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    return self._json(200, {"repo": repo, "prs": diff_pr.list_merges(repo, int(g("n", "30")))})
+                if path == "/api/crossrepo":
+                    repos = [r.strip() for r in g("repos", "").split(",") if r.strip()]
+                    if len(repos) < 2:
+                        return self._json(400, {"error": "need at least two repos"})
+                    for spec in repos:
+                        head, sep, _ = spec.rpartition("@")
+                        rp = head if (sep and os.path.isdir(head)) else spec
+                        if not self._repo_ok(rp):
+                            return self._json(403, {"error": f"repo not in allowlist: {rp}"})
+                    schema_path = g("schema")        # a server-side path: same allowlist as repos, and JSON only
+                    if schema_path and not (schema_path.endswith(".json") and self._repo_ok(schema_path)):
+                        return self._json(403, {"error": "schema must be a .json file inside an allowed path"})
+                    changed = g("changed")           # must be one of `repos`, so it passed the allowlist above
+                    if changed and changed not in repos:
+                        return self._json(400, {"error": "changed must be one of the repos"})
+                    from lenscheck.repo import schema_dump
+                    from lenscheck.repo import xrepo_graph
+                    try:
+                        schema = schema_dump.load(schema_path) if schema_path else None
+                        data = crossrepo.build(repos, writes_only=(g("writes_only") == "1"), schema=schema)
+                        graph = xrepo_graph.build(data)
+                        data["graph"] = {"nodes": graph["nodes"], "edges": graph["edges"]}
+                        if changed:
+                            imp, cname, cfiles = crossrepo.change_impact(data, changed, g("since") or None)
+                            imp.update(changed_repo=cname, since=g("since") or "uncommitted vs HEAD",
+                                       changed_files=sorted(cfiles))
+                            data["impact"] = imp
+                    except ValueError as e:
+                        return self._json(400, {"error": str(e)})
+                    except Exception as e:
+                        return self._json(500, {"error": str(e)})
+                    return self._json(200, data)
+                if path in ("/api/flow", "/api/flow/candidates"):
+                    if "trace" not in self._who()["caps"]:
+                        return self._json(403, {"error": "tracing code needs the engineer role"})
+                    return self._flow(path, g)
+                if path == "/api/refs":
+                    repo = g("repo") or cfg["repo"]
+                    if not repo:
+                        return self._json(400, {"error": "no repo given"})
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    local = ensure_local(repo)
+                    return self._json(200, {"repo": repo,
+                                            "branches": diff_pr.list_branches(repo),
+                                            "commits": diff_pr.list_commits(repo, int(g("n", "50"))),
+                                            "current": current_branch(local),
+                                            "default": default_branch(local)})
+                if path == "/api/review":
+                    repo = g("repo") or cfg["repo"]
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    inv = g("invariants") or cfg["invariants"] or None
+                    key = (repo, g("merge"), g("base"), g("head"), g("pr"), g("commit"), inv)
+                    if key not in CACHE:
+                        res = diff_pr.run_review(repo, base=g("base"), head=g("head"),
+                                                 merge=g("merge"), pr=g("pr"), commit=g("commit"),
+                                                 invariants_path=inv)
+                        CACHE[key] = res["review"]
+                    return self._json(200, CACHE[key])
+                if path == "/api/map":
+                    repo = g("repo") or cfg["repo"]
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    key = (repo, g("risky"), g("app"), g("ref"))
+                    if key not in MAP_CACHE:
+                        MAP_CACHE[key] = map_repo.build_map(repo, risky=(g("risky") == "1"),
+                                                            app=g("app") or None, ref=g("ref") or None)
+                    return self._json(200, MAP_CACHE[key])
+                if path == "/api/source":
+                    # source snippet for a flow-graph node: git show <ref>:<path> around a line
+                    repo = g("repo") or cfg["repo"]
+                    if not repo:
+                        return self._json(400, {"error": "no repo given"})
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    rel, line = g("path"), int(g("line", "1"))
+                    if not rel:
+                        return self._json(400, {"error": "no path given"})
+                    return self._json(200, source_snippet(ensure_local(repo), g("ref") or "HEAD",
+                                                          rel, line, int(g("ctx", "6"))))
+                if path == "/api/invariants":
+                    repo = g("repo") or cfg["repo"]
+                    if not repo:
+                        return self._json(400, {"error": "no repo given"})
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    cands = _discovered(repo, int(g("snapshots", "6")))
+                    confirmed_ids = [c["id"] for c in _read_corpus(cfg["invariants"])
+                                     if c.get("confirmed")]
+                    return self._json(200, {"repo": repo, "candidates": cands,
+                                            "confirmed_ids": confirmed_ids,
+                                            "corpus": cfg["invariants"],
+                                            "can_confirm": bool(cfg["invariants"])})
+                if path == "/api/blame":
+                    repo = g("repo") or cfg["repo"]
+                    if not repo:
+                        return self._json(400, {"error": "no repo given"})
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    inv_id = g("id")
+                    if not inv_id:
+                        return self._json(400, {"error": "no invariant id (?id=…)"})
+                    result = inv_mod.blame_invariant(ensure_local(repo), inv_id, route=g("route"),
+                                                     n=int(g("snapshots", "8")), exact=g("exact") == "1")
+                    return self._json(200, {"repo": repo, "id": inv_id, "result": result,
+                                            "text": inv_mod.render_blame(result, inv_id, g("route"))})
+                return self._json(404, {"error": "not found"})
+            except (BrokenPipeError, ConnectionError):
+                return   # client went away mid-request — don't try to write a 500 to a dead socket
+            except Exception as e:
+                traceback.print_exc()
+                return self._json(500, {"error": str(e)})
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            g = lambda k, d=None: (q.get(k) or [d])[0]  # noqa: E731
+            path = u.path
+            bp = cfg["base_path"]
+            if bp and path.startswith(bp):
+                path = path[len(bp):] or "/"
+            if cfg.get("app") == "dashboard" and path != "/api/policy":
+                return self._json(404, {"error": "not found"})
+            try:
+                if not self._authorized(g):
+                    return self._json(401, {"error": "unauthorized — append ?token=…"})
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+
+                if path == "/api/invariants/confirm":
+                    body = json.loads(raw or b"{}")
+                    # Confirm one discovered candidate into the *server-configured* corpus only —
+                    # the client never supplies a write path (no arbitrary file writes).
+                    corpus_path = cfg["invariants"]
+                    if not corpus_path or is_url(corpus_path):
+                        return self._json(400, {"error": "confirming needs a local corpus file — "
+                                                "start `lenscheck serve --invariants <path.json>`"})
+                    repo = body.get("repo") or cfg["repo"]
+                    if not repo or str(repo).startswith("-"):        # a leading "-" would be a git option
+                        return self._json(400, {"error": "no / invalid repo"})
+                    if not self._repo_ok(repo):
+                        return self._json(403, {"error": "repo not in allowlist"})
+                    inv_id = body.get("id")
+                    cands = _discovered(repo, int(body.get("snapshots", 6)))
+                    match = next((c for c in cands if c["id"] == inv_id), None)
+                    if not match:
+                        return self._json(404, {"error": f"no discovered candidate {inv_id!r}"})
+                    confirmed = inv_mod.confirm_candidate(
+                        match, owner=body.get("owner"), keep_baseline=body.get("keep_baseline", True))
+                    merged = inv_mod.merge_corpus(_read_corpus(corpus_path), [confirmed])
+                    with open(corpus_path, "w", encoding="utf-8") as f:
+                        json.dump(merged, f, indent=2, ensure_ascii=False)
+                    return self._json(200, {"ok": True, "id": inv_id,
+                                            "confirmed_ids": [c["id"] for c in merged
+                                                              if c.get("confirmed")]})
+                if path == "/api/policy":
+                    ctype = self.headers.get("Content-Type") or ""
+                    if not ctype.startswith("application/json"):
+                        return self._json(415, {"error": "send application/json"})
+                    if self.headers.get("X-Lenscheck") != "1":
+                        return self._json(403, {"error": "missing X-Lenscheck header"})
+                    who = self._who()
+                    caps = who["caps"]
+                    if not caps:
+                        return self._json(403, {"error": "no Lenscheck role for you here — ask an admin"})
+                    src = cfg.get("policy")
+                    if not src:
+                        return self._json(404, {"error": "no branch rules configured — set LENSCHECK_POLICY"})
+                    try:
+                        body = json.loads(raw.decode("utf-8") or "{}")
+                    except (ValueError, UnicodeDecodeError):
+                        return self._json(400, {"errors": ["body: not valid JSON"]})
+                    if not isinstance(body, dict):
+                        return self._json(400, {"errors": ["body: not valid JSON"]})
+                    new = body.get("policy")
+                    sha = body.get("sha")
+                    errs = policy_mod.validate(new)
+                    if errs:
+                        return self._json(400, {"errors": errs})
+                    allowed = cfg.get("allowed_orgs") or []
+                    if allowed:
+                        low_orgs = {o.lower() for o in allowed}
+                        org_errs = []
+                        for slug in new.get("monitor") or []:
+                            if str(slug).split("/", 1)[0].lower() not in low_orgs:
+                                org_errs.append(f"monitor: {slug} is not in the allowed orgs "
+                                                f"({', '.join(allowed)})")
+                        if org_errs:
+                            return self._json(400, {"errors": org_errs})
+                    http = cfg.get("policy_http")
+                    try:
+                        # nothing saved yet: an empty current file (a roles section in `new` still needs admin)
+                        cur = {} if _default_missing(cfg) else policy_mod.load(src, http=http)[0]
+                    except (policy_mod.PolicyError, ValueError):
+                        # with no readable current file there's no roles section to compare against, so a
+                        # lead could drop it and reopen everything: only an admin may replace it
+                        if "edit_access" not in caps:
+                            return self._json(403, {"error": "the current rules can't be read — "
+                                                             "only an admin can replace them"})
+                        cur = {}
+                    except OSError as e:
+                        return self._json(502, {"error": f"could not read the current rules: {e}"})
+                    rules = any(new.get(k) != cur.get(k) for k in ("version", "default", "repos"))
+                    admin_part = (new.get("access") != cur.get("access")
+                                  or new.get("monitor") != cur.get("monitor"))
+                    acc_part = new.get("accepted") != cur.get("accepted")
+                    if not (rules or admin_part or acc_part):
+                        rules = True            # an empty edit still needs the rule-proposing role
+                    if rules and "propose_rules" not in caps:
+                        return self._json(403, {"error": "proposing rule changes needs the lead or admin role"})
+                    if admin_part and "edit_access" not in caps:
+                        return self._json(403, {"error": "changing roles or monitored repos needs the admin role"})
+                    if acc_part and "accept_findings" not in caps:
+                        return self._json(403, {"error": "accepting findings needs the lead, security or admin role"})
+
+                    editor = who["email"] or who["user"] or "dashboard"
+                    today = datetime.now(timezone.utc).date().isoformat()
+                    cur_acc = {}
+                    for e in cur.get("accepted") or []:
+                        if isinstance(e, dict):
+                            cur_acc[(str(e.get("repo", "")).lower(), e.get("rule"), e.get("route"))] = e
+                    for entry in new.get("accepted") or []:
+                        if not isinstance(entry, dict):
+                            continue
+                        key = (str(entry.get("repo", "")).lower(), entry.get("rule"), entry.get("route"))
+                        old = cur_acc.get(key)
+                        if old is None or (old.get("reason"), old.get("until")) != (entry.get("reason"),
+                                                                                    entry.get("until")):
+                            entry["by"], entry["at"] = editor, today
+                        else:
+                            if "by" in old:
+                                entry["by"] = old["by"]
+                            else:
+                                entry.pop("by", None)
+                            if "at" in old:
+                                entry["at"] = old["at"]
+                            else:
+                                entry.pop("at", None)
+                    try:
+                        res = policy_mod.save(src, new, sha, editor, http=http)
+                    except policy_mod.Conflict as e:
+                        return self._json(409, {"error": str(e)})
+                    except policy_mod.PolicyError as e:
+                        return self._json(400, {"errors": e.errors})
+                    audit = {"audit": "policy_proposed", "user": who["user"], "email": who["email"],
+                             "result": res.get("url") or res.get("sha"),
+                             "at": datetime.now(timezone.utc).isoformat()}
+                    print(json.dumps(audit), flush=True)
+                    return self._json(200, res)
+                return self._json(404, {"error": "not found"})
+            except (BrokenPipeError, ConnectionError):
+                return   # client went away mid-request — don't try to write a 500 to a dead socket
+            except Exception as e:
+                traceback.print_exc()
+                return self._json(500, {"error": str(e)})
+    return Handler
+
+
+def _restrict_pii(data):
+    """Drop which-endpoint-handles-personal-data detail; the counts stay."""
+    data["pii"] = []
+    for r in data.get("repos") or []:
+        for e in r.get("risky") or []:
+            e["tags"] = [t for t in e.get("tags") or [] if t != "pii"]
+
+
+def _restrict_risky(data):
+    """Drop per-endpoint review detail; counts and risky_total stay."""
+    for r in data.get("repos") or []:
+        r["risky"] = []
+        for f in (r.get("invariants") or {}).get("findings") or []:
+            if "routes" in f:
+                f["routes"] = []
+    for p in data.get("prs") or []:
+        review = p.get("review")
+        if isinstance(review, dict):
+            review["changes"] = []
+            review["flow"] = None
+            review["guards"] = []
+
+
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def local_owner(host, trust_proxy):
+    """Only this machine can reach the server and no SSO proxy speaks for users, so its user owns it."""
+    return host in LOOPBACK and not trust_proxy
+
+
+def policy_source(env_value, dashboard_dir):
+    """(source, is_default): LENSCHECK_POLICY when set, else `<dashboard dir>/policy.json`."""
+    if env_value:
+        return env_value, False
+    from lenscheck.server import dashboard as dashboard_mod
+    return f"file:{os.path.join(dashboard_dir or dashboard_mod.default_out(), 'policy.json')}", True
+
+
+def _default_missing(cfg):
+    """The settings are the built-in default file and nothing has been saved there yet."""
+    if not cfg.get("policy_default"):
+        return False
+    try:
+        s = policy_mod.parse_source(cfg.get("policy") or "")
+    except ValueError:
+        return False
+    return s["kind"] == "file" and not os.path.exists(s["path"])
+
+
+def _norm_repo(r):
+    return r if (not r or is_url(r)) else os.path.abspath(r)
+
+
+def main(argv=None, app="full"):
+    ap = argparse.ArgumentParser(description="Lenscheck web UI. Run inside a git repo to auto-select it.")
+    ap.add_argument("--repo", default=os.environ.get("LENSCHECK_DEFAULT_REPO", ""),
+                    help="repo path or URL (default: the git repo of the current directory)")
+    ap.add_argument("--invariants", default=os.environ.get("LENSCHECK_INVARIANTS", ""))
+    host_default = os.environ.get("HOST") or ("127.0.0.1" if app == "dashboard" else "0.0.0.0")
+    ap.add_argument("--host", default=host_default)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
+    # preload a review straight into the UI:
+    ap.add_argument("--pr", help="open this GitHub PR number on load")
+    ap.add_argument("--commit", help="open this commit's diff on load")
+    ap.add_argument("--merge", help="open this merge commit on load")
+    ap.add_argument("--base", help="open this base..head on load (with --head)")
+    ap.add_argument("--head")
+    ap.add_argument("--no-open", action="store_true", help="don't open a browser window")
+    ap.add_argument("--insecure", action="store_true",
+                    help="dashboard-only: allow an open bind with no proxy/token")
+    ap.add_argument("--demo-dir", default=os.environ.get("LENSCHECK_DEMO_DIR", ""),
+                    help="folder of pre-baked reviews (with manifest.json) to serve as demos")
+    args = ap.parse_args(argv)
+
+    # auto-select the current git repo when no repo was given
+    repo = args.repo or git_toplevel(os.getcwd())
+
+    preload = {k: v for k, v in {"pr": args.pr, "commit": args.commit, "merge": args.merge,
+                                 "base": args.base, "head": args.head}.items() if v}
+
+    cfg = {
+        "repo": _norm_repo(repo),
+        "invariants": _norm_repo(args.invariants),
+        "token": os.environ.get("LENSCHECK_TOKEN", ""),
+        "allowed": [s.strip() for s in os.environ.get("LENSCHECK_ALLOWED_REPOS", "").split(",") if s.strip()],
+        "base_path": os.environ.get("LENSCHECK_BASE_PATH", "").rstrip("/"),
+        "dashboard_dir": os.environ.get("LENSCHECK_DASHBOARD_DIR", ""),
+        "pii_groups": [s.strip() for s in os.environ.get("LENSCHECK_PII_GROUPS", "").split(",") if s.strip()],
+        "trust_proxy": os.environ.get("LENSCHECK_TRUST_PROXY") == "1",
+        "admin_groups": [s.strip() for s in os.environ.get("LENSCHECK_ADMIN_GROUPS", "").split(",") if s.strip()],
+        "allowed_orgs": [s.strip() for s in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if s.strip()],
+        "app": app,
+        "policy_http": None,
+        "policy_ttl": 60,
+        "preload": preload,
+        "demo_dir": args.demo_dir,
+        "demos": _load_demos(args.demo_dir),
+    }
+    cfg["policy"], cfg["policy_default"] = policy_source(os.environ.get("LENSCHECK_POLICY", ""),
+                                                         cfg["dashboard_dir"])
+    cfg["local_owner"] = local_owner(args.host, cfg["trust_proxy"])
+    if app == "dashboard" and args.host not in ("127.0.0.1", "localhost", "::1") \
+            and not cfg["token"] and not cfg["trust_proxy"] and not args.insecure:
+        print(f"refusing to serve the dashboard on {args.host} with no login: put it behind an SSO "
+              "proxy (LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure",
+              file=sys.stderr)
+        return 2
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
+    shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
+    url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
+    if app == "dashboard":
+        print(f"Lenscheck dashboard → {url}dashboard")
+        print(f"settings: {cfg['policy']}" + (" (created on first Save)" if _default_missing(cfg) else ""))
+        if cfg["local_owner"]:
+            print("access: you own this server (127.0.0.1, no proxy) — everything is editable")
+        else:
+            print("access: roles from the settings' access section (or the open default without one)")
+    else:
+        print(f"Lenscheck  →  {url}")
+    print(f"  dashboard: {url}dashboard")
+    print(f"  repo: {cfg['repo'] or '(enter one in the UI)'}" + ("  [auto-detected]" if not args.repo and cfg['repo'] else ""))
+    if preload:
+        print(f"  preloading: {preload}")
+    if cfg["token"]:
+        print("  access:       token required (?token=…)")
+    elif args.host == "0.0.0.0":
+        print("  note: bound on 0.0.0.0 with no LENSCHECK_TOKEN — fine locally, set a token if exposed.")
+    if cfg["allowed"]:
+        print(f"  allowlist:    {cfg['allowed']}")
+    if cfg["pii_groups"]:
+        print(f"  PII detail:   only for groups {cfg['pii_groups']}")
+        if not cfg["trust_proxy"]:
+            print("  note: LENSCHECK_TRUST_PROXY is off, so no one gets PII detail (no trusted group header).")
+        elif args.host != "127.0.0.1":
+            print("  note: trusting X-Forwarded-Groups — bind HOST=127.0.0.1 behind the proxy, or anyone can forge it.")
+    if app != "dashboard" and not args.no_open and not os.environ.get("PORT"):   # local run, not a hosted deploy
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nbye")
+
+
+if __name__ == "__main__":
+    main()

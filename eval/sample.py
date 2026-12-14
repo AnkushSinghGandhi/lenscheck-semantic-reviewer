@@ -14,8 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from extractor import analyze_repo  # noqa: E402
-from diff_pr import auth_str, is_open  # noqa: E402
+from lenscheck.engine import analyze_repo  # noqa: E402
+from lenscheck.review.diff import auth_str, is_open  # noqa: E402
 
 QUOTA = {"open_write": 15, "authed_write": 10, "write": 10, "pii": 8, "external": 7}
 HERE = os.path.dirname(os.path.abspath(__file__))
