@@ -75,6 +75,26 @@ def test_only_rules_this_pr_breaks_are_shown():
     assert not nothing or "team rules" not in nothing[0]
 
 
+def test_a_broken_rule_says_what_it_asks_for_and_what_this_endpoint_does():
+    # "PII read + egress only on authenticated endpoints" means nothing to most readers: say the rule plainly,
+    # name the endpoint that breaks it and the data involved, and keep it above ordinary changes
+    ep = Endpoint(route="public/<int:cid>/leads/", handler="PublicLeads", file="apps/a/views.py", line=5,
+                  methods=["GET"])
+    ep.e2_auth = Edge("✓", ["AllowAny"])
+    ep.e6_pii = Edge("⚠", ["user_email → response @ apps/a/report.py:9"])
+    new = dict(sev=CRIT, kind="NEW ENDPOINT", route=ep.route, ep=ep, why="new endpoint", detail="",
+               locs=[], entry="http")
+    meta = dict(META, findings=[{"kind": "NEW VIOLATION", "sev": CRIT, "id": "pii-egress-authed",
+                                 "stmt": "PII read + egress only on authenticated endpoints",
+                                 "rows": [(ep.route, "AllowAny", "apps/a/views.py:5")]}])
+    c = render_comment(_pr631_like() + [new], meta, report_url="u")
+    assert "Breaks 1 team rule: Personal data reachable without login" in c, c[:120]
+    assert c.splitlines()[1].startswith("PR #7: touch campaigns"), c.splitlines()[1]   # the PR title stays
+    assert re.findall(r"^\d+\. .*", c, re.M)[0] == "1. 🔴 **Personal data reachable without login**"
+    assert "Team rule: an endpoint that reads personal data and sends it out" in c
+    assert "GET /public/{cid}/leads/: open to anyone, no login; sends user\\_email to the response" in c, c
+
+
 def test_every_new_fact_is_a_plain_line_and_the_egress_rule_names_destinations():
     sub = ["new external call: requests.post -> settings.ASSIGN_URL",
            "new async dispatch: celery.delay -> send_leads",
