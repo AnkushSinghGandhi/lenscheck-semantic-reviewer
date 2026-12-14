@@ -311,7 +311,7 @@ def _display(key):
     if base.startswith("self:"):
         return f"self.{base.rsplit(':', 1)[-1]}()"
     if base.startswith("func:"):
-        return f"{base[len('func:'):]}()"
+        return f"{base[len('func:'):].split('@', 1)[0]}()"
     if base.startswith("manager:"):
         c, _, m = base[len("manager:"):].rpartition(".")
         return f"{c}.objects.{m}()"

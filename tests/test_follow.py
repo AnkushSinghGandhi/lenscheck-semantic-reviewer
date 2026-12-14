@@ -247,3 +247,25 @@ def test_constructed_container_is_followed_into_getitem():
         f.write("from fastapi import FastAPI\napp = FastAPI()\nfrom rows import LazyRows\n"
                 "@app.get('/thing')\ndef handler():\n    return LazyRows(1)\n")
     assert "Lead" in _models_read(d)
+
+
+def test_a_bare_call_follows_the_imported_function_not_the_nearer_namesake(tmp_path):
+    # two top-level `save_lead` defs: the view imports the one in helpers/, while views/ holds a nearer
+    # namesake that writes another table. The imported one is what runs.
+    (tmp_path / "app" / "views").mkdir(parents=True)
+    (tmp_path / "app" / "helpers").mkdir()
+    for d in ("app", "app/views", "app/helpers"):
+        (tmp_path / d / "__init__.py").write_text("")
+    (tmp_path / "app" / "models.py").write_text(
+        "from django.db import models\nclass Lead(models.Model):\n    pass\nclass Audit(models.Model):\n    pass\n")
+    (tmp_path / "app" / "helpers" / "submit.py").write_text(
+        "from app.models import Lead\ndef save_lead(d):\n    Lead.objects.create(**d)\n")
+    (tmp_path / "app" / "views" / "legacy.py").write_text(
+        "from app.models import Audit\ndef save_lead(d):\n    Audit.objects.create(**d)\n")
+    (tmp_path / "app" / "views" / "api.py").write_text(
+        "from app.helpers.submit import save_lead\n"
+        "def thing(request):\n    return save_lead(request.POST)\n")
+    (tmp_path / "app" / "urls.py").write_text(
+        "from django.urls import path\nfrom app.views.api import thing\nurlpatterns = [path('api/thing/', thing)]\n")
+    facts = [i.split(" @ ")[0] for i in _thing_ep(str(tmp_path)).e3_db_tables.items]
+    assert any(f.startswith("Lead:write") for f in facts), facts

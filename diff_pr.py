@@ -150,17 +150,20 @@ def egress_payload(groups, only_routes=None):
 def render_egress_section(groups, only_routes=None, cap=8):
     """Markdown for the shared-egress groups. `only_routes` keeps just groups touching those routes
     (so a PR report shows only egress the change participates in); None shows all (full-repo view)."""
-    rows = egress_payload(groups, only_routes)
+    rows = [g for g in egress_payload(groups, only_routes) if g["dest"] != "?"]   # unknown addresses aren't one place
     if not rows:
         return ""
-    flag = {"partial": " · ⚠ partial", "unresolved": " · ? unresolved", "ok": ""}
-    L = ["### 🌐 Shared egress (fan-in)\n",
-         "_Endpoints funnelling through the same outbound call — verify the destination once, "
-         "not once per route._\n"]
+    flag = {"partial": " (⚠ partial: part of the address is built at runtime)",
+            "unresolved": " (address not worked out)", "ok": ""}
+    L = ["### 🌐 Outside services these changes call\n",
+         "_Each address below is called by several endpoints. Check the address once and it covers all of "
+         "them." + (" **Bold** routes are part of this change._\n" if only_routes else "_\n")]
     for g in rows[:cap]:
         routes = g["routes"]
-        L.append(f"- **{g['count']} endpoints → `{g['dest']}`**{flag[g['status']]}")
-        L.append("    " + ", ".join(f"`{r}`" for r in routes[:12]) + (" …" if len(routes) > 12 else ""))
+        shown = ", ".join(f"**{_route_label(r)}**" if only_routes and r in only_routes else _route_label(r)
+                          for r in routes[:12])
+        L.append(f"- `{g['dest']}`{flag[g['status']]}: {g['count']} endpoints")
+        L.append("    " + shown + (f" +{len(routes) - 12} more" if len(routes) > 12 else ""))
     return "\n".join(L)
 
 
@@ -475,7 +478,7 @@ def _english_join(parts):
 
 def _names(names, cap=3):
     xs = sorted(names)
-    shown = ", ".join(f"`{x}`" for x in xs[:cap])
+    shown = ", ".join("`" + re.sub(r"<(?:[a-z]+:)?(\w+)>", r"{\1}", x or "/") + "`" for x in xs[:cap])
     return shown + (f" +{len(xs) - cap} more" if len(xs) > cap else "")
 
 
@@ -694,7 +697,7 @@ def mermaid_sequence(changes, cap=12):
             seen.add(hid)
         meth = ",".join(ep.methods) or "?"
         L.append(f"    Client->>{hid}: {tag.get(c['kind'], c['sev'])} {_mm_label(meth)} "
-                 f"{_mm_label(c['route'])}")
+                 f"{_mm_label(c['route'] or '/')}")
         for t in sorted(items(ep, "e3_db_tables")):
             name, _, kind = t.partition(":")
             L.append(f"    {hid}->>Database: {_mm_label((kind or 'access') + ' ' + name)}")
@@ -769,9 +772,9 @@ def _top_findings(changes, findings, contradictions, guards=(), n=3):
     order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
     for c in sorted(changes, key=lambda c: order.get(c["sev"], 9)):
         anchor = _anchor(c)
-        txt = f'{c["sev"]} {c["kind"]} `{c["route"]}` — {_short(c["why"])}'
-        txt += f" — verify `{anchor}`" if anchor else ""
-        txt += f" · shares data with {c['blast']} endpoint(s)" if c.get("blast") else ""
+        txt = f'{c["sev"]} {_change_title(c)} — {_plain_why(c)}'
+        txt += f" — look at `{anchor}`" if anchor else ""
+        txt += f" · {c['blast']} other endpoints share its data" if c.get("blast") else ""
         out.append(txt)
     return out[:n]
 
@@ -824,12 +827,18 @@ def _upper_first(s):
     return s[:1].upper() + s[1:] if s else s
 
 
+# how much the PR comment shows before pointing at the full report
+SHOW_ITEMS = 10          # "Check these" and "Also changed" items each
+SHOW_ROUTES = 8          # routes named per item
+SHOW_DETAIL = 300        # chars of an item's one-line reason
+
+
 def _routes_text(routes):
     if not routes:
         return ""
-    shown = ", ".join(routes[:4])
-    if len(routes) > 4:
-        shown += f" +{len(routes) - 4} more"
+    shown = ", ".join(routes[:SHOW_ROUTES])
+    if len(routes) > SHOW_ROUTES:
+        shown += f" +{len(routes) - SHOW_ROUTES} more"
     return shown
 
 
@@ -867,6 +876,167 @@ def _auth_line(ep):
     return "🔒 Login required" + (f" ({_md(', '.join(e.items))})" if e.items else "")
 
 
+_KIND = {"CHANGED": "Changed", "NEW ENDPOINT": "New endpoint", "REMOVED ENDPOINT": "Removed endpoint",
+         "REFACTOR": "Renamed, same behaviour"}
+_EDGE_WORDS = [("e2_auth", "Login check"), ("e3_db_tables", "Database"), ("e4_external", "Outside calls"),
+               ("e5_async", "Background jobs"), ("e6_pii", "Personal data"), ("e7_cache", "Cache")]
+# the analyzer's short notes, said plainly (longest first: one key can sit inside another)
+_PLAIN_NOTE = [
+    ("pattern-detected; not in a Celery-only view", "found from the .delay() / .apply_async() call pattern"),
+    ("write hidden in manager/service", "some of this happens inside a helper or service; lenscheck followed "
+                                        "the calls to find it"),
+    ("no permission_classes and no DRF default resolvable", "could not tell whether login is required"),
+    ("dest partially resolved", "part of the address is built at runtime"),
+    ("dest unresolved", "lenscheck could not work out the address"),
+    ("host in settings", "the address comes from settings, not from the code"),
+    ("via helper", "used inside a helper"),
+    ("indirect", "it happens inside a helper, not in the handler itself"),
+]
+
+
+def _change_title(c):
+    """'Changed: GET,POST /campaigns/' — what happened, to which endpoint."""
+    ep = c.get("ep")
+    return f"{_KIND.get(c['kind'], c['kind'].title())}: " \
+           f"{_route_label(c.get('route', ''), getattr(ep, 'methods', None) or ())}"
+
+
+# analyzer reasons → plain words (report text only; the JSON keeps the raw reason)
+_PLAIN_REASON = [("exposes a PII path with open/unspecified auth",
+                  "returns personal data, and it is open or its login check is unclear"),
+                 ("*unauthenticated* endpoint performs DB writes", "endpoint writes to the database with no login check"),
+                 ("reads PII and has an egress path", "reads personal data and also calls outside services"),
+                 ("handler not resolved in repo (library/external view)",
+                  "lenscheck could not find its code (a library or external view)"),
+                 ("off-platform", "outside the app"), ("PII", "personal data"), ("a DB write", "a database write"),
+                 ("money/payment path", "payment path")]
+
+
+def _say_plainly(text):
+    for key, plain in _PLAIN_REASON:
+        text = text.replace(key, plain)
+    return text
+
+
+def _plain_reasons(c):
+    return [_human(_say_plainly(p)) for s in (c.get("sub") or [c.get("why", "")]) for p in _plain_sub(s)]
+
+
+def _plain_why(c):
+    """The first reason, and how many more there are (cut whole, never mid-word)."""
+    rs = _plain_reasons(c)
+    return rs[0] + (f" (+{len(rs) - 1} more)" if len(rs) > 1 else "") if rs else ""
+
+
+def _plain_fact(fact):
+    """One fact ('requests.post -> X (via call)', 'Lead:write', 'email → requests.post') in plain words."""
+    f = str(fact).replace(" (via call)", "").strip()
+    m = re.match(r"^([\w<>]+):(read|write)$", f)
+    if m:
+        what = "an object of unknown type" if m.group(1) == "<instance>" else f"`{m.group(1)}`"
+        return f"{'reads' if m.group(2) == 'read' else 'writes'} {what}"
+    if " → " in f:
+        field, _, sink = f.partition(" → ")
+        return f"personal data `{field}` goes to " + ("the response" if sink == "response" else f"`{sink}`")
+    if " -> " in f:
+        fn, _, dest = f.partition(" -> ")
+        verb = fn.rpartition(".")[2]
+        if verb in ("delay", "apply_async", "send_task") or fn == "threading.Thread":
+            return f"starts background job `{dest}`"
+        if verb.upper() in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+            return f"{verb.upper()} request to `{dest}`"
+        return f"calls `{fn}` → `{dest}`"
+    m = re.fullmatch(r"reads (\w+)", f)
+    if m:
+        return f"reads `{m.group(1)}` (a table about people)"
+    if re.fullmatch(r"\w+", f):
+        return f"personal data field `{f}`"
+    return f"`{f}`"
+
+
+def _plain_note(note):
+    for key, plain in _PLAIN_NOTE:
+        note = note.replace(key, plain)
+    return note
+
+
+def _auth_short(ep):
+    if _kind(ep) != "http":
+        return "background only"
+    if ep.e2_auth.status == "?":
+        return "⚠️ unknown"
+    return "🔓 anyone" if is_open(ep) else "🔒 logged-in users"
+
+
+def _unsure(ep):
+    """What lenscheck could not fully confirm for this endpoint, in plain words."""
+    out = []
+    for edge, label in _EDGE_WORDS:
+        e = getattr(ep, edge, None)
+        if e is None or e.status not in ("⚠", "?") or not (e.items or e.note):
+            continue
+        if edge == "e2_auth" and _kind(ep) != "http":
+            continue
+        out.append(f"{label}: " + (_plain_note(e.note) if e.note else "not fully confirmed, check by hand"))
+    if getattr(ep, "follow_stop", "") in ("ceiling", "budget"):
+        out.append(f"Lenscheck stopped following calls at its {ep.follow_stop} limit (depth {ep.follow_depth}), "
+                   "so facts deeper down may be missing")
+    return out
+
+
+def _touches(ep):
+    """Everything the endpoint does now, old and new, one line per kind."""
+    tables = getattr(ep, "tables", {}) or {}
+
+    def model(m):
+        if m == "<instance>":
+            return "an object of unknown type"
+        t = tables.get(m, {}).get("table")
+        return f"`{m}`" + (f" ({t})" if t else "")
+    db = sorted(items(ep, "e3_db_tables"))
+    rows = [("Reads", [model(x.rsplit(":", 1)[0]) for x in db if x.endswith(":read")]),
+            ("Writes", [model(x.rsplit(":", 1)[0]) for x in db if x.endswith(":write")]),
+            ("Calls out", [_plain_fact(x) for x in sorted(items(ep, "e4_external"))]),
+            ("Background jobs", [_plain_fact(x) for x in sorted(items(ep, "e5_async"))]),
+            ("Cache", [f"`{x}`" for x in sorted(items(ep, "e7_cache"))]),
+            ("Personal data", [_plain_fact(x) for x in sorted(items(ep, "e6_pii"))])]
+    return [f"- **{k}:** " + ", ".join(v) for k, v in rows if v]
+
+
+def _change_section(c):
+    ep = c["ep"]
+    new = c["kind"] == "NEW ENDPOINT"
+    L = [f"### {c['sev']} {_change_title(c)}", f"Handler `{ep.handler}` at `{ep.file}:{ep.line}`", ""]
+    L.append("**What went away**" if c["kind"] == "REMOVED ENDPOINT" else "**What's new**")
+    L += [f"- {r}" for r in _plain_reasons(c)]
+    if c.get("detail") and not c["detail"].startswith("auth:"):     # auth has its own line below
+        L.append(f"- {c['detail']}")
+    L.append(f"\n**Who can call it:** {_auth_line(ep)}")
+    if c.get("blast"):
+        L.append(f"\n**Shared data:** {c['blast']} other endpoints use the same tables or services. If this "
+                 "change breaks something, check them too.")
+    where = {}
+    for loc in _dedupe(c.get("locs") or []):
+        fact, _, w = loc.partition(" @ ")
+        where.setdefault(w, []).append(_plain_fact(fact))
+    if where:
+        L.append("\n**Where to look**")
+        L += [f"- `{w}`: " + "; ".join(_dedupe(fs)) for w, fs in where.items() if w]
+    unsure = _unsure(ep)
+    if unsure:
+        L.append("\n**Not 100% sure**")
+        L += [f"- {u}" for u in unsure]
+    touches = _touches(ep)
+    if touches and new:
+        L.append("\n**What it does**")
+        L += touches
+    elif touches:
+        L += ["\n<details><summary>Everything this endpoint does now (old and new)</summary>\n"] + touches + \
+             ["\n</details>"]
+    L.append("")
+    return L
+
+
 def _dest_line(dest, changes, blob):
     """One approved-list miss: the destination, the line that calls it, and the endpoints that reach it."""
     reach, where = [], ""
@@ -898,7 +1068,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
 
     for c in contradictions:
         items.append(dict(sev=CRIT, title="Intent mismatch",
-                          detail=_md(_short(c.get("why", ""), 150)), where="",
+                          detail=_md(_short(c.get("why", ""), SHOW_DETAIL)), where="",
                           routes=[], check=True))
 
     for f in alerts:
@@ -959,7 +1129,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         label = _route_label(c.get("route", ""), getattr(ep, "methods", None) or ())
         why = c.get("why", "")
         items.append(dict(sev=c.get("sev", MED), title="New endpoint " + label,
-                          detail="" if "open to the public" in why else _md(_short(why, 150)), where=_anchor(c),
+                          detail="" if "open to the public" in why else _md(_short(why, SHOW_DETAIL)), where=_anchor(c),
                           routes=[label], check=True, lines=[_auth_line(ep)] if ep is not None else []))
 
     removed = [c for c in changes if c.get("kind") == "REMOVED ENDPOINT"]
@@ -1005,7 +1175,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
 
     if check_items:
         L.append("**Check these**")
-        for i, it in enumerate(check_items[:5], 1):
+        for i, it in enumerate(check_items[:SHOW_ITEMS], 1):
             L.append(f"{i}. {it['sev']} **{it['title']}**")
             if it["detail"]:
                 L.append(f"   {it['detail']}")
@@ -1014,20 +1184,20 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
             parts = [p for p in [_link(it["where"], blob), _routes_text(it["routes"])] if p]
             if parts:
                 L.append("   " + " · ".join(parts))
-        if len(check_items) > 5:
-            L.append(f"+{len(check_items) - 5} more to check in the full report")
+        if len(check_items) > SHOW_ITEMS:
+            L.append(f"+{len(check_items) - SHOW_ITEMS} more to check in the full report")
         L.append("")
 
     if other_items:
         L.append("**Also changed**")
-        for it in other_items[:5]:
+        for it in other_items[:SHOW_ITEMS]:
             line = f"- {it['sev']} {it['title']}"
             link = _link(it["where"], blob)
             if link:
                 line += f" — {link}"
             L.append(line)
-        if len(other_items) > 5:
-            L.append(f"- +{len(other_items) - 5} more in the full report")
+        if len(other_items) > SHOW_ITEMS:
+            L.append(f"- +{len(other_items) - SHOW_ITEMS} more in the full report")
         L.append("")
 
     whys = " ".join(str(c.get("why", "")) for c in changes).lower()
@@ -1068,8 +1238,8 @@ def render(changes, meta):
     contradictions = meta.get("contradictions") or []
     guards = meta.get("guards") or []
     emoji, headline, reason = _verdict(changes, findings, contradictions, guards)
-    L = [f"# Semantic Review — {meta['title']}",
-         f"\n`{meta['base']}` → `{meta['head']}`  |  line diff: {meta['shortstat']}\n",
+    L = [f"# Lenscheck review — {meta['title']}",
+         f"\n`{meta['base']}` → `{meta['head']}` · {meta['shortstat']}\n",
          f"### {emoji} {headline}"]
     if reason:
         L.append(reason + "\n")
@@ -1081,7 +1251,7 @@ def render(changes, meta):
     body = _body(changes, meta)
     if changes and body.strip():
         L.append("<details>")
-        L.append(f"<summary>Full analysis — {len(changes)} change(s), flows and sections</summary>\n")
+        L.append(f"<summary>Details: {len(changes)} change(s), one section each</summary>\n")
         L.append(body)
         L.append("</details>")
     elif body.strip():                               # nothing to collapse — just the footer / any sections
@@ -1099,56 +1269,39 @@ def _body(changes, meta):
         L.append("_A condition protecting a sensitive step changed. Advisory — check it; it does not block._\n")
         for g in guards:
             loc = f" — `{g['loc']}`" if g.get("loc") else ""
-            L.append(f"- {g.get('sev', MED)} {g.get('text', '')} on `{g.get('route', '')}`{loc}")
+            L.append(f"- {g.get('sev', MED)} {g.get('text', '')} on {_route_label(g.get('route', ''))}{loc}")
         L.append("")
-    if meta.get("intent_section"):
-        L.append(meta["intent_section"])
-    if meta.get("deps_section"):
-        L.append(meta["deps_section"])
-    if meta.get("inv_section"):
-        L.append(meta["inv_section"])
-    if meta.get("egress_section"):
-        L.append(meta["egress_section"])
-    if meta.get("crossrepo_section"):
-        L.append(meta["crossrepo_section"])
-    if meta.get("runtime_section"):
-        L.append(meta["runtime_section"])
-    buckets = {CRIT: [], HIGH: [], MED: [], LOW: []}
+    for key in ("intent_section", "deps_section", "inv_section"):
+        if meta.get(key):
+            L.append(meta[key])
+    if changes:
+        buckets = {CRIT: 0, HIGH: 0, MED: 0, LOW: 0}
+        for c in changes:
+            buckets[c["sev"]] = buckets.get(c["sev"], 0) + 1
+        tally = "  ".join(f"{s} {n}" for s, n in buckets.items() if n)
+        L.append(f"### {len(changes)} endpoint change(s) — {tally}\n")
+        L.append("| | What | Endpoint | Handler | Who can call it |")
+        L.append("|--|------|----------|---------|-----------------|")
+        for c in changes:
+            ep = c["ep"]
+            L.append(f"| {c['sev']} | {_KIND.get(c['kind'], c['kind'].title())} | "
+                     f"{_route_label(c['route'], getattr(ep, 'methods', None) or ())} | `{ep.handler}` | "
+                     f"{_auth_short(ep)} |")
+        L.append("\n---\n")
     for c in changes:
-        buckets[c["sev"]].append(c)
-    tally = "  ".join(f"{s} {len(buckets[s])}" for s in (CRIT, HIGH, MED, LOW) if buckets[s])
-    L.append(f"**{len(changes)} semantic changes** — {tally}\n")
-    L.append("| | change | route |")
-    L.append("|--|--------|-------|")
-    for c in changes:
-        L.append(f"| {c['sev']} | {c['kind']} | `{c['route']}` |")
+        L += _change_section(c)
+    for key in ("egress_section", "crossrepo_section", "runtime_section"):
+        if meta.get(key):
+            L.append(meta[key])
     mer = mermaid_sequence(changes)
     if mer:
-        L.append("\n### 🔀 Flow (before → after)\n")
+        L.append("\n<details><summary>🔀 Diagram: what each changed endpoint touches</summary>\n")
         L.append(mer)
-    L.append("\n---\n")
-    for c in changes:
-        ep = c["ep"]
-        L.append(f"### {c['sev']} {c['kind']} — `{c['route']}`")
-        L.append(f"- **why:** {c['why']}")
-        if c.get("detail"):
-            L.append(f"- {c['detail']}")
-        L.append(f"- **flow:** {flow(ep)}")
-        if c.get("blast"):
-            L.append(f"- **blast radius:** shares data/services with {c['blast']} other endpoint(s)")
-        L.append(f"- **investigate:**")
-        L.append(f"    - `{ep.file}:{ep.line}` — handler `{ep.handler}` ({','.join(ep.methods) or '?'})")
-        for loc in _dedupe(c.get("locs") or []):
-            fact, _, where = loc.partition(" @ ")
-            L.append(f"    - `{where}` — {fact}")
-        uk = unknowns(ep)
-        if uk:
-            L.append(f"- **unknown:** " + " · ".join(uk))
-        L.append("")
-    L.append("---")
-    L.append("_Blindspot: this diff sees routing, auth, db tables (+ their SQL table), external "
-             "calls, async, cache, and PII at the endpoint lens; it does not see logic inside a "
-             "function, ordering, concurrency, or off-by-one._")
+        L.append("\n</details>")
+    L.append("\n---")
+    L.append("_**What lenscheck can't see:** logic inside a function, the order things run in, concurrency and "
+             "off-by-one bugs. It sees routes, login checks, database tables, outside calls, background jobs, "
+             "cache and personal data._")
     L.append(f"_What each finding means and how to fix it: [Lenscheck rules]({enforce_mod.RULES_DOC})._")
     return "\n".join(L)
 

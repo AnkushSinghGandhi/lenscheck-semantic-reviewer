@@ -76,3 +76,28 @@ def test_instance_write_resolves_via_for_loop():
 def test_instance_write_stays_honest_when_unresolvable():
     e = _db('def post(self, request):\n    obj = self.get_object()\n    obj.save()\n')
     assert e.status == "⚠" and any("<instance>:write" in it for it in e.items)
+
+
+def test_a_command_has_no_response_but_a_view_does(tmp_path):
+    # the same `return user.phone` reaches the client from a view, but a management command's return value
+    # goes nowhere public; an off-platform egress from the command still counts
+    from extractor import analyze_repo
+    (tmp_path / "app" / "management" / "commands").mkdir(parents=True)
+    (tmp_path / "app" / "models.py").write_text("from django.db import models\nclass User(models.Model):\n    pass\n")
+    body = "    user = User.objects.get(id=1)\n    tasks.notify.delay(user.email)\n    return user.phone\n"
+    (tmp_path / "app" / "views.py").write_text("from app.models import User\ndef show(request):\n" + body)
+    (tmp_path / "app" / "urls.py").write_text(
+        "from django.urls import path\nfrom app.views import show\nurlpatterns = [path('show/', show)]\n")
+    (tmp_path / "app" / "management" / "commands" / "dump.py").write_text(
+        "from django.core.management.base import BaseCommand\nfrom app.models import User\n"
+        "class Command(BaseCommand):\n    def handle(self, *a, **k):\n"
+        + "".join("    " + ln + "\n" for ln in body.splitlines()))
+    eps = {e.route: e for e in analyze_repo(str(tmp_path))}
+    view, cmd = eps["show/"].e6_pii.items, eps["command:dump"].e6_pii.items
+    assert any("phone → response" in i for i in view), view
+    assert not any("→ response" in i for i in cmd), cmd
+    assert any("email → celery.delay" in i for i in cmd), cmd
+
+
+def test_an_empty_queryset_is_not_a_read():
+    assert _db("def get(self, request):\n    return Order.objects.none()\n").status == "n/a"

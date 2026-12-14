@@ -151,15 +151,24 @@ def test_a_keyword_argument_at_the_call_site_beats_the_param_default(tmp_path):
         assert _facts(eps[cmd]) == {("FreshQueue", "write")}, (cmd, _facts(eps[cmd]))
 
 
-def test_a_default_assumed_for_an_unknown_argument_is_flagged(tmp_path):
-    # c360: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)` — the type is unknown, so the
-    # default sink's writes are kept but the endpoint says it guessed; a caller that omits `sink` is not flagged.
-    eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
+def test_an_unknown_argument_is_not_guessed_when_another_class_fits(tmp_path):
+    # c360: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)`. The sink may be LeadSink or
+    # OtherSink (both have finish()), so following the default would be a guess: say so instead. A caller that
+    # omits `sink` really gets the default.
+    files = {"app/engine.py": ENGINE2, "app/dispatch.py":
         "from .engine import run_delivery\n"
         "def by_unknown(target):\n    lead, sink = target\n    run_delivery(lead, sink=sink)\n"
         "def by_default():\n    run_delivery(1)\n",
-        **_cmd("unk", "dispatch.by_unknown(None)"), **_cmd("dflt", "dispatch.by_default()")})
+        **_cmd("unk", "dispatch.by_unknown(None)"), **_cmd("dflt", "dispatch.by_default()")}
+    eps, _ = _eps(tmp_path / "two", {"app/sinks.py": SINKS, **files})
     unk, dflt = eps["command:unk"], eps["command:dflt"]
-    assert _facts(unk) == {("Job", "write")} == _facts(dflt)
+    assert _facts(unk) == set() and _facts(dflt) == {("Job", "write")}
+    assert "not followed: sink" in unk.e3_db_tables.note and "OtherSink" in unk.e3_db_tables.note, unk.e3_db_tables
+    assert unk.e3_db_tables.status == "⚠"
+    assert "not followed" not in dflt.e3_db_tables.note and "assumed" not in dflt.e3_db_tables.note
+    # the default's class is the only one with finish(): keep its writes, flagged as assumed
+    one = SINKS.replace("class OtherSink:\n    def finish(self, lead):\n        FreshQueue.objects.create(lead=lead)\n", "")
+    eps, _ = _eps(tmp_path / "one", {"app/sinks.py": one, **files})
+    unk = eps["command:unk"]
+    assert _facts(unk) == {("Job", "write")}
     assert "assumed param default sink=sinks.DEFAULT_SINK" in unk.e3_db_tables.note, unk.e3_db_tables.note
-    assert "assumed" not in dflt.e3_db_tables.note
