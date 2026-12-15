@@ -206,3 +206,23 @@ def test_framework_provided_actions_read_and_write_the_views_model(tmp_path):
     edit = eps[("edit/", "ItemEdit")]
     assert edit.methods == ["GET", "POST"] and {"Item:read", "Item:write"} <= _facts(edit)
     assert "Other:read" not in _facts(eps[("other/", "OtherList")])     # the repo's own get() replaces the framework one
+
+
+def test_dotted_model_refs_and_a_generic_viewset_base_are_understood(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/__init__.py": "",
+        "app/models.py": MODELS + "class Note(models.Model):\n    pass\n",
+        "app/serializers.py": ("from rest_framework import serializers\nfrom . import models\n"
+                               "class NoteSerializer(serializers.ModelSerializer):\n"
+                               "    class Meta:\n        model = models.Note\n"),
+        "app/views.py": (
+            "from rest_framework.viewsets import ModelViewSet\nfrom rest_framework import generics\n"
+            "from . import models, serializers\n"
+            "class ItemViewSet(ModelViewSet[models.Item]):\n    queryset = models.Item.objects.all()\n"
+            "class NoteList(generics.ListAPIView):\n    serializer_class = serializers.NoteSerializer\n"),
+        "app/urls.py": ("from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                        "router = DefaultRouter()\nrouter.register('items', views.ItemViewSet)\n"
+                        "urlpatterns = [path('notes/', views.NoteList.as_view())]\n")})
+    det = eps[("items/{pk}/", "ItemViewSet")]
+    assert det.methods == ["DELETE", "GET", "PATCH", "PUT"] and {"Item:read", "Item:write"} <= _facts(det)
+    assert "Note:read" in _facts(eps[("notes/", "NoteList")])
