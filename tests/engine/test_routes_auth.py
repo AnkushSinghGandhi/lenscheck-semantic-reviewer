@@ -240,3 +240,16 @@ def test_a_projects_own_route_helper_makes_endpoints(tmp_path):
         "app/urls.py": ("from django.urls import path\nfrom .rest import rest_path\nfrom . import views\n"
                         "urlpatterns = [rest_path('items', GET=views.list_items, POST=(views.add_item, {'x'}))]\n")})
     assert "Item:read" in _facts(eps[("items", "list_items")]) and "Item:write" in _facts(eps[("items", "add_item")])
+
+
+def test_a_fact_from_a_viewset_mixin_in_another_file_is_located_in_that_file(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/mixins.py": ("from .models import Item\n"
+                          "class ExportMixin:\n    def list(self, request):\n        Item.objects.create()\n"),
+        "app/views.py": ("from rest_framework import viewsets\nfrom .mixins import ExportMixin\n"
+                         "class ItemViewSet(ExportMixin, viewsets.ViewSet):\n    pass\n"),
+        "app/urls.py": ("from rest_framework.routers import DefaultRouter\nfrom .views import ItemViewSet\n"
+                        "router = DefaultRouter()\nrouter.register('items', ItemViewSet)\n")})
+    write = [i for i in eps[("items/", "ItemViewSet")].e3_db_tables.items if i.startswith("Item:write")]
+    assert write and all("app/mixins.py:4" in i for i in write), write

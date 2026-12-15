@@ -2625,12 +2625,13 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
                 self_type=(name if cls is not None else None),
                 class_methods=own if cls is not None else {},
                 bindings=_class_bindings(index, cls, cfile) if cls is not None else None,
-                ext_roots=(methods, class_methods) if cls is not None else None, implicit_db=implicit_db)
+                ext_roots=(methods, class_methods) if cls is not None else None, implicit_db=implicit_db,
+                per_method_file=viewset_actions is not None)
     return ep
 
 
 def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_methods=None, bindings=None,
-                ext_roots=None, http=True, implicit_db=None):
+                ext_roots=None, http=True, implicit_db=None, per_method_file=False):
     """Fill an Endpoint's behaviour edges (E3–E7 + resolved tables) by walking the handler's
     function bodies, following 1–2 levels into helpers. Framework-agnostic — Django resolves a
     class/func handler upstream and passes its methods here; Flask/FastAPI pass the single
@@ -2655,7 +2656,7 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
         _EXT = ext
         try:
             for m in roots:                             # an inherited method reports from (and imports of) its own file
-                _walk_follow(m, agg, index, getattr(m, "lc_file", owner_file) if ext else owner_file,
+                _walk_follow(m, agg, index, getattr(m, "lc_file", owner_file) if (ext or per_method_file) else owner_file,
                              cmethods or {}, followed, depth=0, self_type=self_type, seen=seen, dry_streak=0,
                              stop=stop, bindings=bindings)
         finally:
