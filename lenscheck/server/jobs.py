@@ -1,0 +1,390 @@
+"""Background analysis for the hosted dashboard.
+
+A slow analysis (map, audit, review, cross-repo) never runs inside a request. A page asks for the last saved
+result and gets it at once; a job refreshes it in the background and the page swaps the new one in. Results live
+on disk, keyed by repo, branch and commit, so a restart still has something to show.
+
+Each analysis runs in its own subprocess: the engine keeps module-level switches (`analyzer._EXT`), so two
+analyses in one process would race, and a subprocess can be killed when it hangs.
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+
+from lenscheck.repo.map import SEV_ORDER
+from lenscheck.review.diff import CRIT, HIGH
+from lenscheck.server import dashboard as dash
+
+KINDS = ("sync", "map", "audit", "review", "crossrepo")
+RETRY_AFTER = 60        # seconds before a failed analysis is tried again without being asked
+FORCE_EVERY = 60        # seconds between two forced refreshes of one result by one person
+KEEP_JOBS = 300         # finished jobs remembered for status polling
+ERR_LIMIT = 300
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _hash(*parts):
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:10]
+
+
+def _safe(text):
+    return re.sub(r"[^\w.-]+", "_", text)[:60]
+
+
+# ---- the saved results -----------------------------------------------------------------------------------
+
+class Store:
+    """The last good result per (kind, repo, name), one JSON file each. Atomic writes; a damaged file is a miss."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def _path(self, kind, repo, name):
+        return os.path.join(self.root, _safe(repo.replace("/", "__")), kind, name + ".json")
+
+    def get(self, kind, repo, name):
+        try:
+            with open(self._path(kind, repo, name), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return rec if isinstance(rec, dict) and rec.get("sha") else None
+
+    def put(self, kind, repo, name, rec):
+        dash._write_json(self._path(kind, repo, name), rec)
+
+
+def target(spec):
+    """(kind, repo, name): where this analysis's last result is saved."""
+    kind = spec["kind"]
+    if kind == "crossrepo":
+        return kind, "_cross", _hash(*sorted(spec["repos"]), str(bool(spec.get("writes_only"))))
+    if kind == "review":
+        return kind, spec["repo"], _hash(*(str(spec.get(k) or "") for k in ("base", "head", "merge", "commit")))
+    if kind == "sync":
+        return kind, spec["repo"], "clone"
+    branch = spec.get("branch") or ""
+    return kind, spec["repo"], f"{_safe(branch)}-{_hash(branch)}"
+
+
+# ---- what is on disk right now (no network) --------------------------------------------------------------
+
+def _git(path, *args):
+    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=60)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def rev(path, ref):
+    """The commit `ref` names in this clone (the remote branch first), or None."""
+    if not ref or ref.startswith("-"):          # it lands in git's argv
+        return None
+    for cand in (f"origin/{ref}", ref):
+        out = _git(path, "rev-parse", "--verify", "--quiet", cand + "^{commit}")
+        if out:
+            return out
+    return None
+
+
+def default_branch(path):
+    out = _git(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    return out.split("/", 1)[1] if "/" in out else None
+
+
+def branches(path):
+    """Remote branch names of a clone, most recently changed first."""
+    out = _git(path, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes/origin")
+    return [b[len("origin/"):] for b in out.splitlines() if b.startswith("origin/") and b != "origin/HEAD"]
+
+
+def _clone(ctx, slug):
+    path = dash.clone_path(ctx["clone_dir"], slug)
+    return path if path and os.path.isdir(os.path.join(path, ".git")) else None
+
+
+def _review_shas(path, spec):
+    shas = {}
+    for k in ("base", "head", "merge", "commit"):
+        if spec.get(k):
+            shas[k] = rev(path, spec[k])
+            if not shas[k]:
+                raise ValueError(f"unknown {k} {spec[k]!r}")
+    return shas
+
+
+def _repo_branch(item):
+    slug, _, branch = item.partition("@")
+    return slug, branch or None
+
+
+def local_sha(ctx, spec):
+    """The commit this result would be about, from the clone on disk; None when the repo is not cloned yet.
+
+    Raises ValueError for a branch or ref the clone does not have."""
+    kind = spec["kind"]
+    if kind == "crossrepo":
+        shas = []
+        for item in spec["repos"]:
+            slug, branch = _repo_branch(item)
+            sha = local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})
+            if sha is None:
+                return None
+            shas.append(sha[:12])
+        return "+".join(shas)
+    path = _clone(ctx, spec["repo"])
+    if not path:
+        return None
+    if kind == "sync":
+        return _git(path, "rev-parse", "HEAD") or None
+    if kind == "review":
+        return "..".join(s[:12] for s in _review_shas(path, spec).values())
+    branch = spec.get("branch") or default_branch(path)
+    sha = rev(path, branch)
+    if not sha:
+        raise ValueError(f"unknown branch {branch!r}")
+    return sha
+
+
+# ---- doing the work (fetch, then analyze in a subprocess) ------------------------------------------------
+
+def _analyze(ctx, work):
+    """Run `lenscheck.server.jobrun` on `work` in a child process and return its JSON result."""
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = dash.git_env(ctx.get("token"))            # a partial clone fetches blobs lazily, so git needs the token
+    env["PYTHONPATH"] = pkg_parent + os.pathsep + env.get("PYTHONPATH", "")
+    with tempfile.TemporaryDirectory(prefix="lc_job_") as tmp:
+        spec_file, out_file = os.path.join(tmp, "spec.json"), os.path.join(tmp, "out.json")
+        with open(spec_file, "w", encoding="utf-8") as f:
+            json.dump(work, f)
+        try:
+            r = subprocess.run([sys.executable, "-m", "lenscheck.server.jobrun", spec_file, out_file],
+                               capture_output=True, text=True, env=env, cwd=pkg_parent, timeout=ctx["timeout"])
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"analysis timed out after {ctx['timeout']}s")
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or "analysis failed").strip()[-ERR_LIMIT:])
+        with open(out_file, encoding="utf-8") as f:
+            return json.load(f)
+
+
+def run_job(ctx, spec):
+    """Fetch what the job needs, then analyze it. Returns (sha, data)."""
+    kind = spec["kind"]
+    if kind == "crossrepo":
+        for item in spec["repos"]:
+            dash.ensure_repo(ctx["clone_dir"], _repo_branch(item)[0], ctx["allowed_orgs"])
+    else:
+        path = dash.ensure_repo(ctx["clone_dir"], spec["repo"], ctx["allowed_orgs"])
+    sha = local_sha(ctx, spec)
+    if kind == "sync":
+        return sha, {"branches": branches(path), "default": default_branch(path)}
+    if kind == "crossrepo":
+        repos = []
+        for item in spec["repos"]:
+            slug, branch = _repo_branch(item)
+            repos.append(f"{_clone(ctx, slug)}@{local_sha(ctx, {'kind': 'audit', 'repo': slug, 'branch': branch})}")
+        return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
+    work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha}
+    if kind == "review":
+        work["refs"] = _review_shas(path, spec)
+    return sha, _analyze(ctx, work)
+
+
+# ---- the job table ---------------------------------------------------------------------------------------
+
+class Jobs:
+    """One job per result (so ten people pressing Refresh run it once), a few at a time, newest result on disk."""
+
+    def __init__(self, store, ctx, runner=None, resolver=None, workers=2):
+        self.store = store
+        self.ctx = ctx
+        self.runner = runner or run_job
+        self.resolver = resolver or local_sha
+        self.slots = threading.Semaphore(workers)
+        self.lock = threading.Lock()
+        self.by_key = {}        # result key -> its latest job
+        self.by_id = {}
+        self.forced = {}        # (who, key) -> when they last forced a refresh
+
+    @staticmethod
+    def _key(spec):
+        return "|".join(target(spec))
+
+    def _view(self, job):
+        return {k: job.get(k) for k in ("id", "kind", "repo", "state", "queued_at", "started_at",
+                                        "finished_at", "error", "sha")} if job else None
+
+    def get_job(self, job_id):
+        with self.lock:
+            return self._view(self.by_id.get(job_id))
+
+    def _active(self, job):
+        return bool(job) and job["state"] in ("queued", "running")
+
+    def _start(self, spec, key, who):
+        job = {"id": uuid.uuid4().hex[:12], "kind": spec["kind"], "repo": target(spec)[1], "state": "queued",
+               "queued_at": _now(), "started_at": None, "finished_at": None, "error": None, "sha": None,
+               "_at": time.time(), "_by": who}
+        self.by_key[key] = job
+        self.by_id[job["id"]] = job
+        for old in sorted((j for j in self.by_id.values() if not self._active(j)), key=lambda j: j["_at"])[
+                :max(0, len(self.by_id) - KEEP_JOBS)]:
+            self.by_id.pop(old["id"], None)
+        threading.Thread(target=self._work, args=(spec, key, job), daemon=True).start()
+        print(json.dumps({"audit": "job", "job": job["id"], "kind": spec["kind"], "target": key, "user": who,
+                          "at": job["queued_at"]}), flush=True)
+        return job
+
+    def _work(self, spec, key, job):
+        with self.slots:
+            with self.lock:
+                job.update(state="running", started_at=_now())
+            began = time.time()
+            try:
+                sha, data = self.runner(self.ctx, spec)
+                kind, repo, name = target(spec)
+                self.store.put(kind, repo, name, {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(),
+                                                  "took_s": round(time.time() - began, 1), "data": data})
+                with self.lock:
+                    job.update(state="done", sha=sha, finished_at=_now())
+            except Exception as e:                      # a failed analysis must not kill the server
+                with self.lock:
+                    job.update(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now())
+                    job["_at"] = time.time()
+
+    def submit(self, spec, who="", force=False):
+        """Queue a job for this result. Returns (job view, why): why is "" when queued, else "running" (one is
+        already on it), "throttled" (this person forced it a moment ago) or "fresh" (nothing new to compute)."""
+        key = self._key(spec)
+        with self.lock:
+            cur = self.by_key.get(key)
+            if self._active(cur):
+                return self._view(cur), "running"
+            if force and time.time() - self.forced.get((who, key), 0) < FORCE_EVERY:
+                return self._view(cur), "throttled"
+        sha = None if spec["kind"] == "sync" else self.resolver(self.ctx, spec)
+        if sha and not force:
+            rec = self.store.get(*target(spec))
+            if rec and rec["sha"] == sha:
+                return self._view(cur), "fresh"
+        with self.lock:
+            cur = self.by_key.get(key)
+            if self._active(cur):
+                return self._view(cur), "running"
+            if force:
+                self.forced[(who, key)] = time.time()
+            return self._view(self._start(spec, key, who)), ""
+
+    def view(self, spec, who=""):
+        """What a page shows now: the saved result (maybe old) and the state of its refresh.
+
+        A missing result starts its first job; an old one waits for someone to press Refresh."""
+        kind, repo, name = target(spec)
+        sha = self.resolver(self.ctx, spec)             # may raise ValueError (unknown branch / ref)
+        rec = self.store.get(kind, repo, name)
+        key = self._key(spec)
+        with self.lock:
+            job = self.by_key.get(key)
+        failed_lately = bool(job) and job["state"] == "failed" and time.time() - job["_at"] < RETRY_AFTER
+        if rec is None and not self._active(job) and not failed_lately:
+            job = self._start_locked(spec, key, who)
+        fresh = bool(rec) and rec["sha"] == sha
+        if self._active(job):
+            state = "running"
+        elif rec is None:
+            state = "failed" if job and job["state"] == "failed" else "missing"
+        else:
+            state = "fresh" if fresh else "stale"
+        return {"state": state, "data": rec["data"] if rec else None, "sha": rec["sha"] if rec else None,
+                "latest_sha": sha, "computed_at": rec.get("computed_at") if rec else None,
+                "took_s": rec.get("took_s") if rec else None, "job": self._view(job),
+                "error": job["error"] if job and job["state"] == "failed" else None}
+
+    def _start_locked(self, spec, key, who):
+        with self.lock:
+            cur = self.by_key.get(key)
+            if self._active(cur):
+                return cur
+            return self._start(spec, key, who)
+
+
+# ---- reading a request -----------------------------------------------------------------------------------
+
+_REF = re.compile(r"^[\w][\w./+-]{0,199}$")
+MAX_TARGETS = 20
+
+
+def _ref(value, what):
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or not _REF.match(value) or ".." in value:
+        raise ValueError(f"invalid {what}")
+    return value
+
+
+def _items(value):
+    if isinstance(value, str):
+        value = value.split(",")
+    return list(dict.fromkeys(v.strip() for v in (value or []) if isinstance(v, str) and v.strip()))
+
+
+def job_specs(kind, params, slug_ok):
+    """The job specs a request asks for: one, or one per audit target. `params` are plain values (a query or a
+    JSON body); `slug_ok(owner/name)` says whether this server may analyze that repo. A ValueError carries a
+    reason fit to show the person."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown kind {kind!r}")
+
+    def repo_of(slug):
+        if not isinstance(slug, str) or not slug_ok(slug):
+            raise ValueError(f"repo {slug!r} is not available here")
+        return slug
+
+    if kind == "crossrepo":
+        items = _items(params.get("repos"))
+        if len(items) < 2 or len(items) > MAX_TARGETS:
+            raise ValueError(f"cross-repo needs 2 to {MAX_TARGETS} repos")
+        out = []
+        for item in items:
+            slug, branch = _repo_branch(item)
+            out.append(f"{repo_of(slug)}@{_ref(branch, 'branch')}" if branch else repo_of(slug))
+        return [{"kind": kind, "repos": out, "writes_only": bool(params.get("writes_only"))}]
+    if kind == "review":
+        spec = {"kind": kind, "repo": repo_of(params.get("repo"))}
+        for k in ("base", "head", "merge", "commit"):
+            spec[k] = _ref(params.get(k), k)
+        if not (spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
+            raise ValueError("review needs base and head, or a merge, or a commit")
+        return [spec]
+    if kind == "audit" and params.get("targets"):
+        items = _items(params["targets"])
+        if len(items) > MAX_TARGETS:
+            raise ValueError(f"at most {MAX_TARGETS} targets")
+        specs = []
+        for item in items:
+            slug, branch = _repo_branch(item)
+            specs.append({"kind": kind, "repo": repo_of(slug), "branch": _ref(branch, "branch")})
+        return specs
+    return [{"kind": kind, "repo": repo_of(params.get("repo")), "branch": _ref(params.get("branch"), "branch")}]
+
+
+def flatten_audit(repo, branch, sha, data):
+    """The critical and high endpoints of one saved audit, one flat row each (the call graphs stay behind)."""
+    rows = []
+    for app in (data or {}).get("apps") or []:
+        for r in app["endpoints"]:
+            if r["sev"] in (CRIT, HIGH):
+                rows.append({"repo": repo, "branch": branch, "sha": sha, "app": app["app"], "route": r["route"],
+                             "handler": r["handler"], "auth": r["auth"], "sev": r["sev"], "why": r["why"],
+                             "loc": r["loc"], "kind": r["kind"], "methods": r["methods"], "tags": r["tags"]})
+    return sorted(rows, key=lambda r: (SEV_ORDER[r["sev"]], r["repo"], r["route"]))

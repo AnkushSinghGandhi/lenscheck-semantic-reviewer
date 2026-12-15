@@ -11,6 +11,7 @@ trend snapshots. One repo groups by Django app; 2+ repos group by repo.
 import argparse
 import base64
 import datetime
+import functools
 import glob
 import json
 import os
@@ -246,19 +247,10 @@ def _err_tail(res):
     return lines[-1] if lines else ""
 
 
-def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, run=subprocess.run):
-    """Clone or update every repo in the settings' `monitor` list; one failure never stops the others.
-
-    Returns `{slug: {"path", "commit", "synced_at", "error"}}` in monitor order (deduped ignoring case)."""
-    base_url = base_url or os.environ.get("LENSCHECK_GIT_BASE") or "https://github.com/"
-    if not base_url.endswith("/"):
-        base_url += "/"
-    if allowed_orgs is None:
-        allowed_orgs = [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if o.strip()]
-    allowed = [o.lower() for o in allowed_orgs]
+def git_env(token=None):
+    """The environment for a git call that may reach GitHub: no prompts, and the token in env config only."""
     if token is None:
         token = os.environ.get("GITHUB_TOKEN")
-
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if token:
         # auth through env config: never in argv, a URL, or .git/config. Basic with x-access-token is what
@@ -267,6 +259,22 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
         env["GIT_CONFIG_COUNT"] = "1"
         env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
         env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: basic {basic}"
+    return env
+
+
+def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, run=subprocess.run,
+         record=True):
+    """Clone or update every repo in the settings' `monitor` list; one failure never stops the others.
+
+    Returns `{slug: {"path", "commit", "synced_at", "error"}}` in monitor order (deduped ignoring case).
+    `record=False` skips writing `sync.json` (an on-demand clone must not overwrite the worker's record)."""
+    base_url = base_url or os.environ.get("LENSCHECK_GIT_BASE") or "https://github.com/"
+    if not base_url.endswith("/"):
+        base_url += "/"
+    if allowed_orgs is None:
+        allowed_orgs = [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if o.strip()]
+    allowed = [o.lower() for o in allowed_orgs]
+    env = git_env(token)
 
     result, seen = {}, set()
     for slug in monitor:
@@ -316,8 +324,38 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
             entry["commit"] = (h.stdout or "").strip() or None
         result[slug] = entry
 
-    _write_json(os.path.join(out, "sync.json"), result)
+    if record:
+        _write_json(os.path.join(out, "sync.json"), result)
     return result
+
+
+def clone_path(clone_dir, slug):
+    """Where `slug` is (or would be) cloned, or None if the slug is not a plain owner/name."""
+    if not policy_mod._SLUG.match(slug or ""):
+        return None
+    owner, name = slug.split("/", 1)
+    if {owner, name} & {".", ".."}:
+        return None
+    return os.path.join(clone_dir, owner, name)
+
+
+def is_cloned(clone_dir, slug):
+    path = clone_path(clone_dir, slug)
+    return bool(path) and os.path.isdir(os.path.join(path, ".git"))
+
+
+def ensure_repo(clone_dir, slug, allowed_orgs=None, **sync_kw):
+    """Clone `slug` on demand, or fetch it when it is already there; returns its local path.
+
+    Same guards as `sync` (owner/name only, allowed orgs, token in env). Raises RuntimeError with git's
+    own message when it fails. A clone or fetch that hangs is killed after LENSCHECK_GIT_TIMEOUT seconds."""
+    sync_kw.setdefault("run", functools.partial(
+        subprocess.run, timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900"))))
+    res = sync([slug], clone_dir, None, allowed_orgs=allowed_orgs, record=False, **sync_kw)
+    entry = res.get(slug) or next(iter(res.values()))
+    if entry["error"] or not entry["path"]:
+        raise RuntimeError(entry["error"] or "could not clone")
+    return entry["path"]
 
 
 def monitored_specs(policy_src, clone_dir, out, **sync_kw):
