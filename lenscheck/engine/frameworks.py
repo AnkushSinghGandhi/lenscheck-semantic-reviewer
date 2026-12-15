@@ -49,8 +49,8 @@ def discover(index):
         consts = index.consts_for(path)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for methods, route in _routes_of(node, prefixes, consts):
-                    out.append(_make_endpoint(node, route, methods, path, index))
+                for methods, route, recv in _routes_of(node, prefixes, consts):
+                    out.append(_make_endpoint(node, route, methods, path, index, recv))
     out.extend(_resource_endpoints(index))
     return out
 
@@ -76,16 +76,19 @@ def _routes_of(fn, prefixes, consts):
             continue
         if not path.startswith("/"):       # Flask/FastAPI routes always start with "/" (drops mock.patch et al.)
             continue
-        found.append((methods, _join(prefixes.get(recv, ""), path)))
+        found.append((methods, _join(prefixes.get(recv, ""), path), recv))
     return found
 
 
-def _make_endpoint(fn, route, methods, file, index):
+def _make_endpoint(fn, route, methods, file, index, recv=None):
     rel = A._rel(index, file)
     ep = A.Endpoint(route=route, handler=fn.name, file=rel, line=fn.lineno,
                     methods=[m.upper() for m in methods])
     ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
     ep.e2_auth = _auth_edge(fn, index)
+    if ep.e2_auth.status == A.UNKNOWN and recv and (file, recv) in _router_auth(index):
+        ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])"],
+                            note="login from the router it is mounted on")
     A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
     return ep
 
@@ -109,6 +112,90 @@ def _auth_edge(fn, index=None):
     if hits:
         return A.Edge(A.VERIFIED, _dedupe(hits), note="auth decorator / dependency detected")
     return A.Edge(A.UNKNOWN, note="no auth decorator or dependency detected — verify")
+
+
+# ---- FastAPI routers mounted behind an auth dependency ----------------------------------
+
+def _router_auth(index):
+    """{(file, router var)} whose every mount path carries an auth dependency: `APIRouter(dependencies=[…])`
+    or `parent.include_router(child, dependencies=[Depends(get_current_user)])`, across files.
+    shortcut: a router mounted twice counts as protected only if BOTH mounts are; an unseen mount reads open."""
+    memo = index.__dict__.get("_router_auth_set")
+    if memo is not None:
+        return memo
+    own, parents = {}, {}
+    for path in index._iter_py():
+        try:
+            src = open(path, encoding="utf-8").read()
+            if "include_router(" not in src and "APIRouter(" not in src:
+                continue
+            tree = ast.parse(src)
+        except Exception:
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
+                    and isinstance(n.value, ast.Call) and _callee_name(n.value.func) == "APIRouter":
+                own[(path, n.targets[0].id)] = _deps_are_auth(index, _kw_value(n.value, "dependencies"))
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "include_router" \
+                    and n.args:
+                child = _router_key(index, path, n.args[0])
+                if child:
+                    parents.setdefault(child, []).append(
+                        ((path, A._dotted(n.func.value)), _deps_are_auth(index, _kw_value(n, "dependencies"))))
+    done = {}
+
+    def authed(key, stack=()):
+        if key not in done:
+            if key in stack:
+                return False
+            ps = parents.get(key, [])
+            done[key] = own.get(key, False) or (bool(ps) and all(a or authed(p, stack + (key,)) for p, a in ps))
+        return done[key]
+    memo = {k for k in set(own) | set(parents) if authed(k)}
+    index._router_auth_set = memo
+    return memo
+
+
+def _deps_are_auth(index, deps):
+    return isinstance(deps, (ast.List, ast.Tuple)) and any(
+        _dep_name(e) and _is_auth_dep(index, e, _dep_name(e)) for e in deps.elts)
+
+
+def _router_key(index, path, node):
+    """(file, var) a mounted router expression refers to: a local var, `from m import router as x`, `views.router`."""
+    if isinstance(node, ast.Name):
+        for module, orig, level in index.from_imports.get(path, {}).get(node.id, ()):
+            f = _module_file(index, module, level, path)
+            if f:
+                return (f, orig)
+        return (path, node.id)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        f = index.module_imports.get(path, {}).get(node.value.id)
+        if not f:
+            for module, orig, level in index.from_imports.get(path, {}).get(node.value.id, ()):
+                f = _module_file(index, (module + "." if module else "") + orig, level, path)
+        return (f, node.attr) if f else None
+    return None
+
+
+def _module_file(index, module, level, frm):
+    """The repo file of a dotted module (`dispatch.document.views`, or relative with `level`), else None."""
+    import os
+    parts = os.path.relpath(frm, index.root)[:-3].split(os.sep)[:-1]
+    if level:
+        parts = parts[: len(parts) - (level - 1)] if level > 1 else parts
+        want = parts + (module.split(".") if module else [])
+    else:
+        want = module.split(".")
+    files = index.__dict__.setdefault("_py_files", list(index._iter_py()))
+    hits = []
+    for f in files:
+        have = os.path.relpath(f, index.root)[:-3].split(os.sep)
+        if have[-1] == "__init__":
+            have = have[:-1]
+        if want and have[len(have) - len(want):] == want:
+            hits.append(f)
+    return hits[0] if len(hits) == 1 else None
 
 
 # ---- Flask-RESTful: api.add_resource(Resource, "/path") -------------------------------

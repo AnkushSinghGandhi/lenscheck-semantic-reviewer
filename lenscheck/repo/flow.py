@@ -121,9 +121,9 @@ def entry_endpoint(repo, cand, index=None):
             prefixes, consts = frameworks._prefix_map(tree), index.consts_for(path)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == handler:
-                    for methods, r in frameworks._routes_of(node, prefixes, consts):
+                    for methods, r, recv in frameworks._routes_of(node, prefixes, consts):
                         if r == route:
-                            return frameworks._make_endpoint(node, r, methods, path, index), index
+                            return frameworks._make_endpoint(node, r, methods, path, index, recv), index
     else:
         for ep in job_entrypoints(index, only=route):
             if ep.handler == handler:

@@ -123,3 +123,56 @@ def test_a_project_login_mixin_counts_as_login_on_a_plain_django_view(tmp_path):
     assert eps[("g/", "GuardedView")].e2_auth.status == "✓"
     assert any("PermissionRequiredMixin" in i for i in eps[("g/", "GuardedView")].e2_auth.items)
     assert eps[("o/", "OpenView")].e2_auth.status == "?"
+
+
+def test_an_annotated_dependency_alias_is_not_a_model_name(tmp_path):
+    # `session: SessionDep` was reported as a `SessionDep` table; `user: CurrentUser` means the User model
+    eps = _repo(tmp_path, {"main.py": (
+        "from typing import Annotated\nfrom fastapi import FastAPI, Depends\nfrom sqlmodel import Session, SQLModel\n"
+        "app = FastAPI()\n"
+        "class User(SQLModel, table=True):\n    pass\n"
+        "def get_db():\n    pass\n"
+        "def get_current_user():\n    pass\n"
+        "SessionDep = Annotated[Session, Depends(get_db)]\n"
+        "CurrentUser = Annotated[User, Depends(get_current_user)]\n"
+        "@app.delete('/me')\ndef delete_me(session: SessionDep, current_user: CurrentUser):\n"
+        "    session.delete(current_user)\n    session.commit()\n")})
+    items = [i.split(" @ ")[0] for i in eps[("/me", "delete_me")].e3_db_tables.items]
+    assert not any(i.startswith(("SessionDep", "CurrentUser", "Session:")) for i in items), items
+    assert "User:write" in items, items
+
+
+def test_a_router_mounted_behind_an_auth_dependency_protects_its_routes(tmp_path):
+    # dispatch: views define `router`; api.py mounts it on a router that is included with Depends(get_current_user)
+    eps = _repo(tmp_path, {
+        "app/__init__.py": "", "app/docs/__init__.py": "", "app/public/__init__.py": "",
+        "app/auth.py": "def get_current_user():\n    pass\n",
+        "app/docs/views.py": ("from fastapi import APIRouter\nrouter = APIRouter()\n"
+                              "@router.get('/{id}')\ndef get_doc(id: int):\n    pass\n"),
+        "app/public/views.py": ("from fastapi import APIRouter\nrouter = APIRouter()\n"
+                                "@router.get('/health')\ndef health():\n    pass\n"),
+        "app/api.py": ("from fastapi import APIRouter, Depends\nfrom app.auth import get_current_user\n"
+                       "from app.docs.views import router as docs_router\n"
+                       "from app.public.views import router as public_router\n"
+                       "api_router = APIRouter()\nauthed = APIRouter()\n"
+                       "authed.include_router(docs_router, prefix='/docs')\n"
+                       "api_router.include_router(authed, dependencies=[Depends(get_current_user)])\n"
+                       "api_router.include_router(public_router)\n")})
+    assert eps[("/{id}", "get_doc")].e2_auth.status == "✓"
+    assert eps[("/health", "health")].e2_auth.status == "?"
+
+
+def test_a_custom_decorator_that_wraps_djangos_user_passes_test_is_login(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/decorators.py": ("from django.contrib.auth.decorators import user_passes_test\n"
+                              "def is_staff(u):\n    return u.is_staff\n"
+                              "def staff_required(view):\n    return user_passes_test(is_staff)(view)\n"),
+        "app/views.py": ("from django.views import View\nfrom django.contrib.auth.mixins import UserPassesTestMixin\n"
+                         "from .decorators import staff_required\n"
+                         "class MustBeStaffMixin(UserPassesTestMixin):\n    def test_func(self):\n        return True\n"
+                         "@staff_required\ndef tickets(request):\n    pass\n"
+                         "class Settings(MustBeStaffMixin, View):\n    def get(self, request):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('t/', views.tickets), path('s/', views.Settings.as_view())]\n")})
+    assert eps[("t/", "tickets")].e2_auth.status == "✓"
+    assert eps[("s/", "Settings")].e2_auth.status == "✓"
