@@ -2397,6 +2397,62 @@ def _base_names(index, cls_name, near, _seen=()):
     return names
 
 
+# what a framework-provided viewset action does to the view's model (only used when the repo does not define it)
+_ACTION_DB = {"list": ("read",), "retrieve": ("read",), "create": ("write",), "update": ("read", "write"),
+              "partial_update": ("read", "write"), "destroy": ("read", "write")}
+_R, _W, _RW = ("read",), ("write",), ("read", "write")
+# HTTP verbs a DRF generic / Django generic view serves without the repo writing a method, and their DB effect
+_GENERIC_BASES = {
+    "ListAPIView": [("GET", _R)], "RetrieveAPIView": [("GET", _R)], "CreateAPIView": [("POST", _W)],
+    "DestroyAPIView": [("DELETE", _RW)], "UpdateAPIView": [("PUT", _RW), ("PATCH", _RW)],
+    "ListCreateAPIView": [("GET", _R), ("POST", _W)],
+    "RetrieveUpdateAPIView": [("GET", _R), ("PUT", _RW), ("PATCH", _RW)],
+    "RetrieveDestroyAPIView": [("GET", _R), ("DELETE", _RW)],
+    "RetrieveUpdateDestroyAPIView": [("GET", _R), ("PUT", _RW), ("PATCH", _RW), ("DELETE", _RW)],
+    "ListView": [("GET", _R)], "DetailView": [("GET", _R)], "CreateView": [("GET", ()), ("POST", _W)],
+    "UpdateView": [("GET", _R), ("POST", _RW)], "DeleteView": [("GET", _R), ("POST", _RW)],
+}
+
+
+def _view_model(index, cls_name, near, _seen=()):
+    """(model, file, line) a generic view / viewset works on: `model = X`, `queryset = X.objects…`, else the
+    `Meta.model` of its `serializer_class` / `form_class`. Searches repo bases too. Only a repo Django model counts."""
+    cls, cfile = index.find_class(cls_name, near=near)
+    if cls is None or cls_name in _seen:
+        return None
+    found = {}
+    for st in cls.body:
+        if not (isinstance(st, (ast.Assign, ast.AnnAssign))):
+            continue
+        targets = st.targets if isinstance(st, ast.Assign) else [st.target]
+        for t in targets:
+            if not isinstance(t, ast.Name) or st.value is None:
+                continue
+            v, m = st.value, None
+            if t.id == "model" and isinstance(v, ast.Name):
+                m = v.id
+            elif t.id == "queryset":
+                n = v
+                while isinstance(n, (ast.Call, ast.Attribute)):
+                    if isinstance(n, ast.Attribute) and n.attr == "objects" and isinstance(n.value, ast.Name):
+                        m = n.value.id
+                        break
+                    n = n.func if isinstance(n, ast.Call) else n.value
+            elif t.id in ("serializer_class", "form_class") and isinstance(v, ast.Name):
+                m = index.class_models.get(v.id)
+            if m and _is_model(index, m):
+                found.setdefault(t.id, (m, cfile, st.lineno))
+    for k in ("model", "queryset", "serializer_class", "form_class"):
+        if k in found:
+            return found[k]
+    for b in cls.bases:
+        bn = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        r = _view_model(index, bn, cfile, _seen + (cls_name,)) if bn else None
+        if r:
+            return r
+    return None
+
+
 def _action_info(fn):
     """(detail, [HTTP verbs], url_path) of a `@action(...)`-decorated viewset method, else None."""
     for d in fn.decorator_list:
@@ -2443,6 +2499,7 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     """`viewset_actions`: a router-registered viewset serves these action methods (list, create, …) instead
     of get()/post(). It is a new kind of endpoint, so it has no older output to stay compatible with."""
     ep = Endpoint(route="", handler=name)
+    implicit_db = []
     cls, cfile = index.find_class(name)
     if cls is None:
         # a URL routes to a module-level view (`views.ping`), never to a same-named model/class method
@@ -2472,6 +2529,24 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
             methods = [m for n, m in class_methods.items() if n in viewset_actions]
             own_methods, own = methods, class_methods
         ep.methods = [m.name.upper() for m in methods]
+        # what the framework does for actions the repo does not write (DRF ModelViewSet / generics, Django CBVs)
+        vm = _view_model(index, name, cfile)
+        if vm:
+            vmodel, vfile, vline = vm
+            vrel = _rel(index, vfile)
+            if viewset_actions is not None:
+                for a in sorted(viewset_actions):
+                    if a not in class_methods and a in _ACTION_DB:
+                        implicit_db += [(vmodel, k, vrel, vline) for k in _ACTION_DB[a]]
+            else:
+                bases = _base_names(index, name, cfile)
+                for b in sorted(bases & set(_GENERIC_BASES)):
+                    for verb, kinds in _GENERIC_BASES[b]:
+                        if verb.lower() in class_methods:
+                            continue
+                        implicit_db += [(vmodel, k, vrel, vline) for k in kinds]
+                        if verb not in ep.methods:
+                            ep.methods.append(verb)
         auth = _auth_of(cls, index, file=cfile)
         drf = _is_drf_class(index, cls, cfile)
         owner_file = cfile
@@ -2511,12 +2586,12 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
                 self_type=(name if cls is not None else None),
                 class_methods=own if cls is not None else {},
                 bindings=_class_bindings(index, cls, cfile) if cls is not None else None,
-                ext_roots=(methods, class_methods) if cls is not None else None)
+                ext_roots=(methods, class_methods) if cls is not None else None, implicit_db=implicit_db)
     return ep
 
 
 def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_methods=None, bindings=None,
-                ext_roots=None, http=True):
+                ext_roots=None, http=True, implicit_db=None):
     """Fill an Endpoint's behaviour edges (E3–E7 + resolved tables) by walking the handler's
     function bodies, following 1–2 levels into helpers. Framework-agnostic — Django resolves a
     class/func handler upstream and passes its methods here; Flask/FastAPI pass the single
@@ -2550,6 +2625,7 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     ep.follow_depth = max(s["depth"] for s in stops)    # deepest fact-bearing hop reached (observability)
     # 'dried_out' complete, else possibly-incomplete (either walk hitting a cap may have missed facts)
     ep.follow_stop = next((s["reason"] for s in stops if s["reason"] != "dried_out"), "dried_out")
+    agg.db += implicit_db or []       # after the walks, so every walked fact keeps its first location
     if not http:          # a command/task/signal has no HTTP response: a returned value goes nowhere public
         agg.leaks = [lk for lk in agg.leaks if lk[1] != "response"]
     ep.e3_db_tables = _score_db(agg)

@@ -176,3 +176,33 @@ def test_a_custom_decorator_that_wraps_djangos_user_passes_test_is_login(tmp_pat
                         "urlpatterns = [path('t/', views.tickets), path('s/', views.Settings.as_view())]\n")})
     assert eps[("t/", "tickets")].e2_auth.status == "✓"
     assert eps[("s/", "Settings")].e2_auth.status == "✓"
+
+
+def _facts(ep):
+    return {i.split(" @ ")[0].replace(" (via call)", "") for i in ep.e3_db_tables.items}
+
+
+def test_framework_provided_actions_read_and_write_the_views_model(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS + "class Other(models.Model):\n    pass\n",
+        "app/serializers.py": ("from rest_framework import serializers\nfrom .models import Item\n"
+                               "class ItemSerializer(serializers.ModelSerializer):\n"
+                               "    class Meta:\n        model = Item\n"),
+        "app/views.py": (
+            "from rest_framework import viewsets, generics\nfrom django.views.generic import UpdateView, ListView\n"
+            "from .models import Item, Other\nfrom .serializers import ItemSerializer\n"
+            "class ItemViewSet(viewsets.ModelViewSet):\n    queryset = Item.objects.filter(active=True)\n"
+            "class ItemList(generics.ListCreateAPIView):\n    serializer_class = ItemSerializer\n"
+            "class ItemEdit(UpdateView):\n    model = Item\n"
+            "class OtherList(ListView):\n    model = Other\n    def get(self, request):\n        return 1\n"),
+        "app/urls.py": ("from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                        "router = DefaultRouter()\nrouter.register('items', views.ItemViewSet)\n"
+                        "urlpatterns = [path('list/', views.ItemList.as_view()), path('edit/', views.ItemEdit.as_view()),\n"
+                        "               path('other/', views.OtherList.as_view())]\n")})
+    coll, det = eps[("items/", "ItemViewSet")], eps[("items/{pk}/", "ItemViewSet")]
+    assert {"Item:read", "Item:write"} <= _facts(coll) and {"Item:read", "Item:write"} <= _facts(det)
+    lst = eps[("list/", "ItemList")]
+    assert lst.methods == ["GET", "POST"] and {"Item:read", "Item:write"} <= _facts(lst)       # model via serializer Meta
+    edit = eps[("edit/", "ItemEdit")]
+    assert edit.methods == ["GET", "POST"] and {"Item:read", "Item:write"} <= _facts(edit)
+    assert "Other:read" not in _facts(eps[("other/", "OtherList")])     # the repo's own get() replaces the framework one
