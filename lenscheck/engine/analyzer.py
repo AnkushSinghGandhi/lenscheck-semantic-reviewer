@@ -2321,11 +2321,11 @@ def _is_drf_class(index, cls, cfile, _stack=()):
     imports = index.from_imports.get(cfile, {})
     unknown = False
     for b in cls.bases:
-        root = b
+        root = b.value if isinstance(b, ast.Subscript) else b
         while isinstance(root, ast.Attribute):
             root = root.value
         rname = root.id if isinstance(root, ast.Name) else ""
-        bname = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        bname = _base_id(b)
         mods = [m for (m, _o, _l) in imports.get(rname, ())]
         if any(m.startswith(("rest_framework", "drf_")) for m in mods):
             return True
@@ -2384,13 +2384,20 @@ def router_registrations(index):
     return out
 
 
+def _base_id(b):
+    """Class name a base expression refers to: `Base`, `mod.Base`, or the generic `Base[T]`."""
+    if isinstance(b, ast.Subscript):
+        b = b.value
+    return b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+
+
 def _base_names(index, cls_name, near, _seen=()):
     names = set()
     cls, cfile = index.find_class(cls_name, near=near)
     if cls is None or cls_name in _seen:
         return names
     for b in cls.bases:
-        bn = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        bn = _base_id(b)
         if bn:
             names.add(bn)
             names |= _base_names(index, bn, cfile, _seen + (cls_name,))
@@ -2429,24 +2436,25 @@ def _view_model(index, cls_name, near, _seen=()):
             if not isinstance(t, ast.Name) or st.value is None:
                 continue
             v, m = st.value, None
-            if t.id == "model" and isinstance(v, ast.Name):
-                m = v.id
+            if t.id == "model" and isinstance(v, (ast.Name, ast.Attribute)):
+                m = _base_id(v)                                     # `model = X` / `model = models.X`
             elif t.id == "queryset":
                 n = v
                 while isinstance(n, (ast.Call, ast.Attribute)):
-                    if isinstance(n, ast.Attribute) and n.attr == "objects" and isinstance(n.value, ast.Name):
-                        m = n.value.id
+                    if isinstance(n, ast.Attribute) and n.attr == "objects" \
+                            and isinstance(n.value, (ast.Name, ast.Attribute)):
+                        m = _base_id(n.value)                       # `X.objects` / `models.X.objects`
                         break
                     n = n.func if isinstance(n, ast.Call) else n.value
-            elif t.id in ("serializer_class", "form_class") and isinstance(v, ast.Name):
-                m = index.class_models.get(v.id)
+            elif t.id in ("serializer_class", "form_class") and isinstance(v, (ast.Name, ast.Attribute)):
+                m = index.class_models.get(_base_id(v))
             if m and _is_model(index, m):
                 found.setdefault(t.id, (m, cfile, st.lineno))
     for k in ("model", "queryset", "serializer_class", "form_class"):
         if k in found:
             return found[k]
     for b in cls.bases:
-        bn = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        bn = _base_id(b)
         r = _view_model(index, bn, cfile, _seen + (cls_name,)) if bn else None
         if r:
             return r
@@ -3202,7 +3210,7 @@ def _inherited_methods(index, cls_name, _stack=(), near="", resolve=False):
     out = {}
     aliases = index.import_aliases.get(cfile, {}) if resolve else {}
     for b in reversed(cls.bases):
-        bn = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        bn = _base_id(b) if resolve else (b.id if isinstance(b, ast.Name) else getattr(b, "attr", ""))
         bn = aliases.get(bn, bn)
         if bn:
             out.update(_inherited_methods(index, bn, _stack + (cls_name,), near=cfile, resolve=resolve))
