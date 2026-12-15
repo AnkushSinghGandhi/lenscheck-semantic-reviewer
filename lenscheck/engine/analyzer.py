@@ -2414,7 +2414,10 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
     if hits:
         found = (found or []) + hits
-    if found is not None or index is None:
+    # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
+    # is not shown as protected. A base's permission_classes (or the DRF default) decides.
+    only_authn = found is not None and all(f.startswith("authentication_classes") for f in found)
+    if (found is not None and not only_authn) or index is None:
         return found
     # walk base classes defined in the repo (custom base views may set permissions)
     _seen = _seen or set()
