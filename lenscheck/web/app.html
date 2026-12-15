@@ -337,6 +337,7 @@
       <div class="side-links">
         <button onclick="reviewDefault()" data-g="branch-vs-default">Branch vs default</button>
         <button onclick="loadInvariants()" data-g="invariants">⚖ Invariants</button>
+        <button id="refreshReviewBtn" onclick="refreshReview()" hidden title="Fetch the newest commits and recompute in the background">⟳ Refresh</button>
       </div>
       <div id="status">Enter a local repo path and hit Load — then pick a PR, or compare branches or commits.</div>
     </div>
@@ -424,6 +425,7 @@
   </main>
 </div>
 <script src="glossary.js"></script>
+<script src="jobs.js"></script>
 <script>
 const SEV={"🔴":"crit","🟠":"high","🟡":"med","🟢":"low"};
 const COL={crit:"var(--crit)",high:"var(--high)",med:"var(--med)",low:"var(--low)"};
@@ -482,8 +484,27 @@ function applyStoredFilters(){
 }
 
 // path-relative base so it works at "/" or under a sub-path like "/lenscheck"; token from URL
-const BASE=location.pathname.endsWith("/")?location.pathname:location.pathname+"/";
+let BASE=location.pathname.replace(/(app|app\.html|index\.html)$/,"");   // this page's folder: "/" for "/app", "/lenscheck/" under a sub-path
+if(!BASE.endsWith("/")) BASE+="/";
+let HOSTED=false, STOP=null, SHOWN_REVIEW=null;
 const TOKEN=new URLSearchParams(location.search).get("token")||"";
+// hosted: the server answers with the saved review at once and refreshes it in the background
+const reviewPath=(repo,merge,commit,base,head)=>BASE+"api/review?"+qs({repo,merge,commit,base,head});
+function onReviewView(v){
+  if(v.data){
+    if(v.sha!==SHOWN_REVIEW){ SHOWN_REVIEW=v.sha; DATA=v.data; sel=null; render(); }      // only redraw when the result changed
+    status(`${DATA.base} → ${DATA.head} · ${DATA.shortstat||""} · ${LCJobs.note(v)}`);
+  } else status(v.state==="failed"?"Error: "+(v.error||"failed"):LCJobs.note(v));
+}
+function refreshReview(){
+  const repo=val("repo").trim(), picked=val("pr");
+  const merge=picked.startsWith("merge:")?picked.slice(6):"", commit=val("commit").trim();
+  const base=val("base").trim(), head=val("head").trim();
+  if(!HOSTED||!repo||(!merge&&!commit&&!(base&&head))){status("Run a review first, then refresh it.");return;}
+  if(STOP) STOP();
+  LCJobs.refresh({kind:"review",repo,merge:merge||null,commit:commit||null,base:base||null,head:head||null},
+    reviewPath(repo,merge,commit,base,head),onReviewView,e=>status("Error: "+e.message)).then(stop=>{if(typeof stop==="function")STOP=stop;});
+}
 function apiURL(p,params){params=Object.assign({},params||{});if(TOKEN)params.token=TOKEN;
   const q=qs(params);return BASE+p+(q?"?"+q:"");}
 
@@ -516,6 +537,7 @@ function setMode(m){
 // on load: prefill the (auto-detected) repo and, if the server was started with a target
 // (lenscheck serve --pr / --commit / --base --head), open that review straight away.
 fetch(apiURL("api/config")).then(r=>r.json()).then(c=>{
+  if(c.hosted){ HOSTED=true; document.getElementById("refreshReviewBtn").hidden=false; document.getElementById("repo").placeholder="owner/name"; }
   if(c.has_demos) setupDemoBar();             // hosted demo: show the "try an example" chips
   const demoId=new URLSearchParams(location.search).get("demo");
   if(demoId){ loadDemo(demoId); return; }     // deep-link: /?demo=<id> opens that review straight away
@@ -756,6 +778,13 @@ async function review(){
   const base=document.getElementById("base").value.trim();
   const head=document.getElementById("head").value.trim();
   if(!repo||(!merge&&!pr&&!commit&&!(base&&head))){status("Need a repo and (a PR, PR #, commit sha, or base+head).");return;}
+  if(HOSTED){
+    if(pr){status("Reviewing by PR number is not in the hosted dashboard yet — pick a merge, or compare branches or commits.");return;}
+    if(STOP) STOP();
+    SHOWN_REVIEW=null; status("Loading the saved review…");
+    STOP=LCJobs.show(reviewPath(repo,merge,commit,base,head),onReviewView,e=>status("Error: "+e.message));
+    return;
+  }
   status(pr?`Fetching GitHub PR #${pr} and analyzing…`:commit?`Reviewing commit ${commit}…`:"Analyzing snapshots… (a few seconds)");
   try{
     const d=await getJSON(apiURL("api/review",{repo,merge,pr,commit,base,head}));

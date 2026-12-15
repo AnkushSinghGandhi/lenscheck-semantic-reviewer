@@ -57,8 +57,14 @@
   .nav-item:hover{background:var(--hover)}
   .nav-item[aria-current="page"]{background:color-mix(in srgb,var(--acc) 16%,transparent);
     border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+  a.nav-item{text-decoration:none}
   .nav-item .ico{width:20px;text-align:center}
   .nav-item .lbl{flex:1}
+  .au-targets{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
+  .au-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--line);
+    border-radius:8px;background:var(--card)}
+  .au-row .repo{font-weight:600}
+  .au-row .when{color:var(--mut);font-size:12px;flex:1;min-width:160px}
   .chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;
     border:1px solid var(--line);color:var(--mut);white-space:nowrap}
   .chip.lock{color:var(--high);border-color:color-mix(in srgb,var(--high) 45%,transparent)}
@@ -247,6 +253,11 @@
     <button class="nav-item" data-s="pii"><span class="ico">🛡</span><span class="lbl">PII inventory</span></button>
     <button class="nav-item" data-s="inv"><span class="ico">📏</span><span class="lbl">Invariants</span></button>
     <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
+    <div class="grp" id="toolsGrp" hidden>Tools</div>
+    <button class="nav-item" data-s="audit" id="auditNav" hidden><span class="ico">🔍</span><span class="lbl">Audit</span></button>
+    <a class="nav-item tool" data-page="app" hidden><span class="ico">🔎</span><span class="lbl">Review a PR</span></a>
+    <a class="nav-item tool" data-page="map" hidden><span class="ico">🗺</span><span class="lbl">Repo map</span></a>
+    <a class="nav-item tool" data-page="crossrepo" hidden><span class="ico">🕸</span><span class="lbl">Cross-repo</span></a>
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
     <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">Settings</span></button>
@@ -449,6 +460,31 @@
       </div>
     </section>
 
+    <!-- ================= AUDIT ================= -->
+    <section class="sec" id="s-audit" hidden aria-labelledby="h-audit">
+      <div class="head"><div>
+        <h1 id="h-audit">Audit</h1>
+        <p>The 🔴 critical and 🟠 high endpoints of any repo and branch, or several at once. Shows the last saved result straight away; Refresh fetches the newest commits and recomputes in the background.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Add a repository">
+        <input class="inp" id="auRepo" list="auRepos" placeholder="owner/name" aria-label="Repository (owner/name)" autocomplete="off">
+        <datalist id="auRepos"></datalist>
+        <button class="btn" id="auAdd" type="button">Add repo</button>
+        <button class="btn" id="auRefreshAll" type="button">Refresh all</button>
+      </div>
+      <div class="au-targets" id="auTargets"></div>
+      <p class="note" id="auMsg" hidden></p>
+      <div class="filters" role="group" aria-label="Audit filters">
+        <div class="seg" id="auSev">
+          <button type="button" data-v="all" aria-pressed="true">All</button>
+          <button type="button" data-v="🔴" aria-pressed="false">🔴 Critical</button>
+          <button type="button" data-v="🟠" aria-pressed="false">🟠 High</button>
+        </div>
+        <input class="inp" id="auQ" type="search" placeholder="Search route, handler, repo or reason" aria-label="Search findings">
+      </div>
+      <div id="auBody"></div>
+    </section>
+
     <!-- ================= DIGEST & ALERTS ================= -->
     <section class="sec" id="s-alerts" hidden aria-labelledby="h-alerts">
       <div class="head"><div>
@@ -517,6 +553,7 @@
 
 <div id="tip" aria-hidden="true"></div>
 
+<script src="jobs.js"></script>
 <script>
 (function(){
 "use strict";
@@ -2087,7 +2124,110 @@ function render(){
   const nav=$("#entNavLbl");if(nav)nav.textContent=unitLabel();
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
+  hostedNav();
   go(location.hash.slice(1)||"overview");
+}
+
+/* ---------------- audit (hosted dashboard) ---------------- */
+const AU={targets:[],view:null,sev:"all",q:"",stop:null,refs:{},err:""};
+try{AU.targets=(JSON.parse(localStorage.getItem("lenscheck.audit.targets")||"[]")||[]).filter(t=>t&&typeof t.repo==="string")}catch(e){}
+function auSave(){try{localStorage.setItem("lenscheck.audit.targets",JSON.stringify(AU.targets))}catch(e){}}
+const auSpec=t=>t.repo+(t.branch?"@"+t.branch:"");
+const auPath=()=>"api/audit?targets="+encodeURIComponent(AU.targets.map(auSpec).join(","));
+const SEVKEY={"🔴":"crit","🟠":"high"};
+const STATE={fresh:["ok","✅ fresh"],stale:["gf","🕘 newer commit exists"],running:["none","⏳ running"],
+  failed:["new","❌ failed"],missing:["none","— not computed"]};
+
+function auStop(){if(AU.stop){AU.stop();AU.stop=null}}
+function auLoad(){
+  auStop();AU.err="";
+  if(!AU.targets.length){AU.view=null;renderAudit();return}
+  AU.stop=LCJobs.show(auPath(),v=>{AU.view=v;renderAudit();auRefs(v)},e=>{AU.err=e.message;renderAudit()});
+}
+function auRefresh(list){
+  auStop();AU.err="";
+  LCJobs.refresh(list.map(t=>({kind:"audit",repo:t.repo,branch:t.branch||null})),auPath(),
+    v=>{AU.view=v;renderAudit();auRefs(v)},e=>{AU.err=e.message;renderAudit()}).then(stop=>{if(typeof stop==="function")AU.stop=stop});
+}
+function auRefs(v){   // branch lists, once a repo is cloned
+  (v&&v.targets||[]).forEach(t=>{
+    if(AU.refs[t.repo]&&AU.refs[t.repo].cloned)return;
+    if(t.state==="missing"||t.state==="running"&&!t.sha)return;
+    fetch("api/refs?repo="+encodeURIComponent(t.repo)+(TOKEN?"&token="+encodeURIComponent(TOKEN):""))
+      .then(r=>r.json()).then(d=>{AU.refs[t.repo]=d;renderAudit()}).catch(()=>{});
+  });
+}
+function auRepoList(){
+  fetch("api/repos"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")).then(r=>r.json()).then(d=>{
+    const dl=$("#auRepos");dl.textContent="";
+    (d.cloned||[]).forEach(x=>dl.append(el("option",{value:x})));
+  }).catch(()=>{});
+}
+
+function renderAudit(){
+  const box=$("#auTargets");box.textContent="";
+  const byRepo={};((AU.view&&AU.view.targets)||[]).forEach(t=>{byRepo[t.repo+"@"+(t.branch||"")]=t});
+  AU.targets.forEach((t,i)=>{
+    const v=byRepo[t.repo+"@"+(t.branch||"")]||{};
+    const st=STATE[v.state]||STATE.missing;
+    const refs=AU.refs[t.repo];
+    const sel=el("select",{"aria-label":"Branch of "+t.repo,onchange:e=>{t.branch=e.target.value;auSave();auLoad()}},
+      el("option",{value:""},"default branch"),
+      ((refs&&refs.branches)||[]).map(b=>el("option",{value:b,selected:b===t.branch},b)));
+    const note=v.state==="running"?(v.sha?"refreshing… showing the saved result":"analysing… the first run can take a minute")
+      :v.state==="failed"&&!v.sha?String(v.error||"failed"):LCJobs.note(Object.assign({},v,{data:true}));
+    box.append(el("div",{class:"au-row"},
+      el("span",{class:"repo mono",text:t.repo}),sel,
+      el("span",{class:"st "+st[0],text:st[1]}),
+      el("span",{class:"when",text:note}),
+      el("button",{class:"btn",type:"button",onclick:()=>auRefresh([t])},"Refresh"),
+      el("button",{class:"btn",type:"button","aria-label":"Remove "+t.repo,onclick:()=>{AU.targets.splice(i,1);auSave();auLoad()}},"Remove")));
+  });
+  const msg=$("#auMsg");msg.hidden=!AU.err;msg.textContent=AU.err;
+  const body=$("#auBody");body.textContent="";
+  if(!AU.targets.length){body.append(el("p",{class:"note"},"Add a repo above (owner/name). The first audit clones it, which can take a minute."));return}
+  const all=(AU.view&&AU.view.findings)||[];
+  const q=AU.q.toLowerCase();
+  const list=all.filter(f=>(AU.sev==="all"||f.sev===AU.sev)&&(!q||[f.route,f.handler,f.repo,f.why,f.app].join(" ").toLowerCase().includes(q)));
+  const crit=all.filter(f=>f.sev==="🔴").length,high=all.filter(f=>f.sev==="🟠").length;
+  body.append(el("div",{class:"tiles t3"},
+    el("div",{class:"card tile"},el("div",{class:"label"},"🔴 Critical"),el("div",{class:"val"},String(crit))),
+    el("div",{class:"card tile"},el("div",{class:"label"},"🟠 High"),el("div",{class:"val"},String(high))),
+    el("div",{class:"card tile"},el("div",{class:"label"},"Repos"),el("div",{class:"val"},String(AU.targets.length)))));
+  const card=el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"Findings"),
+    el("p",{class:"sub"},"Same severity as the PR comment, worst first. Only endpoints and jobs rated 🔴 or 🟠."))));
+  const t=el("table",{class:"t"});
+  t.append(el("thead",null,el("tr",null,["Severity","Repo · branch","Endpoint","Auth","Why","Location"].map(h=>el("th",{scope:"col"},h)))));
+  const tb=el("tbody");
+  list.forEach(f=>tb.append(el("tr",null,
+    el("td",null,sevBadge(SEVKEY[f.sev])),
+    el("td",{class:"mono"},f.repo+(f.branch?" · "+f.branch:"")),
+    el("td",null,el("code",null,(methodsText(f.methods)+" "+(f.route||"")).trim())),
+    el("td",null,f.auth||""),
+    el("td",null,f.why||""),
+    el("td",{class:"mono"},f.loc||""))));
+  if(!list.length)tb.append(el("tr",null,el("td",{colspan:"6",class:"note"},
+    all.length?"No matches.":(AU.view&&AU.view.targets.some(x=>x.state==="running")?"Analysing…":"Nothing critical or high found."))));
+  t.append(tb);card.append(el("div",{class:"tw"},t));body.append(card);
+}
+function auInit(){auRepoList();if(AU.view===null)auLoad()}
+$("#auAdd").addEventListener("click",()=>{
+  const v=$("#auRepo").value.trim();
+  if(!/^[\w.-]+\/[\w.-]+$/.test(v)){AU.err="Type the repo as owner/name";renderAudit();return}
+  if(!AU.targets.some(t=>t.repo===v&&!t.branch)){AU.targets.push({repo:v,branch:""});auSave()}
+  $("#auRepo").value="";auLoad();
+});
+$("#auRefreshAll").addEventListener("click",()=>{if(AU.targets.length)auRefresh(AU.targets)});
+$("#auQ").addEventListener("input",e=>{AU.q=e.target.value;renderAudit()});
+segWire("auSev",v=>{AU.sev=v;renderAudit()});
+
+/* the Tools group only where the server can run analyses and the viewer may use them */
+function hostedNav(){
+  fetch("api/config"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")).then(r=>r.json()).then(c=>{
+    const on=!!c.hosted&&can("risky");
+    $("#toolsGrp").hidden=!on;$("#auditNav").hidden=!on;
+    $$("a.tool").forEach(a=>{a.hidden=!on;a.href=a.dataset.page+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")});
+  }).catch(()=>{});
 }
 
 /* ---------------- wiring ---------------- */
@@ -2125,12 +2265,13 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const tv=$("#"+id+"-tv");tv.hidden=!on;$("#"+id).hidden=on;
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
-const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","alerts","settings"];
+const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","audit","alerts","settings"];
 function go(s){if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   tip.hide();
   if(s==="overview")requestAnimationFrame(renderOverview);
+  if(s==="audit")auInit();else auStop();
 }
 $$(".nav-item").forEach(b=>b.addEventListener("click",()=>{if(location.hash!=="#"+b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s);window.scrollTo(0,0)}));
 window.addEventListener("hashchange",()=>go(location.hash.slice(1)));

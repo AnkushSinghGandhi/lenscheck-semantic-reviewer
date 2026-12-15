@@ -45,6 +45,8 @@ editable and saves to `policy.json` next to the dashboard data. `lenscheck serve
 | PII inventory | every endpoint that handles personal data, and where it leaves | the PII edge |
 | Invariants | each confirmed rule × repo: held, or how many endpoints break it | `.lenscheck/invariants.json` |
 | Flow catalog | every route, task, command and signal; **Trace →** opens `/flow` for it | `flow --catalog` |
+| Audit | the 🔴 and 🟠 endpoints of any repo and branch, or several repos at once | `map`, saved per commit |
+| Tools: Review a PR, Repo map, Cross-repo | the full review, map and cross-repo pages, same engine | saved per commit |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
 | Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
@@ -178,6 +180,37 @@ Settings has these editors, all reading and writing the policy file through `GET
 - Saves need `Content-Type: application/json` and an `X-Lenscheck: 1` header, so a cross-site form can't
   post one. Each save prints an audit line (`"audit": "policy_proposed"`) with who and what.
 
+## Audit, review, map and cross-repo from the dashboard
+
+The same server that serves the dashboard also runs the other tools, so a developer needs only the dashboard
+URL. The **Tools** group in the sidebar (shown to engineer, security, lead and admin) has:
+
+- **Audit**: add repos as `owner/name`, pick a branch for each (or leave it on the default), and get one list of
+  every 🔴 critical and 🟠 high endpoint, worst first. It uses the same severity as the PR comment.
+- **Review a PR**: compare two branches, two commits, or look at a merge.
+- **Repo map** and **Cross-repo**: the whole-repo map and the shared-table graph.
+
+Analysis is slow, so the dashboard never makes you wait for it:
+
+- The **last result is saved** on disk, per repo, branch and commit, and shown at once, even after a restart.
+- Nothing saved yet: the first request starts a background job, and the page shows "analysing…" until it lands.
+- A saved result whose branch has moved on says **a newer commit exists**. **Refresh** fetches the newest
+  commits and recomputes in the background, and the old result stays on screen until the new one is ready.
+- Ten people pressing Refresh run it once, and one person can force a refresh of the same result once a minute.
+
+Any repo of an owner in `LENSCHECK_ALLOWED_ORGS` can be picked; it is cloned on first use. With no allowed orgs
+set, only repos the server already has cloned (the monitored ones) can be picked. A repo is always `owner/name`:
+paths and URLs are refused, and so are branch names that look like git options.
+
+```
+ page ──► GET /api/audit  ──► saved result (instantly) + state: fresh · stale · running · missing · failed
+ page ──► POST /api/jobs  ──► one background job per result ──► a child process runs the engine ──► saved
+```
+
+Each analysis runs in its own child process, so a slow or stuck one can be killed
+(`LENSCHECK_JOB_TIMEOUT`) and two never share the engine's state. Not in the hosted dashboard yet:
+reviewing by GitHub PR number, the change-impact view of cross-repo, and the invariant "Confirm" button.
+
 ## Running it for a team
 
 One `lenscheck dashboard worker` process does everything: it clones/updates the monitored repos, polls
@@ -251,7 +284,14 @@ The settings for `serve`:
 | `LENSCHECK_POLICY` | the policy file: `file:PATH` or `github:OWNER/REPO/PATH@REF` (branch rules, roles, monitored repos) |
 | `LENSCHECK_POLICY_TOKEN` | token that can write that GitHub repo (contents + pull requests), for saving from Settings |
 | `LENSCHECK_ADMIN_GROUPS` | break-glass admins, on top of the policy's roles |
-| `LENSCHECK_ALLOWED_ORGS` | monitored repos may only come from these GitHub owners |
+| `LENSCHECK_ALLOWED_ORGS` | monitored repos, and repos picked in Audit, may only come from these GitHub owners |
+| `LENSCHECK_CLONE_DIR` | where repos are cloned (default `<dashboard dir>/repos`). Set it to the worker's `--clone-dir` so they share clones |
+| `LENSCHECK_JOB_WORKERS` | analyses that may run at once (default 2) |
+| `LENSCHECK_JOB_TIMEOUT` | seconds before one analysis is killed (default 900) |
+| `LENSCHECK_GIT_TIMEOUT` | seconds before a clone or fetch is killed (default 900) |
+
+`serve` also needs `GITHUB_TOKEN` (**Contents: read** on the repos people may pick) to clone private repos on demand.
+Saved results live in `<dashboard dir>/results`.
 
 Without `LENSCHECK_PII_GROUPS` everyone sees everything (the right default on your laptop). With it,
 the server strips the per-endpoint PII detail from the JSON for everyone else; counts stay.

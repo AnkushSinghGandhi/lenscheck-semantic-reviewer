@@ -127,6 +127,7 @@ h2{font-size:15px;margin:26px 0 4px}
   <div class="crow2">
     <label class="chk" data-g="x-writes-only"><input type="checkbox" id="wonly"> writes-only (drop read-only noise)</label>
     <button class="primary" id="run">Analyze</button>
+    <button class="primary" id="refreshx" hidden title="Fetch the newest commits and recompute in the background">Refresh</button>
     <span id="status"></span>
   </div>
 </div>
@@ -168,6 +169,7 @@ h2{font-size:15px;margin:26px 0 4px}
 </div>
 </div>
 <script src="glossary.js"></script>
+<script src="jobs.js"></script>
 <script>
 function applyTheme(t){document.documentElement.setAttribute("data-theme",t);
   const b=document.getElementById("themeBtn"); if(b) b.textContent=t==="light"?"🌙":"☀";
@@ -366,10 +368,30 @@ $("expand").addEventListener("click",function(){cards.forEach(function(c){if(c.e
 $("collapse").addEventListener("click",function(){cards.forEach(function(c){c.el.open=false;});});
 $("repos").addEventListener("input",navLinks);
 $("repos").addEventListener("change",renderBranches);
-var SENT=[];
+var SENT=[], HOSTED=false, STOP=null, SHOWN=null;
+fetch("api/config"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")).then(function(r){return r.json();}).then(function(c){
+ if(c.hosted){HOSTED=true;$("refreshx").hidden=false;}}).catch(function(){});
+// hosted: the saved result shows at once, a background job refreshes it
+function onView(v){
+ if(v.data){
+  if(v.sha!==SHOWN){SHOWN=v.sha;var d=v.data;DATA=d;SENT=repoList();render();
+   $("status").textContent=d.repos.join(" · ")+" — "+d.summary.shared_tables+" tables · "+(d.summary.api_links||0)+" API links · "+(d.summary.task_links||0)+" task links";}
+  $("status").textContent+=" · "+LCJobs.note(v);
+ } else $("status").textContent=v.state==="failed"?"error: "+(v.error||"failed"):LCJobs.note(v);
+}
+function hostedPath(){return "api/crossrepo?repos="+encodeURIComponent(repoList().join(","))+"&writes_only="+($("wonly").checked?"1":"0");}
+$("refreshx").addEventListener("click",function(){
+ if(repoList().length<2){$("status").textContent="need at least 2 repos";return;}
+ if(STOP)STOP();
+ LCJobs.refresh({kind:"crossrepo",repos:repoList(),writes_only:$("wonly").checked},hostedPath(),onView,
+  function(e){$("status").textContent="error: "+e.message;}).then(function(s){if(typeof s==="function")STOP=s;});});
 function analyze(extra){
  var repos=repoList();
  if(repos.length<2){$("status").textContent="need at least 2 repos";return;}
+ if(HOSTED){
+  if(extra){$("status").textContent="the change-impact view is not in the hosted dashboard yet";return;}
+  if(STOP)STOP();SHOWN=null;$("status").textContent="loading the saved result…";
+  STOP=LCJobs.show(hostedPath(),onView,function(e){$("status").textContent="error: "+e.message;});return;}
  var schema=$("schema").value.trim();
  $("status").textContent="analyzing… (runs the extractor per repo, may take a bit)";
  var url="api/crossrepo?repos="+encodeURIComponent(repos.join(","))+"&writes_only="+($("wonly").checked?"1":"0")
