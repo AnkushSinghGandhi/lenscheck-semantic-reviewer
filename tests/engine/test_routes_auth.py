@@ -354,3 +354,29 @@ def test_authentication_classes_alone_do_not_make_a_view_login_only(tmp_path):
                         "urlpatterns = [path('me/', views.WhoAmI.as_view()), path('c/', views.Child.as_view())]\n")})
     assert eps[("me/", "WhoAmI")].e2_auth.status == "?" or any("AllowAny" in i for i in eps[("me/", "WhoAmI")].e2_auth.items)
     assert eps[("c/", "Child")].e2_auth.status == "✓" and any("IsAuthenticated" in i for i in eps[("c/", "Child")].e2_auth.items)
+
+
+def test_an_authenticator_that_refuses_anonymous_callers_is_a_login_gate(tmp_path):
+    # c360: `authentication_classes = APIAuthentication,` and APIAuthentication raises when there is no user.
+    # With no DRF default permission that endpoint is login-only, not open. Without the comma it stays unknown.
+    eps = _repo(tmp_path, {
+        "proj/settings.py": "REST_FRAMEWORK = {}\n",
+        "app/auth.py": ("from rest_framework.authentication import BaseAuthentication\n"
+                        "from rest_framework.exceptions import NotAuthenticated\n"
+                        "class APIAuthentication(BaseAuthentication):\n"
+                        "    def authenticate(self, request):\n"
+                        "        if not request.user_info:\n            raise NotAuthenticated()\n"),
+        "app/views.py": (
+            "from rest_framework.views import APIView\nfrom rest_framework.authentication import SessionAuthentication\n"
+            "from .auth import APIAuthentication\n"
+            "class Gated(APIView):\n    authentication_classes = APIAuthentication,\n    def get(self, r):\n        pass\n"
+            "class NoComma(APIView):\n    authentication_classes = APIAuthentication\n    def get(self, r):\n        pass\n"
+            "class Who(APIView):\n    authentication_classes = (SessionAuthentication,)\n    def get(self, r):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('g/', views.Gated.as_view()), path('n/', views.NoComma.as_view()),\n"
+                        "               path('w/', views.Who.as_view())]\n")})
+    from lenscheck.review.diff import is_open
+    g = eps[("g/", "Gated")]
+    assert g.e2_auth.status == "✓" and not is_open(g), g.e2_auth
+    assert eps[("n/", "NoComma")].e2_auth.status == "?"
+    assert is_open(eps[("w/", "Who")])            # built-in SessionAuthentication lets anonymous callers through
