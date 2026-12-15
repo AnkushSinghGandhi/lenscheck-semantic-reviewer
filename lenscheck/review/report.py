@@ -277,7 +277,6 @@ def _change_title(c):
 _PLAIN_REASON = [("exposes a PII path with open/unspecified auth",
                   "returns personal data, and it is open or its login check is unclear"),
                  ("*unauthenticated* endpoint performs DB writes", "endpoint writes to the database with no login check"),
-                 ("reads PII and has an egress path", "reads personal data and also calls outside services"),
                  ("handler not resolved in repo (library/external view)",
                   "lenscheck could not find its code (a library or external view)"),
                  ("off-platform", "outside the app"), ("PII", "personal data"), ("a DB write", "a database write"),

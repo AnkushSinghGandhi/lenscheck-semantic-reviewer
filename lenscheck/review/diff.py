@@ -313,12 +313,14 @@ def endpoint_risk(ep):
         return CRIT, "new endpoint exposes a PII path with open/unspecified auth"
     if is_open(ep) and writes:
         return CRIT, "new *unauthenticated* endpoint performs DB writes"
-    if pii:
-        return CRIT, "new endpoint reads PII and has an egress path"
+    if pii and ep.e6_pii.status == "✓":              # ✓ = a field traced to an outside call / log / queue
+        return CRIT, "new endpoint sends PII off-platform (outside call / log / queue)"
     if money:
         return HIGH, "new endpoint on a money/payment path"
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
         return HIGH, "new endpoint is open to the public: no login needed"
+    if pii:
+        return MED, "new endpoint reads PII, but no flow off-platform was traced"
     if ext or writes:
         return MED, "new endpoint with a DB write / external call"
     return LOW, "new read-only endpoint"
@@ -332,7 +334,7 @@ def _job_risk(ep):
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
     money = any(k in (ep.route + ep.handler).lower() for k in ("payment", "order", "recharge", "invoice", "coupon"))
-    if pii and ext:
+    if pii and ep.e6_pii.status == "✓":
         return HIGH, f"{noun} sends PII off-platform"
     if money and writes:
         return HIGH, f"{noun} writes on a money/payment path"
@@ -404,14 +406,19 @@ def diff(base_eps, head_eps):
                 continue
             locs += locs_for(h, edge, new)
             if label == "pii":
-                sub.append((CRIT, f"new PII signal: {', '.join(sorted(new))}"))
+                # red only when a field is traced to an outside call / log / queue, not just read nearby
+                leaks = any("→" in t and not t.endswith("→ response") for t in new)
+                sub.append((CRIT if leaks else MED, f"new PII signal: {', '.join(sorted(new))}"))
             elif label == "external":
                 money = any(k in route for k in ("payment", "order", "recharge"))
                 sub.append((HIGH if money else MED, f"new external call: {', '.join(sorted(new))}"))
             elif label == "db":
-                writes = [t for t in new if ":write" in t]
-                sub.append((MED if not (writes and is_open(h)) else CRIT,
-                            f"new DB {'write' if writes else 'access'}: {', '.join(sorted(new))}"))
+                writes = sorted(t for t in new if ":write" in t)
+                reads = sorted(new - set(writes))
+                if writes:
+                    sub.append((CRIT if is_open(h) else MED, f"new DB write: {', '.join(writes)}"))
+                if reads:
+                    sub.append((MED, f"new DB access: {', '.join(reads)}"))
             elif label == "cache":
                 invalidates = any(t.startswith("write") for t in new)
                 sub.append((LOW, f"new cache {'invalidation/write' if invalidates else 'read'}: "

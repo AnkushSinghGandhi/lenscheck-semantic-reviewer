@@ -249,3 +249,34 @@ def test_render_egress_flags_partial_and_filters_routes():
     out = render_egress_section(groups, only_routes={"a"})
     assert "2 endpoints" in out and "⚠ partial" in out
     assert render_egress_section(groups, only_routes={"zzz"}) == ""   # touches no changed route → hidden
+
+
+def _view(**edges):
+    from lenscheck.engine.analyzer import Edge, Endpoint
+    ep = Endpoint(route="reports/", handler="V", file="apps/a/v.py", line=3, methods=["GET"])
+    ep.e1_route_handler, ep.e2_auth = Edge("✓", []), Edge("✓", ["IsAuthenticated"])
+    for e in ("e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
+        setattr(ep, e, Edge("✓", []))
+    for name, edge in edges.items():
+        setattr(ep, name, edge)
+    return ep
+
+
+def test_new_reads_are_not_listed_as_writes():
+    from lenscheck.engine.analyzer import Edge
+    head = _view(e3_db_tables=Edge("✓", ["ReportLog:write", "Campaign:read", "Group:read"]))
+    sub = diff([_view()], [head])[0]["sub"]
+    assert "new DB write: ReportLog:write" in sub, sub
+    assert "new DB access: Campaign:read, Group:read" in sub, sub
+
+
+def test_pii_is_red_only_when_it_flows_out():
+    from lenscheck.engine.analyzer import Edge
+    from lenscheck.review.diff import endpoint_risk, CRIT, MED
+    near = dict(e6_pii=Edge("⚠", ["reads User"]), e4_external=Edge("✓", ["requests.post -> X"]))
+    assert endpoint_risk(_view(**near))[0] == MED                       # PII + outside call, no flow between
+    out = dict(near, e6_pii=Edge("✓", ["email → requests.post", "reads User"]))
+    assert endpoint_risk(_view(**out))[0] == CRIT
+    # same rule on a changed endpoint's new PII facts
+    assert diff([_view()], [_view(e6_pii=Edge("⚠", ["email → response"]))])[0]["sev"] == MED
+    assert diff([_view()], [_view(e6_pii=Edge("✓", ["email → logger.info"]))])[0]["sev"] == CRIT
