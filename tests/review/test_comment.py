@@ -148,6 +148,18 @@ def test_a_guard_shows_only_when_its_line_changed():
     assert "The check before writing campaigns was removed" in on and "`" not in on
 
 
+def test_one_removed_guard_is_one_finding_even_with_several_old_conditions():
+    # a guard like `if a and b` yields one finding per term; the comment shows it once, listing the old conditions
+    def g(was):
+        return {"route": "manage/activate/", "kind": "removed", "op": "write support", "sev": HIGH,
+                "text": f"the check before writing `support` was removed — it now always runs (was `{was}`)",
+                "before": was, "after": None, "loc": "apps/a/views.py:568"}
+    meta = dict(META, guards=[g("unlink"), g("support.pk"), g("not support.pk")])
+    c = render_comment([], meta, changed_lines={"apps/a/views.py": [568]}, report_url="u")
+    assert c.count("The check before writing support was removed") == 1, c
+    assert "was: unlink; support.pk; not support.pk" in c, c
+
+
 def test_without_a_report_link_the_full_report_is_collapsed_below():
     c = render_comment(_pr631_like(), META, full_report="FULL REPORT BODY")
     assert "<details>" in c and "FULL REPORT BODY" in c and "[Full report]" not in c
