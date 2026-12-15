@@ -487,12 +487,19 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
                 continue
             if int(line) not in changed_lines.get(path, ()):
                 continue
-            key = (g.get("text", ""), loc)
+            # one guard can read as several findings (one per old condition term): "… (was not a)", "… (was not b)"
+            base, _, was = g.get("text", "").partition(" (was ")
+            key = (base, loc)
             entry = grouped.setdefault(key, dict(sev=g.get("sev", MED), title="", detail="",
-                                                 where=loc, routes=[], check=True))
-            entry["routes"].append(_route_label(g.get("route", "")))
+                                                 where=loc, routes=[], check=True, was=[]))
+            r = _route_label(g.get("route", ""))
+            if r not in entry["routes"]:
+                entry["routes"].append(r)
+            if was and was.rstrip(")") not in entry["was"]:
+                entry["was"].append(was.rstrip(")"))
         for (text, loc), entry in grouped.items():
-            entry["title"] = _upper_first(_md(text))
+            was = entry.pop("was")
+            entry["title"] = _upper_first(_md(text)) + (f" (was: {_md('; '.join(was))})" if was else "")
             items.append(entry)
 
     changed_groups = {}

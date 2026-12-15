@@ -1,0 +1,356 @@
+"""Found by the blind eval on public repos: routers that were never discovered, and auth claims that were wrong."""
+import os
+
+from lenscheck.engine import analyze_repo
+
+
+def _repo(tmp_path, files):
+    for rel, src in files.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(src)
+    return {(e.route, e.handler): e for e in analyze_repo(str(tmp_path))}
+
+
+MODELS = "from django.db import models\nclass Item(models.Model):\n    pass\n"
+
+
+def test_a_drf_router_registers_collection_detail_and_action_routes(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/views.py": (
+            "from rest_framework import viewsets\nfrom rest_framework.decorators import action\n"
+            "from .models import Item\n"
+            "class ItemViewSet(viewsets.ViewSet):\n"
+            "    def list(self, request):\n        return Item.objects.all()\n"
+            "    def create(self, request):\n        Item.objects.create()\n"
+            "    def destroy(self, request, pk=None):\n        Item.objects.filter(pk=pk).delete()\n"
+            "    @action(detail=True, methods=['post'])\n"
+            "    def archive(self, request, pk=None):\n        Item.objects.filter(pk=pk).update(a=1)\n"),
+        "app/urls.py": ("from rest_framework.routers import DefaultRouter\nfrom .views import ItemViewSet\n"
+                        "router = DefaultRouter()\nrouter.register(r'items', ItemViewSet)\n"
+                        "urlpatterns = router.urls\n")})
+    coll, det, act = eps[("items/", "ItemViewSet")], eps[("items/{pk}/", "ItemViewSet")], \
+        eps[("items/{pk}/archive/", "ItemViewSet")]
+    assert coll.methods == ["GET", "POST"] and det.methods == ["DELETE"] and act.methods == ["POST"]
+    assert any(i.startswith("Item:read") for i in coll.e3_db_tables.items)
+    assert any(i.startswith("Item:write") for i in coll.e3_db_tables.items)      # create() writes
+    assert any(i.startswith("Item:write") for i in det.e3_db_tables.items)
+
+
+def test_a_viewset_gets_its_actions_from_drfs_own_base_class(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/views.py": "from rest_framework import viewsets\nclass RoViewSet(viewsets.ReadOnlyModelViewSet):\n    pass\n",
+        "app/urls.py": ("from rest_framework import routers\nfrom .views import RoViewSet\n"
+                        "r = routers.SimpleRouter()\nr.register('ro', RoViewSet)\n")})
+    assert eps[("ro/", "RoViewSet")].methods == ["GET"] and eps[("ro/{pk}/", "RoViewSet")].methods == ["GET"]
+
+
+def test_flask_restful_add_resource_makes_one_endpoint_per_url_with_login_from_decorators(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": "class Query:\n    pass\n",
+        "app/api.py": (
+            "from flask_restful import Resource\nfrom flask_login import login_required\nfrom .models import Query\n"
+            "class Base(Resource):\n    decorators = [login_required]\n"
+            "class QueryResource(Base):\n    def get(self, id):\n        return Query.query.get(id)\n"
+            "    def post(self):\n        pass\n"
+            "class PingResource(Resource):\n    def get(self):\n        return 'ok'\n"
+            "api.add_resource(QueryResource, '/api/queries', '/api/queries/<id>')\n"
+            "api.add_resource(PingResource, '/ping')\n")})
+    q = eps[("/api/queries", "QueryResource")]
+    assert q.methods == ["GET", "POST"] and ("/api/queries/<id>", "QueryResource") in eps
+    assert q.e2_auth.status == "✓" and "login_required" in q.e2_auth.items
+    assert eps[("/ping", "PingResource")].e2_auth.status == "?"          # no decorator: not claimed protected
+
+
+DRF_SETTINGS = "REST_FRAMEWORK = {'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated']}\n"
+
+
+def test_the_drf_default_permission_does_not_cover_a_plain_django_view(tmp_path):
+    eps = _repo(tmp_path, {
+        "proj/settings.py": DRF_SETTINGS,
+        "app/views.py": (
+            "from django.views import View\nfrom rest_framework.views import APIView\n"
+            "def plain_fn(request):\n    pass\n"
+            "class PlainView(View):\n    def get(self, request):\n        pass\n"
+            "class ApiView(APIView):\n    def get(self, request):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('plain/', views.PlainView.as_view()), path('fn/', views.plain_fn),\n"
+                        "               path('api/', views.ApiView.as_view())]\n")})
+    assert eps[("api/", "ApiView")].e2_auth.status == "✓"                 # a DRF view really gets the default
+    for key in (("plain/", "PlainView"), ("fn/", "plain_fn")):
+        assert eps[key].e2_auth.status == "?", eps[key].e2_auth            # a plain view does not
+
+
+FASTAPI = (
+    "from typing import Annotated\nfrom fastapi import FastAPI, Depends, Security\n"
+    "app = FastAPI()\n"
+    "def get_db():\n    pass\n"
+    "def get_current_user(token=Depends(get_db)):\n    pass\n"
+    "def get_user_optional(required=True):\n    pass\n"
+    "def get_article_loader(user=Depends(get_user_optional)):\n    pass\n"
+    "CurrentUser = Annotated[str, Depends(get_current_user)]\n"
+    "SessionDep = Annotated[str, Depends(get_db)]\n"
+    "@app.get('/open')\ndef a(db=Depends(get_db), art=Depends(get_article_loader)):\n    pass\n"
+    "@app.get('/named')\ndef b(user=Depends(get_current_user)):\n    pass\n"
+    "@app.get('/alias')\ndef c(session: SessionDep, user: CurrentUser):\n    pass\n"
+    "@app.get('/sec')\ndef d(x=Security(get_db)):\n    pass\n"
+    "@app.get('/optional')\ndef e(user=Depends(get_current_user(required=False))):\n    pass\n"
+    "def require_admin():\n    pass\n"
+    "@app.get('/dep')\ndef f(dependencies=None):\n    pass\n"
+    "@app.get('/deco', dependencies=[Depends(require_admin)])\ndef g():\n    pass\n")
+
+
+def test_fastapi_only_an_auth_looking_dependency_counts_as_login(tmp_path):
+    eps = _repo(tmp_path, {"main.py": FASTAPI})
+    st = {h: e.e2_auth.status for (r, h), e in eps.items()}
+    assert st["a"] == "?"                 # a DB session and a resource loader are not login
+    assert st["b"] == st["c"] == st["d"] == st["g"] == "✓"       # name, Annotated alias, Security, dependencies=[]
+    assert st["e"] == "?"                 # required=False: login is optional
+
+
+def test_a_project_login_mixin_counts_as_login_on_a_plain_django_view(tmp_path):
+    eps = _repo(tmp_path, {
+        "proj/settings.py": DRF_SETTINGS,
+        "app/views.py": (
+            "from django.views import View\nfrom django.contrib.auth.mixins import LoginRequiredMixin\n"
+            "class EventPermissionRequiredMixin(LoginRequiredMixin):\n    pass\n"
+            "class GuardedView(EventPermissionRequiredMixin, View):\n    def get(self, request):\n        pass\n"
+            "class OpenView(View):\n    def get(self, request):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('g/', views.GuardedView.as_view()), path('o/', views.OpenView.as_view())]\n")})
+    assert eps[("g/", "GuardedView")].e2_auth.status == "✓"
+    assert any("PermissionRequiredMixin" in i for i in eps[("g/", "GuardedView")].e2_auth.items)
+    assert eps[("o/", "OpenView")].e2_auth.status == "?"
+
+
+def test_an_annotated_dependency_alias_is_not_a_model_name(tmp_path):
+    # `session: SessionDep` was reported as a `SessionDep` table; `user: CurrentUser` means the User model
+    eps = _repo(tmp_path, {"main.py": (
+        "from typing import Annotated\nfrom fastapi import FastAPI, Depends\nfrom sqlmodel import Session, SQLModel\n"
+        "app = FastAPI()\n"
+        "class User(SQLModel, table=True):\n    pass\n"
+        "def get_db():\n    pass\n"
+        "def get_current_user():\n    pass\n"
+        "SessionDep = Annotated[Session, Depends(get_db)]\n"
+        "CurrentUser = Annotated[User, Depends(get_current_user)]\n"
+        "@app.delete('/me')\ndef delete_me(session: SessionDep, current_user: CurrentUser):\n"
+        "    session.delete(current_user)\n    session.commit()\n")})
+    items = [i.split(" @ ")[0] for i in eps[("/me", "delete_me")].e3_db_tables.items]
+    assert not any(i.startswith(("SessionDep", "CurrentUser", "Session:")) for i in items), items
+    assert "User:write" in items, items
+
+
+def test_a_router_mounted_behind_an_auth_dependency_protects_its_routes(tmp_path):
+    # dispatch: views define `router`; api.py mounts it on a router that is included with Depends(get_current_user)
+    eps = _repo(tmp_path, {
+        "app/__init__.py": "", "app/docs/__init__.py": "", "app/public/__init__.py": "",
+        "app/auth.py": "def get_current_user():\n    pass\n",
+        "app/docs/views.py": ("from fastapi import APIRouter\nrouter = APIRouter()\n"
+                              "@router.get('/{id}')\ndef get_doc(id: int):\n    pass\n"),
+        "app/public/views.py": ("from fastapi import APIRouter\nrouter = APIRouter()\n"
+                                "@router.get('/health')\ndef health():\n    pass\n"),
+        "app/api.py": ("from fastapi import APIRouter, Depends\nfrom app.auth import get_current_user\n"
+                       "from app.docs.views import router as docs_router\n"
+                       "from app.public.views import router as public_router\n"
+                       "api_router = APIRouter()\nauthed = APIRouter()\n"
+                       "authed.include_router(docs_router, prefix='/docs')\n"
+                       "api_router.include_router(authed, dependencies=[Depends(get_current_user)])\n"
+                       "api_router.include_router(public_router)\n")})
+    assert eps[("/{id}", "get_doc")].e2_auth.status == "✓"
+    assert eps[("/health", "health")].e2_auth.status == "?"
+
+
+def test_a_custom_decorator_that_wraps_djangos_user_passes_test_is_login(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/decorators.py": ("from django.contrib.auth.decorators import user_passes_test\n"
+                              "def is_staff(u):\n    return u.is_staff\n"
+                              "def staff_required(view):\n    return user_passes_test(is_staff)(view)\n"),
+        "app/views.py": ("from django.views import View\nfrom django.contrib.auth.mixins import UserPassesTestMixin\n"
+                         "from .decorators import staff_required\n"
+                         "class MustBeStaffMixin(UserPassesTestMixin):\n    def test_func(self):\n        return True\n"
+                         "@staff_required\ndef tickets(request):\n    pass\n"
+                         "class Settings(MustBeStaffMixin, View):\n    def get(self, request):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('t/', views.tickets), path('s/', views.Settings.as_view())]\n")})
+    assert eps[("t/", "tickets")].e2_auth.status == "✓"
+    assert eps[("s/", "Settings")].e2_auth.status == "✓"
+
+
+def _facts(ep):
+    return {i.split(" @ ")[0].replace(" (via call)", "") for i in ep.e3_db_tables.items}
+
+
+def test_framework_provided_actions_read_and_write_the_views_model(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS + "class Other(models.Model):\n    pass\n",
+        "app/serializers.py": ("from rest_framework import serializers\nfrom .models import Item\n"
+                               "class ItemSerializer(serializers.ModelSerializer):\n"
+                               "    class Meta:\n        model = Item\n"),
+        "app/views.py": (
+            "from rest_framework import viewsets, generics\nfrom django.views.generic import UpdateView, ListView\n"
+            "from .models import Item, Other\nfrom .serializers import ItemSerializer\n"
+            "class ItemViewSet(viewsets.ModelViewSet):\n    queryset = Item.objects.filter(active=True)\n"
+            "class ItemList(generics.ListCreateAPIView):\n    serializer_class = ItemSerializer\n"
+            "class ItemEdit(UpdateView):\n    model = Item\n"
+            "class OtherList(ListView):\n    model = Other\n    def get(self, request):\n        return 1\n"),
+        "app/urls.py": ("from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                        "router = DefaultRouter()\nrouter.register('items', views.ItemViewSet)\n"
+                        "urlpatterns = [path('list/', views.ItemList.as_view()), path('edit/', views.ItemEdit.as_view()),\n"
+                        "               path('other/', views.OtherList.as_view())]\n")})
+    coll, det = eps[("items/", "ItemViewSet")], eps[("items/{pk}/", "ItemViewSet")]
+    assert {"Item:read", "Item:write"} <= _facts(coll) and {"Item:read", "Item:write"} <= _facts(det)
+    lst = eps[("list/", "ItemList")]
+    assert lst.methods == ["GET", "POST"] and {"Item:read", "Item:write"} <= _facts(lst)       # model via serializer Meta
+    edit = eps[("edit/", "ItemEdit")]
+    assert edit.methods == ["GET", "POST"] and {"Item:read", "Item:write"} <= _facts(edit)
+    assert "Other:read" not in _facts(eps[("other/", "OtherList")])     # the repo's own get() replaces the framework one
+
+
+def test_dotted_model_refs_and_a_generic_viewset_base_are_understood(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/__init__.py": "",
+        "app/models.py": MODELS + "class Note(models.Model):\n    pass\n",
+        "app/serializers.py": ("from rest_framework import serializers\nfrom . import models\n"
+                               "class NoteSerializer(serializers.ModelSerializer):\n"
+                               "    class Meta:\n        model = models.Note\n"),
+        "app/views.py": (
+            "from rest_framework.viewsets import ModelViewSet\nfrom rest_framework import generics\n"
+            "from . import models, serializers\n"
+            "class ItemViewSet(ModelViewSet[models.Item]):\n    queryset = models.Item.objects.all()\n"
+            "class NoteList(generics.ListAPIView):\n    serializer_class = serializers.NoteSerializer\n"),
+        "app/urls.py": ("from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                        "router = DefaultRouter()\nrouter.register('items', views.ItemViewSet)\n"
+                        "urlpatterns = [path('notes/', views.NoteList.as_view())]\n")})
+    det = eps[("items/{pk}/", "ItemViewSet")]
+    assert det.methods == ["DELETE", "GET", "PATCH", "PUT"] and {"Item:read", "Item:write"} <= _facts(det)
+    assert "Note:read" in _facts(eps[("notes/", "NoteList")])
+
+
+def test_a_projects_own_route_helper_makes_endpoints(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/rest.py": ("from django.urls import path\n"
+                        "def dispatch(request, handlers):\n    pass\n"
+                        "def rest_path(route, **handlers):\n    return path(route, dispatch, handlers)\n"),
+        "app/views.py": ("from .models import Item\n"
+                         "def list_items(request):\n    return Item.objects.all()\n"
+                         "def add_item(request):\n    Item.objects.create()\n"),
+        "app/urls.py": ("from django.urls import path\nfrom .rest import rest_path\nfrom . import views\n"
+                        "urlpatterns = [rest_path('items', GET=views.list_items, POST=(views.add_item, {'x'}))]\n")})
+    assert "Item:read" in _facts(eps[("items", "list_items")]) and "Item:write" in _facts(eps[("items", "add_item")])
+
+
+def test_a_fact_from_a_viewset_mixin_in_another_file_is_located_in_that_file(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/mixins.py": ("from .models import Item\n"
+                          "class ExportMixin:\n    def list(self, request):\n        Item.objects.create()\n"),
+        "app/views.py": ("from rest_framework import viewsets\nfrom .mixins import ExportMixin\n"
+                         "class ItemViewSet(ExportMixin, viewsets.ViewSet):\n    pass\n"),
+        "app/urls.py": ("from rest_framework.routers import DefaultRouter\nfrom .views import ItemViewSet\n"
+                        "router = DefaultRouter()\nrouter.register('items', ItemViewSet)\n")})
+    write = [i for i in eps[("items/", "ItemViewSet")].e3_db_tables.items if i.startswith("Item:write")]
+    assert write and all("app/mixins.py:4" in i for i in write), write
+
+
+def test_django_and_allauth_models_without_a_repo_class_are_still_models(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": (
+            "from allauth.socialaccount.models import SocialApp\nfrom django.contrib.auth.models import User\n"
+            "from rest_framework import viewsets\nfrom sqlalchemy.orm import Session\n"
+            "class AppViewSet(viewsets.ModelViewSet):\n    queryset = SocialApp.objects.all()\n"
+            "def ban(user: User, db: Session):\n    user.save()\n    db.commit()\n"),
+        "app/urls.py": ("from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                        "router = DefaultRouter()\nrouter.register('apps', views.AppViewSet)\n"
+                        "urlpatterns = [path('ban/', views.ban)]\n")})
+    assert {"SocialApp:read", "SocialApp:write"} <= _facts(eps[("apps/{pk}/", "AppViewSet")])
+    assert eps[("apps/{pk}/", "AppViewSet")].tables["SocialApp"]["table"] == "socialaccount_socialapp"
+    ban = _facts(eps[("ban/", "ban")])
+    assert "User:write" in ban and not any(f.startswith("Session") for f in ban), ban
+
+
+def test_a_repo_class_named_like_a_django_model_wins(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": "from django.db import models\nclass Group(models.Model):\n    class Meta:\n        db_table = 'my_groups'\n",
+        "app/views.py": ("from rest_framework import viewsets\nfrom .models import Group\n"
+                         "class GroupViewSet(viewsets.ModelViewSet):\n    queryset = Group.objects.all()\n"),
+        "app/urls.py": ("from rest_framework.routers import DefaultRouter\nfrom .views import GroupViewSet\n"
+                        "r = DefaultRouter()\nr.register('g', GroupViewSet)\n")})
+    assert eps[("g/", "GroupViewSet")].tables["Group"]["table"] == "my_groups"
+
+
+def test_an_annotated_session_alias_never_becomes_the_django_session_model(tmp_path):
+    # SessionDep = Annotated[Session, Depends(get_db)] is a DB session, even though Django also has a `Session` model
+    eps = _repo(tmp_path, {"main.py": (
+        "from typing import Annotated\nfrom fastapi import FastAPI, Depends\nfrom sqlmodel import Session\n"
+        "app = FastAPI()\ndef get_db():\n    pass\n"
+        "SessionDep = Annotated[Session, Depends(get_db)]\n"
+        "@app.delete('/x')\ndef x(session: SessionDep):\n    session.commit()\n")})
+    assert not any(i.startswith("Session") for i in _facts(eps[("/x", "x")]))
+
+
+def test_outside_calls_through_a_client_variable_and_mail_helpers_are_found(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": (
+            "import boto3\nimport requests\nimport smtplib\nfrom django.core.mail import send_mail, EmailMessage\n"
+            "from urllib.request import urlopen\n"
+            "def s3(request):\n    c = boto3.client('s3')\n    c.put_object(Bucket='b', Key='k')\n"
+            "def http(request):\n    with requests.Session() as s:\n        s.post('https://api.example.com/x')\n"
+            "def smtp(request):\n    server = smtplib.SMTP('mail.example.com')\n    server.sendmail('a', 'b', 'c')\n"
+            "def mail(request):\n    send_mail('s', 'm', 'a@x.com', ['b@x.com'])\n"
+            "    EmailMessage('s', 'm', 'a@x.com', ['b@x.com']).send()\n    m = EmailMessage('s')\n    m.attach('f', 'x')\n"
+            "    m.send()\n"
+            "def fetch(request):\n    return urlopen('https://api.example.com/y')\n"
+            "def quiet(request):\n    m = EmailMessage('s')\n    m.attach('f', 'x')\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('s3/', views.s3), path('http/', views.http), path('smtp/', views.smtp),\n"
+                        "               path('mail/', views.mail), path('fetch/', views.fetch), path('quiet/', views.quiet)]\n")})
+
+    def ext(route, handler):
+        return " ".join(eps[(route, handler)].e4_external.items)
+    assert "boto3.put_object" in ext("s3/", "s3") and "requests.post" in ext("http/", "http")
+    assert "smtplib.sendmail" in ext("smtp/", "smtp") and "mail.send_mail" in ext("mail/", "mail")
+    assert "mail.send" in ext("mail/", "mail") and "urllib.urlopen" in ext("fetch/", "fetch")
+    assert not eps[("quiet/", "quiet")].e4_external.items           # building a message without sending is no egress
+
+
+def test_a_repos_own_send_mail_is_followed_not_counted_as_django_mail(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/mailer.py": "def send_mail(to):\n    return to\n",
+        "app/views.py": "from .mailer import send_mail\ndef go(request):\n    send_mail('a')\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
+    assert not eps[("go/", "go")].e4_external.items
+
+
+def test_a_response_object_is_not_an_outside_client(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": ("import requests\ndef go(request):\n    r = requests.post('https://api.example.com/x')\n"
+                         "    r.raise_for_status()\n    return r.json()\n"),
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
+    assert [i.split(" @ ")[0] for i in eps[("go/", "go")].e4_external.items] == ["requests.post -> https://api.example.com/x"]
+
+
+def test_configuring_or_closing_a_client_is_not_egress(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": ("import requests\ndef go(request):\n    s = requests.Session()\n"
+                         "    s.mount('http://', object())\n    s.close()\n"),
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
+    labels = {i.split(" @ ")[0].split(" -> ")[0] for i in eps[("go/", "go")].e4_external.items}
+    assert labels <= {"requests.Session"}, labels          # building the session was already reported; mount/close add nothing
+
+
+def test_authentication_classes_alone_do_not_make_a_view_login_only(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/base.py": ("from rest_framework.views import APIView\nfrom rest_framework.permissions import IsAuthenticated\n"
+                        "class GuardedBase(APIView):\n    permission_classes = [IsAuthenticated]\n"),
+        "app/views.py": (
+            "from rest_framework.views import APIView\nfrom rest_framework.authentication import SessionAuthentication\n"
+            "from .base import GuardedBase\n"
+            "class WhoAmI(APIView):\n    authentication_classes = (SessionAuthentication,)\n    def get(self, r):\n        pass\n"
+            "class Child(GuardedBase):\n    authentication_classes = (SessionAuthentication,)\n    def get(self, r):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('me/', views.WhoAmI.as_view()), path('c/', views.Child.as_view())]\n")})
+    assert eps[("me/", "WhoAmI")].e2_auth.status == "?" or any("AllowAny" in i for i in eps[("me/", "WhoAmI")].e2_auth.items)
+    assert eps[("c/", "Child")].e2_auth.status == "✓" and any("IsAuthenticated" in i for i in eps[("c/", "Child")].e2_auth.items)

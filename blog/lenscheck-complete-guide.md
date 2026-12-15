@@ -59,7 +59,7 @@ added. But a diff tells you *what text changed*, not **what it means**. Did this
 into your app? Did it start writing to your database without a login check? Did someone's email
 address just start leaving your server?
 
-**Lenscheck reads your PR and tells you what it *means*** — in a few high-signal findings, each pointing
+**Lenscheck reads your PR and tells you what changed in your backend's behaviour** — in a few high-signal findings, each pointing
 at the exact line to look at. It's built for Python web apps (Django / Django REST Framework today).
 
 It is **not** an AI that guesses. It reads your code with Python's own parser and reports **facts**.
@@ -85,7 +85,7 @@ of the building. On a big (often AI-generated) PR, the reviewer skims — and th
 plus a **flow graph** of each change (route → auth → DB tables → external → cache → async → PII). On a
 real 17,841-line PR, that came out to **3 things to look at.**
 
-> Git tells you what *lines* changed. Lenscheck tells you what those changes *mean*.
+> Git tells you which *lines* changed. Lenscheck tells you which endpoints, login checks, tables and outside calls those changes touch.
 
 ### ② Enforce the rules your code already follows — invariants
 
@@ -656,7 +656,7 @@ jobs:
   lenscheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           fail_on: none          # or: violation | crit
 ```
@@ -707,7 +707,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           comment: 'true'
           fail_on: none          # observe mode — never blocks a merge (yet)
@@ -788,7 +788,7 @@ Once people trust the reviews, flip the switch in your **one** central file — 
 highest-confidence signal:
 
 ```yaml
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           fail_on: violation     # block only when a PR breaks a confirmed rule
 ```
