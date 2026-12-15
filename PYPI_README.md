@@ -4,7 +4,7 @@
 
 # Lenscheck Semantic Reviewer
 
-**Git tells you what lines changed. Lenscheck tells you what they *mean*.**
+**Git tells you which lines changed. Lenscheck tells you what changed in your backend: endpoints, login checks, tables and outside calls.**
 
 Lenscheck reviews pull requests on **Python web backends** (Django, Flask, FastAPI). It reads your code —
 it never runs it, uses no AI, and uploads nothing — and turns a big diff into the few things a reviewer
@@ -77,7 +77,7 @@ lenscheck invariants . --bootstrap --baseline org-baseline.sample.json --out .le
 ```yaml
     steps:
       - uses: actions/checkout@v4                 # so the Action can read your rules file
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           invariants: .lenscheck/invariants.json
           fail_on: violation                      # none · violation · crit

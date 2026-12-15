@@ -18,6 +18,7 @@ what we have; auth we can't see is reported "?" (unknown), never silently "safe"
 """
 from __future__ import annotations
 import ast
+import re
 
 from . import analyzer as A
 
@@ -48,8 +49,9 @@ def discover(index):
         consts = index.consts_for(path)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for methods, route in _routes_of(node, prefixes, consts):
-                    out.append(_make_endpoint(node, route, methods, path, index))
+                for methods, route, recv in _routes_of(node, prefixes, consts):
+                    out.append(_make_endpoint(node, route, methods, path, index, recv))
+    out.extend(_resource_endpoints(index))
     return out
 
 
@@ -74,23 +76,27 @@ def _routes_of(fn, prefixes, consts):
             continue
         if not path.startswith("/"):       # Flask/FastAPI routes always start with "/" (drops mock.patch et al.)
             continue
-        found.append((methods, _join(prefixes.get(recv, ""), path)))
+        found.append((methods, _join(prefixes.get(recv, ""), path), recv))
     return found
 
 
-def _make_endpoint(fn, route, methods, file, index):
+def _make_endpoint(fn, route, methods, file, index, recv=None):
     rel = A._rel(index, file)
     ep = A.Endpoint(route=route, handler=fn.name, file=rel, line=fn.lineno,
                     methods=[m.upper() for m in methods])
     ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
-    ep.e2_auth = _auth_edge(fn)
+    ep.e2_auth = _auth_edge(fn, index)
+    if ep.e2_auth.status == A.UNKNOWN and recv and (file, recv) in _router_auth(index):
+        ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])"],
+                            note="login from the router it is mounted on")
     A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
     return ep
 
 
-def _auth_edge(fn):
+def _auth_edge(fn, index=None):
     """E2 auth for a decorator-routed handler: Flask auth decorators + FastAPI Depends/Security
-    (in the route's dependencies=[…] or as a parameter default / Annotated[...])."""
+    (in the route's dependencies=[…] or as a parameter default / Annotated[...]). Only a dependency that
+    really looks like auth counts: a DB session or a settings loader is also a Depends()."""
     hits = []
     for dec in fn.decorator_list:
         if _deco_name(dec) in AUTH_DECORATORS:
@@ -100,12 +106,150 @@ def _auth_edge(fn):
             if isinstance(deps, (ast.List, ast.Tuple)):
                 for e in deps.elts:
                     d = _dep_name(e)
-                    if d:
+                    if d and _is_auth_dep(index, e, d):
                         hits.append(f"Depends({d})")
-    hits += _param_deps(fn.args)
+    hits += _param_deps(fn.args, index)
     if hits:
         return A.Edge(A.VERIFIED, _dedupe(hits), note="auth decorator / dependency detected")
     return A.Edge(A.UNKNOWN, note="no auth decorator or dependency detected — verify")
+
+
+# ---- FastAPI routers mounted behind an auth dependency ----------------------------------
+
+def _router_auth(index):
+    """{(file, router var)} whose every mount path carries an auth dependency: `APIRouter(dependencies=[…])`
+    or `parent.include_router(child, dependencies=[Depends(get_current_user)])`, across files.
+    shortcut: a router mounted twice counts as protected only if BOTH mounts are; an unseen mount reads open."""
+    memo = index.__dict__.get("_router_auth_set")
+    if memo is not None:
+        return memo
+    own, parents = {}, {}
+    for path in index._iter_py():
+        try:
+            src = open(path, encoding="utf-8").read()
+            if "include_router(" not in src and "APIRouter(" not in src:
+                continue
+            tree = ast.parse(src)
+        except Exception:
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
+                    and isinstance(n.value, ast.Call) and _callee_name(n.value.func) == "APIRouter":
+                own[(path, n.targets[0].id)] = _deps_are_auth(index, _kw_value(n.value, "dependencies"))
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "include_router" \
+                    and n.args:
+                child = _router_key(index, path, n.args[0])
+                if child:
+                    parents.setdefault(child, []).append(
+                        ((path, A._dotted(n.func.value)), _deps_are_auth(index, _kw_value(n, "dependencies"))))
+    done = {}
+
+    def authed(key, stack=()):
+        if key not in done:
+            if key in stack:
+                return False
+            ps = parents.get(key, [])
+            done[key] = own.get(key, False) or (bool(ps) and all(a or authed(p, stack + (key,)) for p, a in ps))
+        return done[key]
+    memo = {k for k in set(own) | set(parents) if authed(k)}
+    index._router_auth_set = memo
+    return memo
+
+
+def _deps_are_auth(index, deps):
+    return isinstance(deps, (ast.List, ast.Tuple)) and any(
+        _dep_name(e) and _is_auth_dep(index, e, _dep_name(e)) for e in deps.elts)
+
+
+def _router_key(index, path, node):
+    """(file, var) a mounted router expression refers to: a local var, `from m import router as x`, `views.router`."""
+    if isinstance(node, ast.Name):
+        for module, orig, level in index.from_imports.get(path, {}).get(node.id, ()):
+            f = _module_file(index, module, level, path)
+            if f:
+                return (f, orig)
+        return (path, node.id)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        f = index.module_imports.get(path, {}).get(node.value.id)
+        if not f:
+            for module, orig, level in index.from_imports.get(path, {}).get(node.value.id, ()):
+                f = _module_file(index, (module + "." if module else "") + orig, level, path)
+        return (f, node.attr) if f else None
+    return None
+
+
+def _module_file(index, module, level, frm):
+    """The repo file of a dotted module (`dispatch.document.views`, or relative with `level`), else None."""
+    import os
+    parts = os.path.relpath(frm, index.root)[:-3].split(os.sep)[:-1]
+    if level:
+        parts = parts[: len(parts) - (level - 1)] if level > 1 else parts
+        want = parts + (module.split(".") if module else [])
+    else:
+        want = module.split(".")
+    files = index.__dict__.setdefault("_py_files", list(index._iter_py()))
+    hits = []
+    for f in files:
+        have = os.path.relpath(f, index.root)[:-3].split(os.sep)
+        if have[-1] == "__init__":
+            have = have[:-1]
+        if want and have[len(have) - len(want):] == want:
+            hits.append(f)
+    return hits[0] if len(hits) == 1 else None
+
+
+# ---- Flask-RESTful: api.add_resource(Resource, "/path") -------------------------------
+
+def _resource_endpoints(index):
+    """`api.add_resource(Cls, "/a", "/b")` (also redash's add_org_resource): one endpoint per URL, methods
+    from the Resource's get/post/…, login from `decorators = [login_required]` on the class or its bases."""
+    out = []
+    for path in index._iter_py():
+        try:
+            src = open(path, encoding="utf-8").read()
+            if "add_resource(" not in src and "add_org_resource(" not in src:
+                continue
+            tree = ast.parse(src)
+        except Exception:
+            continue
+        consts = index.consts_for(path)
+        for n in ast.walk(tree):
+            if not (isinstance(n, ast.Call) and _callee_name(n.func) in ("add_resource", "add_org_resource")
+                    and n.args):
+                continue
+            cname = _callee_name(n.args[0])
+            urls = [A._const_str(a) for a in n.args[1:]]
+            urls = [u for u in urls if u]
+            if not cname or not urls or index.find_class(cname, near=path)[0] is None:
+                continue
+            auth = _resource_auth(index, cname, path)
+            for url in urls:
+                ep = A.analyze_handler(cname, index, near=path)
+                ep.route = url
+                if auth:
+                    ep.e2_auth = A.Edge(A.VERIFIED, auth, note="decorators on the Resource")
+                out.append(ep)
+    return out
+
+
+def _resource_auth(index, cls_name, near, _seen=()):
+    cls, cfile = index.find_class(cls_name, near=near)
+    if cls is None or cls_name in _seen:
+        return []
+    hits = []
+    for st in cls.body:
+        if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ("decorators", "method_decorators")
+                                              for t in st.targets):
+            vals = st.value.elts if isinstance(st.value, (ast.List, ast.Tuple)) else []
+            for e in vals:
+                nm = _deco_name(e) or ""
+                if nm in AUTH_DECORATORS or nm.endswith("_required") or nm.startswith("require"):
+                    hits.append(nm)
+    for b in cls.bases:
+        bn = _callee_name(b)
+        if bn:
+            hits += _resource_auth(index, bn, cfile, _seen + (cls_name,))
+    return _dedupe(hits)
 
 
 # ---- route prefixes (routers / blueprints) -------------------------------------------
@@ -140,8 +284,75 @@ def _methods_kw(dec):
     return None
 
 
-def _param_deps(args):
-    """FastAPI: `x = Depends(f)` / `x: Annotated[T, Depends(f)]` in the signature → auth."""
+_AUTH_TOKENS = {"auth", "authenticate", "authenticated", "authentication", "authorizer", "authorize",
+                "authorization", "login", "token", "permission", "permissions", "jwt", "oauth", "oauth2", "apikey",
+                "security", "superuser", "admin", "credentials", "scope", "scopes", "role", "roles", "require",
+                "requires", "verify", "bearer", "session"}
+_AUTH_CLASSES = {"HTTPBearer", "HTTPBasic", "OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "APIKeyHeader",
+                 "APIKeyQuery", "APIKeyCookie", "Security", "SecurityScopes"}
+
+
+def _is_auth_dep(index, node, name, _seen=()):
+    """Does `Depends(name)` look like an auth check? `Security(...)` always does. Otherwise the name has an
+    auth word (get_current_user, require_admin, verify_token), or the repo function behind it raises
+    401/403, uses a FastAPI security scheme, or itself depends on one that does.
+    shortcut: name and body heuristics, no data flow; an oddly named auth dependency reads as unknown."""
+    if isinstance(node, ast.Call) and _callee_name(node.func) == "Security":
+        return True
+    inner = node.args[0] if isinstance(node, ast.Call) and node.args else None
+    if isinstance(inner, ast.Call) and any(k.arg == "required" and isinstance(k.value, ast.Constant)
+                                           and k.value.value is False for k in inner.keywords):
+        return False                    # get_current_user(required=False): login is optional here
+    toks = {t.lower() for t in re.split(r"[_\W]+|(?<=[a-z0-9])(?=[A-Z])", name or "") if t}
+    if toks & _AUTH_TOKENS or {"current", "user"} <= toks:
+        return True
+    fn = index.find_func(name)[0] if index is not None and name and name not in _seen else None
+    if fn is None:
+        return False
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Name) and n.id in _AUTH_CLASSES:
+            return True
+        if isinstance(n, ast.Attribute) and n.attr in _AUTH_CLASSES | {"HTTP_401_UNAUTHORIZED", "HTTP_403_FORBIDDEN"}:
+            return True
+        if isinstance(n, ast.Call) and _callee_name(n.func) == "HTTPException":
+            codes = [k.value for k in n.keywords if k.arg == "status_code"] + n.args[:1]
+            if any(isinstance(c, ast.Constant) and c.value in (401, 403) for c in codes):
+                return True
+    for d in _param_deps(fn.args, index, _seen + (name,)):
+        return True                     # it depends on an auth dependency itself
+    return False
+
+
+def _dep_aliases(index):
+    """{alias: dependency name} for module-level `CurrentUser = Annotated[User, Depends(get_current_user)]`."""
+    m = index.__dict__.get("_dep_alias_map")
+    if m is None:
+        m = {}
+        for path in index._iter_py():
+            try:
+                src = open(path, encoding="utf-8").read()
+            except Exception:
+                continue
+            if "Annotated" not in src:
+                continue
+            try:
+                tree = ast.parse(src)
+            except Exception:           # a file newer than this Python parses: fall back to the plain pattern
+                for a, d in re.findall(r"^(\w+)\s*=\s*Annotated\[[^\n]*?Depends\((\w+)", src, re.M):
+                    m.setdefault(a, d)
+                continue
+            for n in tree.body:
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                    d = _annotated_dep(n.value)
+                    if d:
+                        m[n.targets[0].id] = d
+        index._dep_alias_map = m
+    return m
+
+
+def _param_deps(args, index=None, _seen=()):
+    """FastAPI: `x = Depends(f)` / `x: Annotated[T, Depends(f)]` / `x: CurrentUser` in the signature → auth,
+    when the dependency looks like auth (see `_is_auth_dep`)."""
     hits = []
     all_args = list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs)
     positional = list(args.posonlyargs) + list(args.args)
@@ -149,15 +360,17 @@ def _param_deps(args):
     tail = positional[len(positional) - len(defaults):] if defaults else []
     for a, d in zip(tail, defaults):
         n = _dep_name(d)
-        if n:
+        if n and _is_auth_dep(index, d, n, _seen):
             hits.append(f"{a.arg}=Depends({n})")
     for a, d in zip(args.kwonlyargs, args.kw_defaults):
         n = _dep_name(d) if d is not None else None
-        if n:
+        if n and _is_auth_dep(index, d, n, _seen):
             hits.append(f"{a.arg}=Depends({n})")
     for a in all_args:
         n = _annotated_dep(a.annotation)
-        if n:
+        if n is None and isinstance(a.annotation, ast.Name) and index is not None:
+            n = _dep_aliases(index).get(a.annotation.id)        # `current_user: CurrentUser`
+        if n and _is_auth_dep(index, a.annotation, n, _seen):
             hits.append(f"{a.arg}: Depends({n})")
     return hits
 
@@ -175,7 +388,10 @@ def _annotated_dep(ann):
 def _dep_name(node):
     """The dependency callable inside Depends(x) / Security(x); None if not a dep marker."""
     if isinstance(node, ast.Call) and _callee_name(node.func) in DEP_MARKERS:
-        return (_callee_name(node.args[0]) or "?") if node.args else "?"
+        if not node.args:
+            return "?"
+        a = node.args[0]
+        return (_callee_name(a.func if isinstance(a, ast.Call) else a)) or "?"   # Depends(get_user()) → get_user
     return None
 
 

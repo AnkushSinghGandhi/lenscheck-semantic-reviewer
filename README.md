@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h3 align="center">Git tells you what lines changed. Lenscheck tells you what they <em>mean</em>.</h3>
+<h3 align="center">Git tells you which lines changed. Lenscheck tells you what changed in your backend: endpoints, login checks, tables and outside calls.</h3>
 
 <p align="center">
   <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/pypi/v/lenscheck-semantic-reviewer?color=7c6cf0" alt="PyPI version"></a>
@@ -142,7 +142,7 @@ jobs:
   lenscheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           fail_on: none
 ```
@@ -166,7 +166,7 @@ jobs:
 | `policy_token` | `github_token` | token that can read the policy repo |
 | `github_token` | `${{ github.token }}` | for PR data and posting |
 
-`@v3` always points at the latest 3.x release. Pin a full commit SHA if you need fully reproducible builds.
+`@v4` always points at the latest 4.x release. Pin a full commit SHA if you need fully reproducible builds.
 
 </details>
 
@@ -188,7 +188,7 @@ grandfathered; only **new** breaks fail. Then point the workflow at the file:
 ```yaml
     steps:
       - uses: actions/checkout@v4                 # so the Action can read your rules file
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           invariants: .lenscheck/invariants.json
           fail_on: violation                      # block a PR that breaks a confirmed rule
