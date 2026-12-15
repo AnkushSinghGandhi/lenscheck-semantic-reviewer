@@ -2394,6 +2394,7 @@ def _deco_auth(decos, index=None):
 def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
+    authn_gate = False
     # Django CBV: `@method_decorator(login_required, name='dispatch')` on the class, a decorated
     # `dispatch`, or an auth mixin base
     hits = _deco_auth(cls.decorator_list, index) + [
@@ -2409,6 +2410,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
                         lst = index.perm_consts.get(n.value.id)        # resolve `= SOME_CONSTANT`
                     if lst is not None:                                # resolved (possibly to empty)
                         found = (found or []) + [f"{t.id}={lst}"]
+                        if t.id == "authentication_classes" and index is not None:
+                            authn_gate = authn_gate or any(_authenticator_raises(index, nm, file) for nm in lst)
                     else:                                              # a constant/expr we can't read
                         ref = n.value.id if isinstance(n.value, ast.Name) else "?"
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
@@ -2416,7 +2419,10 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
         found = (found or []) + hits
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
-    only_authn = found is not None and all(f.startswith("authentication_classes") for f in found)
+    # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (c360's
+    # APIAuthentication), and one we could not read stays unknown rather than falling to the default.
+    only_authn = found is not None and not authn_gate and all(
+        f.startswith("authentication_classes") and "unresolved" not in f for f in found)
     if (found is not None and not only_authn) or index is None:
         return found
     # walk base classes defined in the repo (custom base views may set permissions)
@@ -2433,6 +2439,23 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
             if inherited is not None:
                 return [f"{x} (inherited from {bname})" for x in inherited]
     return None
+
+
+def _authenticator_raises(index, name, file=None):
+    """True when repo class `name` (an authentication class) has an `authenticate()` that raises: the request is
+    refused before permissions run, so it is a login gate. A built-in like SessionAuthentication returns None for
+    an anonymous caller instead. shortcut: any `raise` in authenticate(), the condition is not read."""
+    cls, cfile = index.find_class(name, near=file or "")
+    if cls is None:
+        return False
+    for m in cls.body:
+        if isinstance(m, ast.FunctionDef) and m.name == "authenticate":
+            return any(isinstance(n, ast.Raise) for n in ast.walk(m))
+    for b in cls.bases:
+        bn = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        if bn and bn != name and _authenticator_raises(index, bn, cfile):
+            return True
+    return False
 
 
 def _is_drf_class(index, cls, cfile, _stack=()):

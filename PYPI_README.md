@@ -63,7 +63,7 @@ Needs Python 3.9+, plus `git` and `tar` on the PATH. No other dependencies.
 lenscheck init            # writes .github/workflows/lenscheck.yml (comments only, never blocks)
 ```
 
-Every PR then gets a sticky comment, inline comments on the changed lines, one `lenscheck:*` label and
+Every PR then gets one sticky comment (updated on each push), one `lenscheck:*` label and
 SARIF findings in the Security tab. On a private repo without GitHub Advanced Security, add
 `upload_sarif: 'false'` to the Action's `with:`.
 
