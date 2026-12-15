@@ -2198,6 +2198,16 @@ def _is_threading_thread(f):
 DJANGO_AUTH_DECORATORS = {"login_required", "permission_required", "user_passes_test",
                           "staff_member_required", "superuser_required"}
 DJANGO_AUTH_MIXINS = {"LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin"}
+def _is_auth_mixin(name):
+    """Django's own, or a project's (`EventPermissionRequiredMixin`, `ConditionalLoginRequiredMixin`): a Mixin
+    whose name says login / permission and "required". shortcut: name-based, the mixin's body is not read."""
+    if name in DJANGO_AUTH_MIXINS:
+        return True
+    toks = {t.lower() for t in re.findall(r"[A-Z][a-z0-9]+|[a-z0-9]+", name)}
+    return name.endswith("Mixin") and "required" in toks and bool(
+        toks & {"login", "permission", "permissions", "auth", "authenticated", "authentication", "staff", "superuser"})
+
+
 _DENY = re.compile(r"PermissionDenied|Forbidden|Unauthori[sz]ed|NotAuthenticated|redirect_to_login")
 
 
@@ -2245,7 +2255,7 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     # Django CBV: `@method_decorator(login_required, name='dispatch')` on the class, a decorated
     # `dispatch`, or an auth mixin base
     hits = _deco_auth(cls.decorator_list, index) + [
-        b for b in map(_dotted, cls.bases) if b.split(".")[-1] in DJANGO_AUTH_MIXINS]
+        b for b in map(_dotted, cls.bases) if _is_auth_mixin(b.split(".")[-1])]
     for n in cls.body:
         if isinstance(n, ast.FunctionDef) and n.name == "dispatch":
             hits += _deco_auth(n.decorator_list, index)
@@ -2280,7 +2290,133 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     return None
 
 
-def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
+def _is_drf_class(index, cls, cfile, _stack=()):
+    """Is this view class a DRF view? True / False, or None when a base comes from a package we cannot
+    classify (then the caller keeps the old behaviour). shortcut: name- and import-based, no real MRO."""
+    imports = index.from_imports.get(cfile, {})
+    unknown = False
+    for b in cls.bases:
+        root = b
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        rname = root.id if isinstance(root, ast.Name) else ""
+        bname = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        mods = [m for (m, _o, _l) in imports.get(rname, ())]
+        if any(m.startswith(("rest_framework", "drf_")) for m in mods):
+            return True
+        sub, sfile = index.find_class(bname, near=cfile)
+        if sub is not None and bname not in _stack:
+            r = _is_drf_class(index, sub, sfile, _stack + (bname,))
+            if r is True:
+                return True
+            unknown = unknown or r is None
+        elif sub is None and mods and not any(m.startswith("django") for m in mods):
+            unknown = True              # a third-party base (oauth2_provider, …): could be DRF-based
+        elif sub is None and not mods and bname not in ("object", "View"):
+            unknown = unknown or bname.endswith(("APIView", "ViewSet"))
+            if bname.endswith(("APIView", "ViewSet")):
+                return True
+    return None if unknown else False
+
+
+VIEWSET_ACTIONS = {"list": "GET", "create": "POST", "retrieve": "GET", "update": "PUT",
+                   "partial_update": "PATCH", "destroy": "DELETE"}
+_DRF_BASE_ACTIONS = {"ModelViewSet": tuple(VIEWSET_ACTIONS), "ReadOnlyModelViewSet": ("list", "retrieve"),
+                     "ListModelMixin": ("list",), "CreateModelMixin": ("create",),
+                     "RetrieveModelMixin": ("retrieve",), "UpdateModelMixin": ("update", "partial_update"),
+                     "DestroyModelMixin": ("destroy",)}
+
+
+def router_registrations(index):
+    """[(prefix, viewset class name, file)] from DRF-style `router.register("prefix", ViewSet)` calls."""
+    out = []
+    for path in index._iter_py():
+        try:
+            src = open(path, encoding="utf-8").read()
+            if ".register(" not in src:
+                continue
+            tree = ast.parse(src)
+        except Exception:
+            continue
+        routers = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and len(n.targets) == 1:
+                if _dotted(n.value.func).split(".")[-1].endswith("Router"):
+                    routers.add(_dotted(n.targets[0]))
+        consts = index.consts_for(path)
+        for n in ast.walk(tree):
+            if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "register"):
+                continue
+            recv = _dotted(n.func.value)
+            if recv not in routers and not recv.split(".")[-1].lower().endswith("router"):
+                continue
+            kw = {k.arg: k.value for k in n.keywords}
+            prefix = n.args[0] if n.args else kw.get("prefix")
+            vs = n.args[1] if len(n.args) > 1 else kw.get("viewset")
+            vname = vs.id if isinstance(vs, ast.Name) else (vs.attr if isinstance(vs, ast.Attribute) else None)
+            if vname and prefix is not None:
+                out.append((_strip_anchors(_resolve_route(prefix, consts)), vname, path))
+    return out
+
+
+def _base_names(index, cls_name, near, _seen=()):
+    names = set()
+    cls, cfile = index.find_class(cls_name, near=near)
+    if cls is None or cls_name in _seen:
+        return names
+    for b in cls.bases:
+        bn = b.id if isinstance(b, ast.Name) else getattr(b, "attr", "")
+        if bn:
+            names.add(bn)
+            names |= _base_names(index, bn, cfile, _seen + (cls_name,))
+    return names
+
+
+def _action_info(fn):
+    """(detail, [HTTP verbs], url_path) of a `@action(...)`-decorated viewset method, else None."""
+    for d in fn.decorator_list:
+        if isinstance(d, ast.Call) and _dotted(d.func).split(".")[-1] == "action":
+            kw = {k.arg: k.value for k in d.keywords}
+            det = isinstance(kw.get("detail"), ast.Constant) and bool(kw["detail"].value)
+            ms = [e.value.upper() for e in getattr(kw.get("methods"), "elts", []) if isinstance(e, ast.Constant)]
+            url = _const_str(kw.get("url_path")) if kw.get("url_path") is not None else fn.name
+            return det, ms or ["GET"], url or fn.name
+    return None
+
+
+def viewset_endpoints(index, prefix, name, near):
+    """The endpoints one `router.register(prefix, ViewSet)` creates: the collection route, the detail route
+    and one per @action. Which actions exist comes from the class, its repo bases and DRF's own bases."""
+    cls, cfile = index.find_class(name, near=near)
+    if cls is None:
+        return []
+    cm = _inherited_methods(index, name, near=cfile, resolve=True)
+    acts = {a for a in VIEWSET_ACTIONS if a in cm}
+    for b in _base_names(index, name, near):
+        acts |= set(_DRF_BASE_ACTIONS.get(b, ()))
+    root = prefix.strip("/") + "/" if prefix.strip("/") else ""
+    eps = []
+
+    def make(route, names, verbs):
+        ep = analyze_handler(name, index, near=near, viewset_actions=set(names))
+        ep.route, ep.methods = route, sorted(verbs)
+        eps.append(ep)
+    coll = [a for a in ("list", "create") if a in acts]
+    det = [a for a in ("retrieve", "update", "partial_update", "destroy") if a in acts]
+    if coll:
+        make(root, coll, {VIEWSET_ACTIONS[a] for a in coll})
+    if det:
+        make(root + "{pk}/", det, {VIEWSET_ACTIONS[a] for a in det})
+    for m in cm.values():
+        info = _action_info(m)
+        if info:
+            make(root + ("{pk}/" if info[0] else "") + info[2].strip("/") + "/", [m.name], set(info[1]))
+    return eps
+
+
+def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None) -> Endpoint:
+    """`viewset_actions`: a router-registered viewset serves these action methods (list, create, …) instead
+    of get()/post(). It is a new kind of endpoint, so it has no older output to stay compatible with."""
     ep = Endpoint(route="", handler=name)
     cls, cfile = index.find_class(name)
     if cls is None:
@@ -2297,6 +2433,8 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
         ep.file, ep.line, ep.methods = _rel(index, ffile), fn.lineno, ["<func>"]
         methods = [fn]
         auth = _deco_auth(fn.decorator_list, index) or None
+        drf = any(_dotted(d.func if isinstance(d, ast.Call) else d).split(".")[-1] == "api_view"
+                  for d in fn.decorator_list)
         owner_file = ffile
     else:
         ep.file, ep.line = _rel(index, cfile), cls.lineno
@@ -2305,8 +2443,12 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
         # a thin subclass (`PublicX(X): permission_classes = [AllowAny]`) serves its base's get()/post()
         class_methods = _inherited_methods(index, name, near=cfile, resolve=True)
         methods = [m for n, m in class_methods.items() if n in HTTP_METHODS]
+        if viewset_actions is not None:
+            methods = [m for n, m in class_methods.items() if n in viewset_actions]
+            own_methods, own = methods, class_methods
         ep.methods = [m.name.upper() for m in methods]
         auth = _auth_of(cls, index, file=cfile)
+        drf = _is_drf_class(index, cls, cfile)
         owner_file = cfile
 
     inherited = [m for m in (methods if cls is not None else []) if getattr(m, "lc_cls", name) != name]
@@ -2323,6 +2465,11 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "") -> Endpoint:
         else:
             ep.e2_auth = Edge(VERIFIED, auth, note="open — no permission classes" if open_empty
                               else ("explicitly open" if allow_all else ""))
+    elif drf is False and index.default_permissions is not None:
+        # DRF's DEFAULT_PERMISSION_CLASSES only guards DRF views. A plain Django view (View, TemplateView,
+        # a function) is not covered by it, so claiming "login" from it would be false.
+        ep.e2_auth = Edge(UNKNOWN, note="plain Django view: no login decorator or mixin found, and the DRF "
+                                        "default permission does not apply to it — verify")
     elif index.default_permissions is not None:
         dp = index.default_permissions
         ep.e2_auth = Edge(VERIFIED, [f"DEFAULT_PERMISSION_CLASSES={dp}"],
@@ -3034,6 +3181,12 @@ def analyze_repo(root: str, index=None):
         ep = analyze_handler(handler, index, near=urls_file)
         ep.route = route
         results.append(ep)
+    # DRF routers — `router.register("prefix", ViewSet)` anywhere in the repo
+    try:
+        for prefix, vs, rfile in router_registrations(index):
+            results.extend(viewset_endpoints(index, prefix, vs, rfile))
+    except Exception:
+        pass                                    # additive; never break the URLconf path
     # Flask / FastAPI — routes come from decorators on the handler function itself
     try:
         from . import frameworks
