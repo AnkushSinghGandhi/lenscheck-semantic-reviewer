@@ -1219,11 +1219,13 @@ class FactCollector(ast.NodeVisitor):
         for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
             self.local_names.add(a.arg)          # a param (e.g. a callback) shadows any global name
             m = _anno_model(a.annotation)
-            if m and self.index is not None and self.index.find_class(m)[0] is None:
+            if m and self.index is not None and self.index.find_class(m)[0] is None \
+                    and not _is_external_model(self.index, m, os.path.join(self.index.root, self.file)):
                 # `session: SessionDep` / `db: Session` is not a model: only a repo class names a table.
                 # An `Annotated[User, Depends(...)]` alias (`user: CurrentUser`) means its first type.
                 m = _annotated_aliases(self.index).get(m)
-                m = m if m and self.index.find_class(m)[0] is not None else None
+                m = m if m and (self.index.find_class(m)[0] is not None
+                                or (m in EXTERNAL_MODELS and m not in _NOT_A_TYPE)) else None
             if m:
                 self.var_types[a.arg] = m
                 if self.index is not None:           # `request: AuthenticatedHttpRequest` declares `profile: Profile`
@@ -1555,6 +1557,33 @@ def _expr_model(expr, var_types):
         cur = cur.value
     key = _receiver_key(cur)
     return var_types.get(key) if key else None
+
+
+# Models that ship with Django or a common app, so no repo class defines them. {name: SQL table}
+# shortcut: fixed list of documented Django / allauth / guardian models; a project's own class of the same name wins.
+EXTERNAL_MODELS = {
+    "User": "auth_user", "Group": "auth_group", "Permission": "auth_permission",
+    "ContentType": "django_content_type", "Session": "django_session", "LogEntry": "django_admin_log",
+    "Site": "django_site", "Migration": "django_migrations",
+    "SocialAccount": "socialaccount_socialaccount", "SocialApp": "socialaccount_socialapp",
+    "SocialToken": "socialaccount_socialtoken", "EmailAddress": "account_emailaddress",
+    "UserObjectPermission": "guardian_userobjectpermission", "GroupObjectPermission": "guardian_groupobjectpermission",
+}
+_EXTERNAL_MODEL_MODULES = ("django.contrib", "allauth", "guardian")
+# `session: Session` is far more often a DB session (SQLAlchemy/SQLModel) than django's session row: never a type
+_NOT_A_TYPE = {"Session"}
+
+
+def _is_external_model(index, name, file=None):
+    """A Django/allauth model no repo class shadows. With `file`, it must also be imported from one of those packages
+    (an annotation `user: User` could be anything); without it (`X.objects`, `model = X`) the usage already proves it."""
+    if name not in EXTERNAL_MODELS or index.find_class(name)[0] is not None:
+        return False
+    if file is None:
+        return True
+    if name in _NOT_A_TYPE:
+        return False
+    return any(m.startswith(_EXTERNAL_MODEL_MODULES) for (m, _o, _l) in index.from_imports.get(file, {}).get(name, ()))
 
 
 def _annotated_aliases(index):
@@ -2479,7 +2508,7 @@ def _view_model(index, cls_name, near, _seen=()):
                     n = n.func if isinstance(n, ast.Call) else n.value
             elif t.id in ("serializer_class", "form_class") and isinstance(v, (ast.Name, ast.Attribute)):
                 m = index.class_models.get(_base_id(v))
-            if m and _is_model(index, m):
+            if m and (_is_model(index, m) or _is_external_model(index, m)):
                 found.setdefault(t.id, (m, cfile, st.lineno))
     for k in ("model", "queryset", "serializer_class", "form_class"):
         if k in found:
@@ -2678,6 +2707,8 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     # resolve each touched model to its real SQL table (declared db_table/__tablename__, else convention)
     for model in {m for m, _k, _f, _l in agg.db if m and m != "<instance>"}:
         tbl, explicit = index.table_for(model)
+        if not tbl and _is_external_model(index, model):
+            tbl, explicit = EXTERNAL_MODELS[model], True
         if tbl:
             ep.tables[model] = {"table": tbl, "explicit": explicit}
     return ep
