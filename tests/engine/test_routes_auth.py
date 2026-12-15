@@ -253,3 +253,39 @@ def test_a_fact_from_a_viewset_mixin_in_another_file_is_located_in_that_file(tmp
                         "router = DefaultRouter()\nrouter.register('items', ItemViewSet)\n")})
     write = [i for i in eps[("items/", "ItemViewSet")].e3_db_tables.items if i.startswith("Item:write")]
     assert write and all("app/mixins.py:4" in i for i in write), write
+
+
+def test_django_and_allauth_models_without_a_repo_class_are_still_models(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": (
+            "from allauth.socialaccount.models import SocialApp\nfrom django.contrib.auth.models import User\n"
+            "from rest_framework import viewsets\nfrom sqlalchemy.orm import Session\n"
+            "class AppViewSet(viewsets.ModelViewSet):\n    queryset = SocialApp.objects.all()\n"
+            "def ban(user: User, db: Session):\n    user.save()\n    db.commit()\n"),
+        "app/urls.py": ("from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                        "router = DefaultRouter()\nrouter.register('apps', views.AppViewSet)\n"
+                        "urlpatterns = [path('ban/', views.ban)]\n")})
+    assert {"SocialApp:read", "SocialApp:write"} <= _facts(eps[("apps/{pk}/", "AppViewSet")])
+    assert eps[("apps/{pk}/", "AppViewSet")].tables["SocialApp"]["table"] == "socialaccount_socialapp"
+    ban = _facts(eps[("ban/", "ban")])
+    assert "User:write" in ban and not any(f.startswith("Session") for f in ban), ban
+
+
+def test_a_repo_class_named_like_a_django_model_wins(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": "from django.db import models\nclass Group(models.Model):\n    class Meta:\n        db_table = 'my_groups'\n",
+        "app/views.py": ("from rest_framework import viewsets\nfrom .models import Group\n"
+                         "class GroupViewSet(viewsets.ModelViewSet):\n    queryset = Group.objects.all()\n"),
+        "app/urls.py": ("from rest_framework.routers import DefaultRouter\nfrom .views import GroupViewSet\n"
+                        "r = DefaultRouter()\nr.register('g', GroupViewSet)\n")})
+    assert eps[("g/", "GroupViewSet")].tables["Group"]["table"] == "my_groups"
+
+
+def test_an_annotated_session_alias_never_becomes_the_django_session_model(tmp_path):
+    # SessionDep = Annotated[Session, Depends(get_db)] is a DB session, even though Django also has a `Session` model
+    eps = _repo(tmp_path, {"main.py": (
+        "from typing import Annotated\nfrom fastapi import FastAPI, Depends\nfrom sqlmodel import Session\n"
+        "app = FastAPI()\ndef get_db():\n    pass\n"
+        "SessionDep = Annotated[Session, Depends(get_db)]\n"
+        "@app.delete('/x')\ndef x(session: SessionDep):\n    session.commit()\n")})
+    assert not any(i.startswith("Session") for i in _facts(eps[("/x", "x")]))
