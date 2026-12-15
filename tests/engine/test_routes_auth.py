@@ -339,3 +339,18 @@ def test_configuring_or_closing_a_client_is_not_egress(tmp_path):
         "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
     labels = {i.split(" @ ")[0].split(" -> ")[0] for i in eps[("go/", "go")].e4_external.items}
     assert labels <= {"requests.Session"}, labels          # building the session was already reported; mount/close add nothing
+
+
+def test_authentication_classes_alone_do_not_make_a_view_login_only(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/base.py": ("from rest_framework.views import APIView\nfrom rest_framework.permissions import IsAuthenticated\n"
+                        "class GuardedBase(APIView):\n    permission_classes = [IsAuthenticated]\n"),
+        "app/views.py": (
+            "from rest_framework.views import APIView\nfrom rest_framework.authentication import SessionAuthentication\n"
+            "from .base import GuardedBase\n"
+            "class WhoAmI(APIView):\n    authentication_classes = (SessionAuthentication,)\n    def get(self, r):\n        pass\n"
+            "class Child(GuardedBase):\n    authentication_classes = (SessionAuthentication,)\n    def get(self, r):\n        pass\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('me/', views.WhoAmI.as_view()), path('c/', views.Child.as_view())]\n")})
+    assert eps[("me/", "WhoAmI")].e2_auth.status == "?" or any("AllowAny" in i for i in eps[("me/", "WhoAmI")].e2_auth.items)
+    assert eps[("c/", "Child")].e2_auth.status == "✓" and any("IsAuthenticated" in i for i in eps[("c/", "Child")].e2_auth.items)
