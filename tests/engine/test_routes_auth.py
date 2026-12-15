@@ -226,3 +226,17 @@ def test_dotted_model_refs_and_a_generic_viewset_base_are_understood(tmp_path):
     det = eps[("items/{pk}/", "ItemViewSet")]
     assert det.methods == ["DELETE", "GET", "PATCH", "PUT"] and {"Item:read", "Item:write"} <= _facts(det)
     assert "Note:read" in _facts(eps[("notes/", "NoteList")])
+
+
+def test_a_projects_own_route_helper_makes_endpoints(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/rest.py": ("from django.urls import path\n"
+                        "def dispatch(request, handlers):\n    pass\n"
+                        "def rest_path(route, **handlers):\n    return path(route, dispatch, handlers)\n"),
+        "app/views.py": ("from .models import Item\n"
+                         "def list_items(request):\n    return Item.objects.all()\n"
+                         "def add_item(request):\n    Item.objects.create()\n"),
+        "app/urls.py": ("from django.urls import path\nfrom .rest import rest_path\nfrom . import views\n"
+                        "urlpatterns = [rest_path('items', GET=views.list_items, POST=(views.add_item, {'x'}))]\n")})
+    assert "Item:read" in _facts(eps[("items", "list_items")]) and "Item:write" in _facts(eps[("items", "add_item")])

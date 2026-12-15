@@ -514,6 +514,28 @@ def _handler_name(node) -> Optional[str]:
     return None
 
 
+_URL_FUNCS = {"path", "re_path", "url"}
+
+
+def _route_wrapper(index, name):
+    """True when repo function `name` just returns `path(route, …)` / `re_path` / `url` with its own first
+    parameter as the route (zulip's `rest_path("realm", PATCH=update_realm)`). Memoized.
+    shortcut: single-return wrappers only; a wrapper that builds several patterns is not recognized."""
+    memo = index.__dict__.setdefault("_route_wrapper_memo", {})
+    if name not in memo:
+        memo[name] = False
+        for fn, _f, top in index.funcs.get(name, ()):
+            body = [n for n in fn.body if not (isinstance(n, ast.Expr) and isinstance(getattr(n, "value", None), ast.Constant))]
+            if not top or len(body) != 1 or not isinstance(body[0], ast.Return) or not isinstance(body[0].value, ast.Call):
+                continue
+            c = body[0].value
+            callee = c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
+            first = fn.args.args[0].arg if fn.args.args else None
+            if callee in _URL_FUNCS and c.args and isinstance(c.args[0], ast.Name) and c.args[0].id == first:
+                memo[name] = True
+    return memo[name]
+
+
 def parse_endpoints(index: RepoIndex) -> list:
     endpoints = []
     for path in index.url_files:
@@ -531,7 +553,16 @@ def parse_endpoints(index: RepoIndex) -> list:
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
                 fname = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
-                if fname not in {"path", "re_path", "url"} or len(node.args) < 2:
+                if fname not in _URL_FUNCS and node.args and _route_wrapper(index, fname):
+                    # a project's own route helper: every handler it is given is an endpoint on that route
+                    route = _resolve_route(node.args[0], str_consts)
+                    for v in list(node.args[1:]) + [k.value for k in node.keywords]:
+                        v = v.elts[0] if isinstance(v, (ast.Tuple, ast.List)) and v.elts else v
+                        h = _handler_name(v)
+                        if h:
+                            endpoints.append((route, h, path))
+                    continue
+                if fname not in _URL_FUNCS or len(node.args) < 2:
                     continue
                 route = _resolve_route(node.args[0], str_consts)
                 handler = _handler_name(node.args[1])
