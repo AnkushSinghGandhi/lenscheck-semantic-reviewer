@@ -149,7 +149,7 @@
 
   <!-- ============================ REVIEWER ============================ -->
   <h2 id="reviewer">🔎 lenscheck-semantic-reviewer</h2>
-  <p>A semantic PR reviewer for Python web apps. It reads the diff, tells you what it <i>means</i> and where to look, and can enforce a confirmed invariant corpus — <b>no LLM</b>, no API key. CLI entrypoint: <code>lenscheck</code>.</p>
+  <p>A semantic PR reviewer for Python web apps. It reads the diff, tells you which endpoints, login checks, tables and outside calls changed and where to look, and can enforce a confirmed invariant corpus — <b>no LLM</b>, no API key. CLI entrypoint: <code>lenscheck</code>.</p>
 
   <h4 class="cmd" id="r-review">lenscheck review</h4>
   <p>Run a semantic review of a PR or commit range. With no <code>repo</code>, it reviews the current git repo's branch vs. its default branch.</p>
@@ -288,7 +288,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           fail_on: crit          # violation | crit | none
@@ -406,7 +406,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with: { github_token: "${{ secrets.GITHUB_TOKEN }}", fail_on: crit }
 
   # 2) the contract — hard gate on structural change (+ feeds the reviewer)

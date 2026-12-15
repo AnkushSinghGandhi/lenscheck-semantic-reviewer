@@ -20,7 +20,7 @@ jobs:
   lenscheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v3
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
         with:
           fail_on: {fail_on}          # none = comment only · violation = block on a broken confirmed rule · crit = block on any 🔴
 """
