@@ -123,7 +123,7 @@ That's it. The next PR gets:
 
 - a **sticky comment** (the screenshot at the top): a verdict, the three things to check first, and the
   full analysis folded underneath. It updates in place on every push;
-- **inline comments** pinned to the exact changed lines;
+- **inline comments** pinned to the exact changed lines, off by default (add `inline: 'true'` to opt in);
 - one **triage label**: `lenscheck:🔴security`, `lenscheck:🟠payment`, `lenscheck:🟡new-write` or
   `lenscheck:🟢safe-refactor`;
 - findings in the **GitHub Security tab** (SARIF).

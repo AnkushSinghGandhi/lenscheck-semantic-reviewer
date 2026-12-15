@@ -20,9 +20,9 @@ inputs:
     required: false
     default: 'true'
   inline:
-    description: 'Also pin each finding as an inline review comment on the exact changed line (true/false)'
+    description: 'Also pin each finding as an inline review comment on the exact changed line (true/false). Off by default: the sticky summary comment carries every finding, and inline comments bury reviewers'' own threads'
     required: false
-    default: 'true'
+    default: 'false'
   label:
     description: 'Apply one lenscheck:* triage label for the PR top severity (true/false; needs issues: write)'
     required: false
