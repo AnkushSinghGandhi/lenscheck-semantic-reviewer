@@ -1188,6 +1188,11 @@ class FactCollector(ast.NodeVisitor):
         for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
             self.local_names.add(a.arg)          # a param (e.g. a callback) shadows any global name
             m = _anno_model(a.annotation)
+            if m and self.index is not None and self.index.find_class(m)[0] is None:
+                # `session: SessionDep` / `db: Session` is not a model: only a repo class names a table.
+                # An `Annotated[User, Depends(...)]` alias (`user: CurrentUser`) means its first type.
+                m = _annotated_aliases(self.index).get(m)
+                m = m if m and self.index.find_class(m)[0] is not None else None
             if m:
                 self.var_types[a.arg] = m
                 if self.index is not None:           # `request: AuthenticatedHttpRequest` declares `profile: Profile`
@@ -1519,6 +1524,24 @@ def _expr_model(expr, var_types):
         cur = cur.value
     key = _receiver_key(cur)
     return var_types.get(key) if key else None
+
+
+def _annotated_aliases(index):
+    """{alias: first type} for module-level `CurrentUser = Annotated[User, Depends(get_current_user)]`."""
+    m = index.__dict__.get("_annotated_alias_map")
+    if m is None:
+        m = {}
+        for path in index._iter_py():
+            try:
+                src = open(path, encoding="utf-8").read()
+            except Exception:
+                continue
+            if "Annotated" not in src:
+                continue
+            for a, t in re.findall(r"^(\w+)\s*(?::[^=\n]+)?=\s*Annotated\[\s*([A-Za-z_][\w.]*)", src, re.M):
+                m.setdefault(a, t.split(".")[-1])
+        index._annotated_alias_map = m
+    return m
 
 
 def _ctor_name(expr):
@@ -2218,6 +2241,8 @@ def _is_auth_gate(fn):
     shortcut: one level deep, a custom decorator that only delegates to another custom one reads open."""
     user = deny = False
     for n in ast.walk(fn):
+        if isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] in DJANGO_AUTH_DECORATORS:
+            return True                 # `return user_passes_test(is_staff)(view)`: Django's own gate does the check
         if isinstance(n, ast.Attribute) and (n.attr.endswith("user") or n.attr in ("is_authenticated", "has_perm")):
             user = True
         nm = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
