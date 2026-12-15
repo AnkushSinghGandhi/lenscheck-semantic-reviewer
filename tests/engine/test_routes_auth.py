@@ -289,3 +289,53 @@ def test_an_annotated_session_alias_never_becomes_the_django_session_model(tmp_p
         "SessionDep = Annotated[Session, Depends(get_db)]\n"
         "@app.delete('/x')\ndef x(session: SessionDep):\n    session.commit()\n")})
     assert not any(i.startswith("Session") for i in _facts(eps[("/x", "x")]))
+
+
+def test_outside_calls_through_a_client_variable_and_mail_helpers_are_found(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": (
+            "import boto3\nimport requests\nimport smtplib\nfrom django.core.mail import send_mail, EmailMessage\n"
+            "from urllib.request import urlopen\n"
+            "def s3(request):\n    c = boto3.client('s3')\n    c.put_object(Bucket='b', Key='k')\n"
+            "def http(request):\n    with requests.Session() as s:\n        s.post('https://api.example.com/x')\n"
+            "def smtp(request):\n    server = smtplib.SMTP('mail.example.com')\n    server.sendmail('a', 'b', 'c')\n"
+            "def mail(request):\n    send_mail('s', 'm', 'a@x.com', ['b@x.com'])\n"
+            "    EmailMessage('s', 'm', 'a@x.com', ['b@x.com']).send()\n    m = EmailMessage('s')\n    m.attach('f', 'x')\n"
+            "    m.send()\n"
+            "def fetch(request):\n    return urlopen('https://api.example.com/y')\n"
+            "def quiet(request):\n    m = EmailMessage('s')\n    m.attach('f', 'x')\n"),
+        "app/urls.py": ("from django.urls import path\nfrom . import views\n"
+                        "urlpatterns = [path('s3/', views.s3), path('http/', views.http), path('smtp/', views.smtp),\n"
+                        "               path('mail/', views.mail), path('fetch/', views.fetch), path('quiet/', views.quiet)]\n")})
+
+    def ext(route, handler):
+        return " ".join(eps[(route, handler)].e4_external.items)
+    assert "boto3.put_object" in ext("s3/", "s3") and "requests.post" in ext("http/", "http")
+    assert "smtplib.sendmail" in ext("smtp/", "smtp") and "mail.send_mail" in ext("mail/", "mail")
+    assert "mail.send" in ext("mail/", "mail") and "urllib.urlopen" in ext("fetch/", "fetch")
+    assert not eps[("quiet/", "quiet")].e4_external.items           # building a message without sending is no egress
+
+
+def test_a_repos_own_send_mail_is_followed_not_counted_as_django_mail(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/mailer.py": "def send_mail(to):\n    return to\n",
+        "app/views.py": "from .mailer import send_mail\ndef go(request):\n    send_mail('a')\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
+    assert not eps[("go/", "go")].e4_external.items
+
+
+def test_a_response_object_is_not_an_outside_client(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": ("import requests\ndef go(request):\n    r = requests.post('https://api.example.com/x')\n"
+                         "    r.raise_for_status()\n    return r.json()\n"),
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
+    assert [i.split(" @ ")[0] for i in eps[("go/", "go")].e4_external.items] == ["requests.post -> https://api.example.com/x"]
+
+
+def test_configuring_or_closing_a_client_is_not_egress(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/views.py": ("import requests\ndef go(request):\n    s = requests.Session()\n"
+                         "    s.mount('http://', object())\n    s.close()\n"),
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('go/', views.go)]\n"})
+    labels = {i.split(" @ ")[0].split(" -> ")[0] for i in eps[("go/", "go")].e4_external.items}
+    assert labels <= {"requests.Session"}, labels          # building the session was already reported; mount/close add nothing

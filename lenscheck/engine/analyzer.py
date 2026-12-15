@@ -743,6 +743,7 @@ class FactCollector(ast.NodeVisitor):
         self.instance_vars = set()  # vars holding ONE object (a loop row, `M()`, `.first()`), not a queryset
         self.func_aliases = {}    # local var -> the functions it may hold (`handler = a if c else b` → [a, b])
         self.call_kw_unknown = {}  # call-key -> keyword args passed whose type is unknown (`sink=sink`)
+        self.ext_clients = {}      # var key -> (root, methods): `s = requests.Session()`, `m = EmailMessage(..)`
         self.assumed_defaults = []  # "param=DEFAULT @ file:line" taken although the caller passed its own object
         self.unfollowed_params = []  # params the caller fills with an unknown object that other classes also fit
         self.instance_types = {}  # local var name -> repo class it holds (`h = mod.Helper(req)` → Helper),
@@ -1079,6 +1080,17 @@ class FactCollector(ast.NodeVisitor):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
+            else:                               # a call on a variable that holds an outside client / mail object
+                c = self.ext_clients.get(_receiver_key(f.value) or "")
+                if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
+                    self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+        elif isinstance(f, ast.Name):
+            if f.id in _MAIL_FUNCS and (self.index is None or self.index.find_func(f.id)[0] is None):
+                self.external.append((f"mail.{f.id}", "email", fl, ln))
+            elif f.id == "urlopen" and self.index is not None and any(
+                    m.startswith("urllib") for (m, _o, _l) in self.index.from_imports.get(
+                        os.path.join(self.index.root, self.file), {}).get("urlopen", ())):
+                self.external.append(("urllib.urlopen", _dest_of(node, self.str_vars), fl, ln))
         # async: threading.Thread(target=fn)
         if _is_threading_thread(f):
             tgt = _kw(node, "target")
@@ -1145,7 +1157,22 @@ class FactCollector(ast.NodeVisitor):
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
 
+    def _note_client(self, target, value):
+        c = _client_of(value.value if isinstance(value, ast.Await) else value, self.index,
+                       os.path.join(self.index.root, self.file) if self.index is not None else None)
+        key = _receiver_key(target) if target is not None else None
+        if c and key:
+            self.ext_clients[key] = c
+
+    def visit_With(self, node):
+        for it in node.items:                    # `with requests.Session() as s:` / `with smtplib.SMTP(h) as smtp:`
+            self._note_client(it.optional_vars, it.context_expr)
+        self.generic_visit(node)
+    visit_AsyncWith = visit_With
+
     def visit_Assign(self, node: ast.Assign):
+        if len(node.targets) == 1:
+            self._note_client(node.targets[0], node.value)
         # remember `x = <something that reveals a Model>` so a later `x.save()` names the table — an ORM
         # chain, a typed var (`row = qs.first()`, `x = y`), or a repo helper's return type (`obj = self.get_object(pk)`)
         model = self._value_model(node.value)
@@ -1969,6 +1996,36 @@ def _cache_key(node: ast.Call, str_vars: dict) -> str:
     if not node.args:
         return ""
     return _fold_str(node.args[0], str_vars) or _placeholder(node.args[0])
+
+
+# bare mail helpers (django.core.mail); an object built from one of these ctors sends mail with `.send()`
+_MAIL_FUNCS = {"send_mail", "send_mass_mail", "mail_admins", "mail_managers"}
+_MAIL_CTORS = {"EmailMessage": {"send"}, "EmailMultiAlternatives": {"send"}, "Mail": {"send", "send_message"}}
+
+
+# what builds an outside client (not what a call returns: `r = requests.post(..)` is a RESPONSE, `r.json()` no egress)
+_CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "ClientSession", "SMTP", "SMTP_SSL",
+                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient"}
+
+
+_CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
+                 "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
+
+
+def _client_of(call, index=None, file=None):
+    """(label root, only these methods | None) when `call` builds an object that talks to the outside:
+    `boto3.client(..)`, `requests.Session()`, `smtplib.SMTP(..)`, `EmailMessage(..)`. Else None."""
+    if not isinstance(call, ast.Call):
+        return None
+    f = call.func
+    if isinstance(f, ast.Attribute):
+        root = _root_name(f.value)
+        if root in EXTERNAL_ROOTS and f.attr in _CLIENT_FACTORIES:
+            return root, None
+    name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")
+    if name in _MAIL_CTORS and (index is None or index.find_class(name)[0] is None):
+        return "mail", _MAIL_CTORS[name]
+    return None
 
 
 def _receiver_key(node):
