@@ -233,7 +233,8 @@ def _accepted(ctx, slug):
         return []
     try:
         pol, _ = policy_mod.load(ctx["policy"])
-    except Exception:
+    except Exception as e:
+        print(f"warning: settings unreadable, no finding is accepted: {type(e).__name__}: {e}", file=sys.stderr)
         return []
     return [e for e in (pol or {}).get("accepted") or []
             if isinstance(e, dict) and str(e.get("repo") or "").lower() == slug.lower()]

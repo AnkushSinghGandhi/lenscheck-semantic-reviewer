@@ -95,9 +95,11 @@ def test_a_pr_number_is_reviewed_in_hosted_mode_and_the_view_file_is_served(tmp_
 
 # ---- one real run: a PR fetched by number, its reach into another repo -----------------------------------------
 
-def _pr(shop, bare, n):
+def _pr(shop, bare, n, drop_rules=False):
     """A PR that adds an open endpoint deleting orders, pushed where GitHub keeps PR heads."""
     _git(shop, "checkout", "-q", "-b", f"pr{n}")
+    if drop_rules:
+        _git(shop, "rm", "-q", ".lenscheck/invariants.json")
     _write(shop, "orders/views.py", "from .models import Order\ndef create(request):\n"
            "    Order.objects.create(email=request.POST['email'])\n"
            "def cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n")
@@ -129,6 +131,33 @@ def test_a_real_pr_is_fetched_by_number_and_its_reach_is_rated_no_higher_than_th
         assert a["seed"] in sev_of or a["sev"] is None
         if a["sev"]:
             assert ORDER[a["sev"]] >= ORDER[sev_of[a["seed"]]]              # never above the change
+
+
+INV = [{"id": "auth-before-write", "statement": "Authenticated access before any DB write",
+        "severity": "critical", "baseline_exceptions": [], "confirmed": True}]
+
+
+def test_a_change_is_checked_by_the_base_rules_even_when_it_deletes_them_and_accepted_ones_dont_count(remotes, tmp_path):
+    shop, bare, ctx = remotes
+    _write(shop, ".lenscheck/invariants.json", json.dumps(INV))
+    _git(shop, "add", "-A")
+    _git(shop, "commit", "-qm", "team rules")
+    _git(shop, "push", "-q", str(bare), "main")
+    _pr(shop, bare, 4, drop_rules=True)
+    _, r = jobs_mod.run_job(ctx, {"kind": "review", "repo": "acme/shop", "pr": 4})
+    assert r["rules_file"] is True and r["rules_changed"] is True
+    new = [f for f in r["invariants"] if f["kind"] == "NEW VIOLATION"]
+    assert new and new[0]["id"] == "auth-before-write" and r["verdict"]["headline"].startswith("🔴 Breaks 1 team rule")
+
+    pol = tmp_path / "policy.json"
+    pol.write_text(json.dumps({"version": 1, "default": {"runner": "actions", "rules": [{"base": "*", "fail_on": "none"}]},
+                               "accepted": [{"repo": "acme/shop", "rule": "auth-before-write",
+                                                            "route": "orders/cancel/", "reason": "admin only",
+                                                            "by": "ana", "at": "2026-12-17"}]}))
+    _, r = jobs_mod.run_job({**ctx, "policy": f"file:{pol}"}, {"kind": "review", "repo": "acme/shop", "pr": 4})
+    kinds = {f["kind"] for f in r["invariants"]}
+    assert "NEW VIOLATION" not in kinds and "ACCEPTED" in kinds
+    assert not r["verdict"]["headline"].startswith("🔴 Breaks")
 
 
 def test_the_pr_base_comes_from_github_when_it_can_be_read(remotes):

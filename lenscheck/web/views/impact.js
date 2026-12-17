@@ -226,10 +226,12 @@
       el("span", null, sev(g.sev), " guard " + (g.kind || "changed")),
       el("div", null, el("div", null, md(g.text)), el("div", { class: "note" }, code(g.route), " ", g.loc || "")),
       L.drillBtns(rowOf(g.route), ["map", "trace"])]));
-    return card("Team rules broken or weakened", "Rules from the repo's .lenscheck/invariants.json at head, and guards " +
-      "loosened by the change. Accepted findings are shown but don't count.",
+    return card("Team rules broken or weakened", "Rules from the repo's .lenscheck/invariants.json at the base (the ones " +
+      "already agreed), and guards loosened by the change. Accepted findings are shown but don't count.",
+      R.rules_changed ? el("div", { class: "callout" }, "This change edits the team rules file. It is checked against the " +
+        "base's rules; its new rules apply once it is merged.") : null,
       table(["Status", "Rule", "Look closer"], rows,
-        R.rules_file === false ? "This repo has no team rules file at head, and no guard was weakened."
+        R.rules_file === false ? "This repo has no team rules file at the base, and no guard was weakened."
           : "No team rule broken, no guard weakened."));
   }
 
