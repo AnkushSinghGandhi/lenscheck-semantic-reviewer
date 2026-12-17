@@ -30,9 +30,27 @@ lenscheck dashboard refresh ~/code/orders ~/code/billing ~/code/users --name acm
 `--backfill N` replays the last N weeks of the default branch from git, so the trend isn't empty on day
 one. Past weeks are cached under `snapshots/` and never recomputed.
 
-On your own machine (`dashboard serve` on 127.0.0.1, no SSO proxy) you are the admin: Settings is
-editable and saves to `policy.json` next to the dashboard data. `lenscheck serve` also shows the page
-(at `/dashboard`, next to the review UI).
+On your own machine (127.0.0.1, no SSO proxy) you are the admin: Settings is editable and saves to
+`policy.json` next to the dashboard data.
+
+### One page, two ways to start it
+
+The page and its tools are the same everywhere; what differs is where the repos come from.
+
+| | `lenscheck serve` (your machine) | `lenscheck dashboard serve` (the team server) |
+|---|---|---|
+| A repo is | a path on this machine, or a git URL (cloned once into a cache) | `owner/name`, cloned by the server |
+| Before an analysis | nothing: your working copy is never fetched, reset or checked out | its clone is fetched |
+| An empty branch means | your working tree, uncommitted changes included | the default branch |
+| The data pages (Overview, PR feed…) | shown once `lenscheck dashboard refresh` has written data; re-run it to update | kept fresh by the worker, and **Refresh** on the Overview |
+| **Confirm →** on a discovered rule | adds it to the `--invariants` file the server was started with | opens a pull request on the repo's `.lenscheck/invariants.json` |
+| **Explain with Claude** on a trace | yes | no |
+
+Both listen on `127.0.0.1` unless you pass `--host`; a server reachable from the network needs
+`LENSCHECK_TOKEN` or an SSO proxy (`LENSCHECK_TRUST_PROXY=1`), or it refuses to start. A `lenscheck serve
+--demo-dir` server on the network with neither shows only its pre-baked examples.
+
+Step by step, with screenshots of both: [LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md).
 
 ## What's on the page
 
@@ -47,8 +65,8 @@ The sidebar is grouped by the two questions people ask: **Change: is it safe?** 
 | Repositories / Apps | one card per repo (or per app for a single repo) | `map` |
 | Shared tables | which repos (or apps) write and read the same table | `crossrepo` / `provenance` |
 | PII inventory | every endpoint that handles personal data, and where it leaves | the PII edge |
-| Invariants | each confirmed rule × repo: held, or how many endpoints break it; on the hosted dashboard also the rules a repo already follows, with **Blame** and **Confirm →** | `.lenscheck/invariants.json`, `invariants --discover` |
-| Flow catalog | every route, task, command and signal; **Trace →** traces it in place (hosted) or opens `/flow` (local) | `flow --catalog`, `flow` |
+| Invariants | each confirmed rule × repo: held, or how many endpoints break it; also the rules a repo already follows, with **Blame** and **Confirm →** | `.lenscheck/invariants.json`, `invariants --discover` |
+| Flow catalog | every route, task, command and signal; **Trace →** traces it in place | `flow --catalog`, `flow` |
 | Audit | what is risky on a branch now: every endpoint and team-rule break of any repo and branch, NEW against a base branch, shared tables, a trend line | `map` + team rules, saved per commit |
 | Repo map | every endpoint of any repo and branch with its graph and source. **Map →** on a row opens it | `map`, saved per commit |
 | Cross-repo | the tables several repos share, and the API calls and tasks between them | `crossrepo`, saved per commit |
@@ -57,7 +75,7 @@ The sidebar is grouped by the two questions people ask: **Change: is it safe?** 
 
 With two or more repos, pick one in the top bar (or **Open →** on its card) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
 
-![One repo picked in the top bar: its apps, each with its own counts](docs/images/readme/dashboard-drill.png)
+![Every repo worst first, each with Open → for its apps and Map → for every endpoint](docs/images/readme/dashboard-drill.png)
 
 | Shared tables | PII inventory |
 |---|---|
@@ -92,7 +110,7 @@ lenscheck dashboard worker  --clone-dir DIR [--policy SRC] [--out DIR] [--once] 
 - `worker` — sync, poll and refresh on a schedule (see below); `--once` runs one cycle and exits.
 
 Output goes to `--out`, default `$LENSCHECK_DASHBOARD_DIR` or `~/.cache/lenscheck/dashboard`;
-`lenscheck serve` reads the same place.
+`lenscheck serve` and `lenscheck dashboard serve` read the same place.
 
 ## Branch rules
 
@@ -225,7 +243,8 @@ URL. These sections are shown to engineer, security, lead and admin:
 - **Flow**: **Trace →** in the Flow catalog (or on any finding) traces that entrypoint in place: the overview, story
   lanes, table timeline and every step with its source, the same page `flow --html` exports. The hosted server
   takes the repo as `owner/name` only and traces a clean export of the commit, never a path on the server.
-  Several matching entrypoints come back as choices. Explaining a flow with Claude stays in the local tool.
+  Several matching entrypoints come back as choices. **Explain with Claude** is offered by `lenscheck serve` on
+  your own machine only.
 
 Every row of the Impact report and the Audit has **Look closer** buttons: **Map →** (the repo map, searched for
 that route), **Trace →** (the Flow catalog, filtered to it), **Shared with →** (cross-repo, with the other repos)
@@ -253,8 +272,9 @@ Analysis is slow, so the dashboard never makes you wait for it:
 - Ten people pressing Refresh run it once, and one person can force a refresh of the same result once a minute.
 
 Any repo of an owner in `LENSCHECK_ALLOWED_ORGS` can be picked; it is cloned on first use. With no allowed orgs
-set, only repos the server already has cloned (the monitored ones) can be picked. A repo is always `owner/name`:
-paths and URLs are refused, and so are branch names that look like git options.
+set, only repos the server already has cloned (the monitored ones) can be picked. On the team server a repo is
+always `owner/name`: paths and URLs are refused, and so are branch names that look like git options. (`lenscheck
+serve` on your machine takes paths instead, and never touches your working copy.)
 
 ```
  page ──► GET /api/audit  ──► saved result (instantly) + state: fresh · stale · running · missing · failed
@@ -272,7 +292,7 @@ removed). Settings → Health shows the disk this takes.
 
 One `lenscheck dashboard worker` process does everything: it clones/updates the monitored repos, polls
 the PRs, refreshes the dashboard on a schedule and posts the weekly digest. Run it next to
-`lenscheck serve`, behind your SSO proxy. One pod is enough:
+`lenscheck dashboard serve`, behind your SSO proxy. One pod is enough:
 
 ![Running the dashboard for a team: worker and serve share one data folder; the settings file and SSO decide the rest](docs/images/readme/diagram-team.png)
 

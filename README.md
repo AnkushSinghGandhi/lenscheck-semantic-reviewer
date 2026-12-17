@@ -38,7 +38,7 @@ that got weaker, or a rule your team has always followed that this PR breaks.
 
 ## How it works
 
-![How Lenscheck works: it reads your backend, records facts per endpoint, and shows them in a PR comment, a CI gate, a review UI, an org dashboard and SARIF](docs/images/readme/diagram-how.png)
+![How Lenscheck works: it reads your backend, records facts per endpoint, and shows them in a PR comment, a CI gate, a dashboard and SARIF](docs/images/readme/diagram-how.png)
 
 - **It reads, never runs.** Lenscheck parses the source. Nothing executes, so it is safe on any branch.
 - **It is honest.** Every fact is `✓ verified`, `⚠ potential` or `? unknown`. It never says "safe" about
@@ -72,14 +72,16 @@ pip install lenscheck-semantic-reviewer      # gives you the `lenscheck` command
 
 cd your-django-repo
 lenscheck review                             # this branch vs the default branch, in the terminal
-lenscheck serve                              # the same review in your browser → http://127.0.0.1:8765
+lenscheck serve                              # the same review in your browser → http://127.0.0.1:8765/dashboard
 ```
 
 Needs **Python 3.9+**, plus `git` and `tar` on the PATH. No other dependencies.
 
-`lenscheck serve` shows every finding with its flow graph, the diff, and the exact `file:line` to read:
+`lenscheck serve` opens the dashboard on your repo. Its **Impact report** gives the verdict, the team rules the
+change breaks and the other repos it reaches, and opens every finding into its flow graph, its lines in the diff
+and the exact `file:line` to read:
 
-![The Lenscheck review UI: invariant alerts, guard changes, the semantic change list and the diff](docs/images/readme/review-ui.png)
+![The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph](docs/images/readme/review-ui.png)
 
 ---
 
@@ -217,11 +219,14 @@ A PR that breaks a rule now fails its check, and the comment opens with the rule
 
 ```bash
 lenscheck dashboard refresh ~/code/shop ~/code/billing ~/code/accounts --name acme --backfill 12
-lenscheck dashboard serve                    # → http://127.0.0.1:8765/dashboard
+lenscheck serve                              # → http://127.0.0.1:8765/dashboard
 ```
 
-`--backfill 12` replays 12 weeks of git history, so the trend isn't empty on day one. On your own
-machine you are the admin: **Settings** is editable and saves to `~/.cache/lenscheck/dashboard/policy.json`.
+`--backfill 12` replays 12 weeks of git history, so the trend isn't empty on day one; re-run `refresh` to update
+the numbers. The Impact report, Repo map, Flow and the other tools run on your working copies as they are (never
+fetched or reset). On your own machine you are the admin: **Settings** is editable and saves to
+`~/.cache/lenscheck/dashboard/policy.json`. How the laptop and the team server differ, step by step with
+screenshots of both: **[LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md)**.
 
 **For the team** — one small server runs two processes:
 
@@ -272,7 +277,7 @@ Full deployment guide — Kubernetes, cron, scheduled Actions, every env var: **
 
 | | |
 |---|---|
-| **Pick one repo → see its apps**<br>![Drill into one repo to see its apps](docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](docs/images/readme/dashboard-shared.png) |
+| **Every repo, worst first** — open one for its apps, or its map<br>![Every repo worst first, each with Open → and Map →](docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](docs/images/readme/dashboard-shared.png) |
 | **PII inventory** — every endpoint that touches personal data, and where it goes<br>![PII inventory](docs/images/readme/dashboard-pii.png) | **Invariants** — each confirmed rule × repo, with accepted findings<br>![Invariants by repo](docs/images/readme/dashboard-inv.png) |
 
 **Settings** — how each repo is reviewed, branch rules, monitored repos, roles and accepted findings,
@@ -327,7 +332,7 @@ between the base and the head of a PR.
 | Command | What it does |
 |---|---|
 | `lenscheck review` | review a PR, branch range or commit |
-| `lenscheck serve` | the review in a web UI, with flow graphs |
+| `lenscheck serve` | the dashboard on your machine: Impact report, repo map, flow, cross-repo and rules, on your working copies |
 | `lenscheck init` | add the GitHub Action to a repo |
 | `lenscheck invariants` | discover, confirm, enforce and blame your codebase's rules |
 | `lenscheck dashboard` | `refresh` · `serve` · `worker` · `sync` · `poll` · `digest` — the org dashboard ([guide](DASHBOARD.md)) |
@@ -376,16 +381,20 @@ Set `GITHUB_TOKEN` for private repos and to avoid GitHub API rate limits.
 <summary><b><code>lenscheck serve</code> — the web UI</b></summary>
 
 ```bash
-cd /path/to/repo && lenscheck serve      # auto-selects this repo and opens a browser
-lenscheck serve --pr 481                 # open straight into a PR
-lenscheck serve --base A --head B        # or a range, --commit SHA, --merge SHA
+cd /path/to/repo && lenscheck serve      # opens http://127.0.0.1:8765/dashboard on this repo
+lenscheck serve --pr 481                 # straight into a PR's Impact report (the repo as its GitHub URL)
+lenscheck serve --base A --head B        # or two branches, --commit SHA, --merge SHA
 ```
 
-Paste a GitHub PR link, pick a PR / branch / commit (each picker has a search box), and get a flow graph
-per change (`route → handler → tables / external / jobs`, PII flagged), a **Where to look** tab, guard
-changes, invariant alerts and the full diff. Tabs for **Repo Map**, **Cross-repo**, **Flow** and
-**Dashboard** sit along the top. Options: `--repo <path-or-url>` · `--port 8765` · `--invariants <file>` ·
-`--host` · `--no-open`.
+The same dashboard the team server runs, on your own machine: a repo is a path (or a git URL), and an empty
+branch means your working tree, uncommitted changes included. The **Impact report** takes a PR, two branches, a
+merge or a commit; every change opens into its flow graph (`route → handler → tables / external / jobs`, PII
+flagged), its lines in the diff and **Where to look**, with filters and a link per change. **Repo map**,
+**Flow** (with *Explain with Claude*), **Cross-repo**, **Audit** and rule discovery sit in the sidebar. Each
+result is saved for the commit it read and refreshed in the background. Options: `--repo <path-or-url>` ·
+`--port 8765` · `--invariants <file>` (where **Confirm →** adds a discovered rule) · `--demo-dir <dir>` ·
+`--host` · `--no-open`. Old links to `/app`, `/map`, `/crossrepo` and `/flow` open the matching view.
+Local vs the team server, step by step: [LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md).
 
 > `lenscheck serve` listens on this machine only (`127.0.0.1`). To serve it on a network, pass `--host` and
 > set `LENSCHECK_TOKEN` or put it behind an SSO proxy (`LENSCHECK_TRUST_PROXY=1`); with neither it refuses, and
@@ -501,7 +510,7 @@ lenscheck/
 │                       policy (branch rules; stdlib only, runs before install in the Action)
 ├── repo/               map, flow + narrate, provenance, crossrepo + xrepo_graph, schema_dump, factindex
 ├── server/             serve (web UI + API), dashboard, digest, access (SSO groups → roles)
-└── web/                app.html, dashboard.html, map.html, crossrepo.html, templates
+└── web/                dashboard.html + views/ (the one UI), map.html and *.template.html (static exports)
 action.yml              the published GitHub Action
 RULES.md                every rule: what it means, why it matters, how to fix it, CWE / OWASP
 scripts/run.py          dev-only: dump the extractor's facts for one repo

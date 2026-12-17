@@ -22,7 +22,7 @@ Full docs, with every screenshot: **[GitHub](https://github.com/AnkushSinghGandh
 
 - **It reads, never runs.** Nothing executes, so it is safe on any branch.
 - **It is honest.** Every fact is `✓ verified`, `⚠ potential` or `? unknown` — never "safe" for something it didn't trace.
-- **One engine everywhere.** The PR comment, the web UI, the CI gate and the dashboard never disagree.
+- **One engine everywhere.** The PR comment, the CI gate and the dashboard never disagree.
 
 ## What it catches
 
@@ -44,12 +44,12 @@ pip install lenscheck-semantic-reviewer
 
 cd your-django-repo
 lenscheck review          # this branch vs the default branch
-lenscheck serve           # the same review in your browser → http://127.0.0.1:8765
+lenscheck serve           # the same review in your browser → http://127.0.0.1:8765/dashboard
 ```
 
 Needs Python 3.9+, plus `git` and `tar` on the PATH. No other dependencies.
 
-![The Lenscheck review UI](https://raw.githubusercontent.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/main/docs/images/readme/review-ui.png)
+![The Impact report: the verdict, what changed, and each change's flow graph](https://raw.githubusercontent.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/main/docs/images/readme/review-ui.png)
 
 ## Set it up for your team
 
@@ -89,10 +89,12 @@ Today's exceptions are frozen as a baseline, so only **new** breaks fail.
 
 ```bash
 lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
-lenscheck dashboard serve                         # → http://127.0.0.1:8765/dashboard
+lenscheck serve                                   # → http://127.0.0.1:8765/dashboard
 ```
 
 ![The org dashboard](https://raw.githubusercontent.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/main/docs/images/readme/dashboard-overview.png)
+
+The same page runs on your laptop or on a team server: [local vs hosted, step by step](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LOCAL_VS_HOSTED.md).
 
 For a team, `lenscheck dashboard worker` clones the monitored repos, runs a PR bot for repos without
 GitHub Actions, refreshes the data and posts a weekly Slack digest; `lenscheck dashboard serve` shows it
@@ -108,7 +110,7 @@ Deployment guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-
 | Command | What it does |
 |---|---|
 | `lenscheck review` | review a PR (`--pr`), commit (`--commit`), merge (`--merge`) or range (`--base/--head`) |
-| `lenscheck serve` | the review in a web UI, with flow graphs |
+| `lenscheck serve` | the dashboard on your machine: Impact report, repo map, flow, cross-repo and rules, on your working copies |
 | `lenscheck init` | add the GitHub Action to a repo (`--gate` to start blocking) |
 | `lenscheck invariants` | discover, confirm, enforce and `--blame` your codebase's rules |
 | `lenscheck dashboard` | `refresh` · `serve` · `worker` · `sync` · `poll` · `digest` |

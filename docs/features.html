@@ -77,7 +77,7 @@
     <span class="pill"><b>--risky</b> only the ones that matter</span>
     <span class="pill"><b>--app NAME</b> scope to one app</span>
     <span class="pill"><b>--json / --out</b> pipe it anywhere</span>
-    <span class="pill">interactive graph (on-prem web UI)</span>
+    <span class="pill">interactive graph (on-prem dashboard)</span>
   </div>
 </div></section>
 
@@ -141,14 +141,14 @@
 <!-- run it three ways -->
 <section id="surfaces"><div class="wrap">
   <div class="eyebrow">Run it your way</div>
-  <h2>Terminal, a web UI, or on every PR</h2>
+  <h2>Terminal, the dashboard, or on every PR</h2>
   <p class="lead">Same facts, three surfaces — pick whatever fits your workflow.</p>
   <div class="grid g3">
     <div class="card"><div class="ico">⌨️</div><h3>CLI</h3><p><code>lenscheck review</code> — a ranked review right in your terminal or CI logs.</p></div>
-    <div class="card"><div class="ico">🖥️</div><h3>Web UI <span style="color:var(--muted);font-size:11px">· on-prem</span></h3><p><code>lenscheck serve</code> — an interactive flow graph, the repo map, and where-to-look, in your browser (self-hosted build).</p></div>
+    <div class="card"><div class="ico">🖥️</div><h3>Dashboard <span style="color:var(--muted);font-size:11px">· on-prem</span></h3><p><code>lenscheck serve</code> — the Impact report with each change's flow graph, diff and where to look, plus the repo map and flows, on your working copies. The team runs the same page with <code>lenscheck dashboard serve</code>.</p></div>
     <div class="card"><div class="ico">🤖</div><h3>GitHub Action</h3><p>A sticky comment, inline notes, and an optional merge gate on every pull request.</p></div>
   </div>
-  <div class="shot" style="margin-top:22px"><img src="images/readme/review-ui.png" alt="lenscheck serve: invariant alerts, guard changes, the semantic change list and the diff" loading="lazy"></div>
+  <div class="shot" style="margin-top:22px"><img src="images/readme/review-ui.png" alt="The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph" loading="lazy"></div>
 </div></section>
 
 <!-- moat -->
