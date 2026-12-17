@@ -120,7 +120,7 @@
 
   function mount(host, p) {
     unmount();
-    S = { p: { repo: p.repo || (L.mode === "local" ? L.defaultRepo : ""), q: p.q || "", journey: p.journey || "",
+    S = { p: { repo: p.repo || L.defaultRepo, q: p.q || "", journey: p.journey || "",
                branch: p.branch || "", pick: p.pick || "", others: p.others || "",
                explain: L.mode === "local" && p.explain === "1" ? "1" : "" },
           mode: p.journey ? "journey" : "entry", cands: {}, stop: null, shown: null };
@@ -130,7 +130,8 @@
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.out = el("div");
     host.append(S.pick, S.opts, S.status, S.out);
-    L.repos();
+    const mine = S;
+    L.repos().then(() => { if (S === mine && !S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; show(); loadCands(); } });
     show();
     loadCands();
   }

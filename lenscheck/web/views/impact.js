@@ -489,7 +489,7 @@
     unmount();
     const mode = L.demoOnly ? "demo" : modeOf(p);     // a public demo server shows its examples only
     S = { host: host, p: mode === "demo" ? { demo: p.demo || "", f: p.f || "" }
-            : Object.assign({ repo: L.mode === "local" ? L.defaultRepo : "" }, p),
+            : Object.assign({ repo: L.defaultRepo }, p),
           mode: mode, stop: null, refs: null, merges: null, repos: null, demos: [], draft: null, shown: null,
           tab: "graph", open: new Set() };
     host.textContent = "";
@@ -511,6 +511,7 @@
     if (S.mode === "demo") return;
     L.repos().then(list => {
       if (S !== mine) return;
+      if (!S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); }   // known once listed
       S.repos = list; drawOthers();
       if (complete(S.p)) show();      // after the repo list, so the default "reach into" set is known
       else S.status.textContent = "Pick a repo and a change above.";

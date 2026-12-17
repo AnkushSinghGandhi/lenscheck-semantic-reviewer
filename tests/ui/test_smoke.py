@@ -208,6 +208,21 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
             await b.wait(f"document.querySelector('#auditRoot .au-row').innerText.includes('{new[:7]}')", 180)
             assert b.errors == [], b.errors
 
+            # one repo picked in the top bar: a view opened without a repo opens on it, its default branch named
+            await b.js("(()=>{const s=document.querySelector('#scopeSel');"
+                       "s.value=[...s.options].find(o=>o.value.includes('shop')).value;s.dispatchEvent(new Event('change'))})()")
+            picked = "(document.querySelector('%s input[list=auRepos]')||{}).value==='acme/shop'"
+            await b.js("location.hash='map'")
+            await b.wait(picked % "#mapRoot", 10)
+            await b.wait("document.querySelector('#mapRoot input[aria-label=Branch]').placeholder==='default branch: main'", 30)
+            for view, root in (("impact", "#impactRoot"), ("flow", "#flowRoot"), ("inv", "#invRoot")):
+                await b.js(f"location.hash='{view}'")
+                await b.wait(picked % root, 10)
+            await b.js("location.hash='audit'")
+            await b.wait("(document.querySelector('#auditRoot .au-row .repo')||{}).innerText==='acme/shop'", 10)
+            await b.wait("document.querySelector('#auditRoot .au-row select').options[0].text==='default branch: main'", 30)
+            assert b.errors == [], b.errors
+
     asyncio.run(run())
 
 

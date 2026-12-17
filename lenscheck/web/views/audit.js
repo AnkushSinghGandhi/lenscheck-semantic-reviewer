@@ -79,7 +79,7 @@
       : v.state === "failed" && !v.sha ? String(v.error || "failed") : LCJobs.note(Object.assign({}, v, { data: true }));
     return el("div", { class: "au-row" },
       el("span", { class: "repo mono" }, t.repo),
-      pick("Branch", t.branch, b => { t.branch = b; load(); }, L.branchHint),
+      pick("Branch", t.branch, b => { t.branch = b; load(); }, L.mode !== "local" && r.default ? "default branch: " + r.default : L.branchHint),
       pick("Compare with", t.base, b => { t.base = b; load(); }, "compare with: none"),
       el("span", { class: "st " + (STATE[v.state] || STATE.missing)[0] }, (STATE[v.state] || STATE.missing)[1]),
       hist.length >= 2 ? el("span", { title: "Critical + high over the last " + hist.length + " commits" }, L.spark(hist.map(p => p.crit + p.high))) : null,
@@ -187,7 +187,7 @@
     catch (e) { /* nothing remembered */ }
     S = { host: host, targets: p.targets ? parse(p.targets) : remembered.map(t => ({ repo: t.repo, branch: t.branch || "", base: t.base || "" })),
           cross: p.cross === "1", med: p.med === "1", sev: "all", q: "", onlyNew: false, view: null, refs: {}, stop: null, err: "" };
-    if (!S.targets.length && L.mode === "local" && L.defaultRepo) S.targets = [{ repo: L.defaultRepo, branch: "", base: "" }];
+    if (!S.targets.length && L.defaultRepo) S.targets = [{ repo: L.defaultRepo, branch: "", base: "" }];
     L.repos();
     load();
   }
