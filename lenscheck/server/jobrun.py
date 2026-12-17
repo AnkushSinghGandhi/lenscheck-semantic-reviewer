@@ -116,21 +116,31 @@ def _audit(work):
 
 def _flow(work):
     """One entrypoint or saved journey, traced on a clean export of the commit (or, local, the working tree as it
-    is), under the repo's own name. Several matching entrypoints come back as choices, not as a failure."""
+    is), under the repo's own name and into the other repos picked. Several matching entrypoints come back as
+    choices, not as a failure. Claude explains it when asked (run_job allows that on a local server only)."""
     from lenscheck.repo import flow
     with tempfile.TemporaryDirectory(prefix="lc_flow_") as tmp:
         root = os.path.join(tmp, os.path.basename(work["path"].rstrip("/")))     # the name the page shows
         os.makedirs(root)
         root = _snapshot(work, root)
+        others = work.get("others") or None
         try:
             if work.get("journey"):
-                spec = flow.load_journey(os.path.join(root, ".lenscheck", "journeys", work["journey"]))
-                f = flow.build_journey(root, spec)
+                spec = flow.load_journey(_journey_file(root, work["journey"]))
+                f = flow.build_journey(root, spec, crossrepo_paths=others, follow=spec.get("follow") or None)
             else:
-                f = flow.build_flow(root, work["q"], pick=work.get("pick"))
+                f = flow.build_flow(root, work["q"], pick=work.get("pick"), crossrepo_paths=others)
         except flow.Ambiguous as e:
             return {"ambiguous": True, "ranked": e.ranked}
-        return flow.page_data(f)
+        return flow.page_data(f, explain=bool(work.get("explain")), refresh=bool(work.get("refresh")))
+
+
+def _journey_file(root, name):
+    """A saved journey: in the repo's .lenscheck/journeys, else in its .flows folder (the old flow page's default)."""
+    for folder in (os.path.join(".lenscheck", "journeys"), ".flows"):
+        if os.path.isfile(os.path.join(root, folder, name)):
+            return os.path.join(root, folder, name)
+    return os.path.join(root, ".lenscheck", "journeys", name)      # missing: load_journey says so
 
 
 def _worktree(work):

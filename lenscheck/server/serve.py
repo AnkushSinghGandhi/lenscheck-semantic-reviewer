@@ -111,6 +111,16 @@ def _read_corpus(path):
     return []
 
 
+def _confirmed_in(path):
+    """The ids of the confirmed rules in a rules file; none when it is unset, a URL, missing or unreadable."""
+    try:
+        rules = _read_corpus(path) if path and not is_url(path) else []
+    except (OSError, ValueError):
+        return []
+    return [c["id"] for c in rules if isinstance(c, dict) and c.get("confirmed") and c.get("id")] \
+        if isinstance(rules, list) else []
+
+
 def _load_demos(demo_dir):
     """Read the demo manifest → {id: {title, repo, pr, file}}. Empty if no manifest."""
     if not demo_dir:
@@ -295,6 +305,9 @@ def make_handler(cfg):
                     return True
                 v = view(specs[0])
                 v["can_confirm"], v["confirm_note"] = self._confirm_state(who)
+                if self._local() and v.get("data"):       # local: the rules file Confirm writes counts as confirmed
+                    v["data"] = dict(v["data"], confirmed_ids=sorted(
+                        set(v["data"].get("confirmed_ids") or []) | set(_confirmed_in(cfg["invariants"]))))
                 self._json(200, v)
             elif path == "/api/blame":
                 specs = specs_for("blame", {"repo": g("repo"), "id": g("id"), "route": g("route")})
@@ -395,17 +408,23 @@ def make_handler(cfg):
                              "policy_error": pol_error})
 
         def _confirm_state(self, who):
-            """(may this person confirm a rule here, and if not, why) — Confirm opens a PR in the repo."""
+            """(may this person confirm a rule here, and if not, why). Hosted, Confirm opens a PR in the repo; local,
+            it writes the rules file this server was started with."""
             if "propose_rules" not in who["caps"]:
                 return False, "Confirming a rule needs the lead or admin role."
+            if self._local():
+                if not cfg["invariants"] or is_url(cfg["invariants"]):
+                    return False, "Confirm writes a rules file: start lenscheck serve with --invariants <path.json>."
+                return True, ""
             if not (cfg.get("repo_http") or os.environ.get("LENSCHECK_REPO_WRITE_TOKEN")):
                 return False, ("Confirm opens a pull request in the repo: set LENSCHECK_REPO_WRITE_TOKEN "
                                "(contents + pull requests) where the dashboard runs.")
             return True, ""
 
-        def _confirm_hosted(self, raw):
-            """Confirm a discovered rule: a pull request in that repo adding it to .lenscheck/invariants.json.
-            The candidate comes from the saved discovery, never from the request body."""
+        def _confirm(self, raw):
+            """Confirm a discovered rule; the candidate comes from the saved discovery, never from the request body.
+            Hosted: a pull request in that repo adding it to .lenscheck/invariants.json. Local: it goes into the
+            rules file this server was started with (--invariants); a request never names a path."""
             import base64
             import functools
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
@@ -421,14 +440,17 @@ def make_handler(cfg):
             except ValueError:
                 return self._json(400, {"error": "send a JSON object"})
             repo, rule = (body or {}).get("repo"), (body or {}).get("id")
-            clone = self._clone_of(repo) if isinstance(repo, str) else None
+            clone = self._repo_path(repo) if isinstance(repo, str) else None
             if not clone:
                 return self._json(403, {"error": "repo not available here"})
-            rec = cfg["jobs"].store.get(*jobs_mod.target({"kind": "invariants", "repo": repo}))
+            canon = self._canon()
+            rec = cfg["jobs"].store.get(*jobs_mod.target({"kind": "invariants", "repo": canon(repo) if canon else repo}))
             cand = next((c for c in ((rec or {}).get("data") or {}).get("candidates") or [] if c.get("id") == rule), None)
             if cand is None:
                 return self._json(404, {"error": f"no discovered rule {rule!r} — discover the repo's rules first"})
             editor = who["email"] or who["user"] or "someone"
+            if self._local():
+                return self._confirm_to_file(rule, cand, editor)
             http = cfg.get("repo_http") or functools.partial(policy_mod.github_http,
                                                               token=os.environ["LENSCHECK_REPO_WRITE_TOKEN"])
             ref = jobs_mod.default_branch(clone) or "main"
@@ -461,6 +483,26 @@ def make_handler(cfg):
             print(json.dumps({"audit": "confirm_rule", "repo": repo, "rule": rule, "by": editor, "pr": res.get("pr"),
                               "at": datetime.now(timezone.utc).isoformat()}), flush=True)
             return self._json(200, res)
+
+        def _confirm_to_file(self, rule, cand, editor):
+            """Local Confirm: the rule goes into the --invariants file, written whole (tmp + replace) so a crash
+            never leaves half a file. A file that is not a list of rules is left for a person to fix."""
+            path = cfg["invariants"]
+            try:
+                existing = _read_corpus(path)
+            except (OSError, ValueError) as e:
+                return self._json(409, {"error": f"{path} is not valid JSON: {e}"})
+            if not isinstance(existing, list):
+                return self._json(409, {"error": f"{path} is not a list of rules — fix it by hand first"})
+            if any(isinstance(c, dict) and c.get("id") == rule and c.get("confirmed") for c in existing):
+                return self._json(409, {"error": "that rule is already confirmed"})
+            merged = inv_mod.merge_corpus(existing, [inv_mod.confirm_candidate(cand, owner=editor)])
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+            os.replace(path + ".tmp", path)
+            return self._json(200, {"ok": True, "id": rule, "file": path,
+                                    "confirmed_ids": _confirmed_in(path)})
 
         def _post_jobs(self, raw):
             """Refresh: queue the job(s) that recompute a saved result (fetching the newest commits first)."""
@@ -496,16 +538,22 @@ def make_handler(cfg):
             if not isinstance(repo, str) or not self._repo_id_ok(repo):
                 return self._json(400, {"error": "flow needs a repo this server may analyze"
                                                  + ("" if self._local() else " (owner/name)")})
-            if path == "/api/flow/candidates":          # the saved journeys; entrypoints come from the catalog
+            if path == "/api/flow/candidates":          # the saved journeys, and entrypoints to suggest
                 clone = self._repo_path(repo)
                 if not clone:
                     return self._json(404, {"error": "repo not cloned yet — add it first"})
-                js = flow_mod.list_journeys(os.path.join(clone, ".lenscheck", "journeys"))
-                return self._json(200, {"repo": repo, "entries": [],
-                                        "journeys": [{**j, "file": os.path.basename(j["file"])} for j in js]})
+                js = {}                                  # by file name: .lenscheck/journeys wins, as the job reads it
+                for folder in (os.path.join(".lenscheck", "journeys"), ".flows"):
+                    for j in flow_mod.list_journeys(os.path.join(clone, folder)):
+                        js.setdefault(os.path.basename(j["file"]), {**j, "file": os.path.basename(j["file"])})
+                entries = [{k: c.get(k, "") for k in ("kind", "route", "handler")} for c in flow_mod.candidates(clone)] \
+                    if self._local() else []             # hosted: the Flow catalog lists them
+                return self._json(200, {"repo": repo, "entries": entries, "journeys": list(js.values())})
+            params = {k: g(k) for k in ("repo", "branch", "q", "journey", "pick", "others")}
+            if self._local():                            # Claude explains a trace on your own machine only
+                params["explain"] = g("explain")
             try:
-                spec = jobs_mod.job_specs("flow", {k: g(k) for k in ("repo", "branch", "q", "journey", "pick")},
-                                          self._repo_id_ok, self._canon())[0]
+                spec = jobs_mod.job_specs("flow", params, self._repo_id_ok, self._canon())[0]
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             who = self._who()
@@ -891,8 +939,11 @@ def make_handler(cfg):
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
 
-                if path == "/api/invariants/confirm" and cfg.get("mode") == "hosted":
-                    return self._confirm_hosted(raw)
+                if cfg.get("demo_only"):                # a public demo server: nothing here takes a write
+                    return self._json(403, {"error": "this server only shows demos"})
+                if path == "/api/invariants/confirm" and (cfg.get("mode") == "hosted" or (
+                        self._local() and self.headers.get("X-Lenscheck-View") == "job")):
+                    return self._confirm(raw)
                 if path == "/api/invariants/confirm":
                     body = json.loads(raw or b"{}")
                     # Confirm one discovered candidate into the *server-configured* corpus only —
