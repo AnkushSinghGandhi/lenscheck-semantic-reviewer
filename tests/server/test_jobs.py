@@ -295,8 +295,9 @@ def test_a_real_audit_clones_analyzes_in_a_child_process_and_flags_the_open_writ
     assert jobs_mod.local_sha(ctx, spec) is None                  # not cloned yet
     sha, data = jobs_mod.run_job(ctx, spec)
     assert sha == _git(shop, "rev-parse", "HEAD") == jobs_mod.local_sha(ctx, spec)
-    rows = flatten_audit("acme/shop", "main", sha, data)
+    rows = jobs_mod.audit_rows("acme/shop", "main", sha, data)
     assert any(r["sev"] == CRIT and r["route"].startswith("orders") for r in rows), rows
+    assert "graph" not in rows[0] and {r["sev"] for r in rows} >= {CRIT}           # flat rows, every severity
     with pytest.raises(ValueError):
         jobs_mod.local_sha(ctx, {**spec, "branch": "nope"})
     _, sync = jobs_mod.run_job(ctx, {"kind": "sync", "repo": "acme/shop"})
