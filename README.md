@@ -474,6 +474,7 @@ issue with a small example.
 
 When it names a table it is right (0 invented in a real-world spot check), but it doesn't see everything
 yet. Measured numbers, and exactly what it can and can't see: [COVERAGE.md](COVERAGE.md).
+It is measured on 24 open-source Django, Flask and FastAPI apps, [listed with the commit measured](COVERAGE.md#3-open-source-apps-it-is-measured-on).
 
 **What it does not see, on purpose:**
 

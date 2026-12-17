@@ -32,10 +32,16 @@
 - **Impact report:** every change opens into its flow graph (before → after), its lines in the diff and where to
   look; filters by severity, kind and text; `&f=<route>` links one change; a ranked blast-radius list; a
   **Files changed** card with a badge per finding; pre-baked examples (`#impact?demo=<id>`); glossary tooltips.
-- **[LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md):** the two ways to run the dashboard, step by step, with screenshots
-  of both.
+- **Your laptop or your team, a tutorial:** the two ways to run the dashboard, step by step with screenshots of
+  both, in [LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md) and on the site ([tutorial.html](https://warriorwhocodes.com/lenscheck-semantic-reviewer/tutorial.html)).
 - **Flow:** saved journeys from `.lenscheck/journeys` or `.flows`, other repos to follow its calls into
   (`&others=`), entrypoint suggestions, and on your own machine **Explain with Claude** (Refresh asks again).
+- **Engine:** a model read or written through another manager (`Topic.active.filter()`, a
+  `QuerySet.as_manager()`, a manager declared on an abstract base) counts for that model, also as a generic
+  view's `queryset`. Celery signal handlers (`@app.on_after_finalize.connect`, `@beat_init.connect`,
+  `@worker_ready.connect`, …) are entrypoints, with the tasks they enqueue.
+- [COVERAGE.md](COVERAGE.md#3-open-source-apps-it-is-measured-on) lists the 24 open-source apps Lenscheck's accuracy
+  is measured on, with the commit measured.
 
 ### Removed
 
@@ -46,5 +52,10 @@
 ### Fixed
 
 - `lenscheck init --help` explains the command instead of writing the workflow file.
+- A review's one-line summary counts new reads, background tasks, cache use and auth changes too, so it no
+  longer says "no changes to routing, auth, data" next to the changes it lists; the example reviews carry the
+  corrected line.
+- A view opened without a repo opens on the one picked in the top bar (or the only one), and the branch field
+  names the default branch it reads when left empty.
 - A view that loads late no longer pulls the dashboard back from the page you just opened.
 - A public demo server refuses every write.
