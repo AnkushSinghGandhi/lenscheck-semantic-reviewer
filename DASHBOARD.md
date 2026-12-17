@@ -47,11 +47,11 @@ The sidebar is grouped by the two questions people ask: **Change: is it safe?** 
 | Repositories / Apps | one card per repo (or per app for a single repo) | `map` |
 | Shared tables | which repos (or apps) write and read the same table | `crossrepo` / `provenance` |
 | PII inventory | every endpoint that handles personal data, and where it leaves | the PII edge |
-| Invariants | each confirmed rule × repo: held, or how many endpoints break it | `.lenscheck/invariants.json` |
-| Flow catalog | every route, task, command and signal; **Trace →** opens `/flow` for it | `flow --catalog` |
-| Audit | the 🔴 and 🟠 endpoints of any repo and branch, or several repos at once | `map`, saved per commit |
-| Repo map | the map of any repo and branch, shown inside the dashboard. **Map →** on a repo row or card opens it | `map`, saved per commit |
-| Cross-repo | the shared-table graph of several repos (its own page for now) | `crossrepo`, saved per commit |
+| Invariants | each confirmed rule × repo: held, or how many endpoints break it; on the hosted dashboard also the rules a repo already follows, with **Blame** and **Confirm →** | `.lenscheck/invariants.json`, `invariants --discover` |
+| Flow catalog | every route, task, command and signal; **Trace →** traces it in place (hosted) or opens `/flow` (local) | `flow --catalog`, `flow` |
+| Audit | what is risky on a branch now: every endpoint and team-rule break of any repo and branch, NEW against a base branch, shared tables, a trend line | `map` + team rules, saved per commit |
+| Repo map | every endpoint of any repo and branch with its graph and source. **Map →** on a row opens it | `map`, saved per commit |
+| Cross-repo | the tables several repos share, and the API calls and tasks between them | `crossrepo`, saved per commit |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
 | Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
@@ -194,24 +194,48 @@ URL. These sections are shown to engineer, security, lead and admin:
   background job computes every section, so they all describe the same commits:
   - the **verdict**: the PR comment's own headline and counts, so the comment and the dashboard never disagree;
   - **what changed**, worst first; **team rules** broken or weakened (the repo's `.lenscheck/invariants.json` at
-    head, accepted findings shown but not counted) and loosened guards;
+    the base, so a change cannot loosen the rules it is checked by, the same file the server bot uses; accepted
+    findings shown but not counted) and loosened guards;
   - **other repos affected**: tick which cloned repos to check (all of them, up to 10, by default). A row there is
     rated as the change that reaches it, never higher; one reached only from a changed file has no rating;
   - **blast radius** (context, no rating), **egress and intent**, and what the engine could **not see**.
   - A PR number is fetched from GitHub (`pull/N/head`). Its base comes from the GitHub API when `GITHUB_TOKEN` can
     read the PR, else it is the merge-base with the default branch, and the page says which.
-- **Audit**: add repos as `owner/name`, pick a branch for each (or leave it on the default), and get one list of
-  every 🔴 critical and 🟠 high endpoint, worst first. It uses the same severity as the PR comment.
-- **Repo map**: a tab that embeds the map page, with a repo and branch picker. **Map →** on an Overview row, a
-  repository card or an Audit row opens it for that repo. **Open full page** gives the standalone page.
-- **Cross-repo**: the shared-table graph of several repos.
+- **Audit** (what is risky now): add repos as `owner/name` and pick a branch for each (or leave the default). One
+  list, worst first, at the same severity as the PR comment and the Impact report: every endpoint (🟡 medium behind
+  a toggle, 🟢 low counted only) and every break of the repo's confirmed team rules (`auth-before-write`,
+  `pii-egress-authed`, `auth-group:*`), a rule's grandfathered breaks marked **known exception**.
+  - **Compare with** a base branch: findings the base does not have get **NEW** (and **only NEW** filters them).
+  - **Accepted** findings come from the settings when the page is read, so accepting one needs no recompute: they
+    stay listed with ✅, their reason and date, and leave the counts.
+  - **Shared tables across these repos** (two or more): an endpoint that writes a table another picked repo reads
+    or writes says **shared with &lt;repo&gt; (reads/writes)**.
+  - Each branch keeps a point per commit (up to 90), drawn as a trend line next to it. **Export CSV** saves the
+    rows on screen.
+- **Repo map**: every endpoint of a repo and branch, grouped by app, with filters, search and posture chips. Open one
+  for its graph, its enqueued tasks and **where to look**: a fact (or a node of the graph) opens its source at the
+  exact commit that was analyzed. **⚖ Invariant seed** downloads a starter team-rules file.
+- **Cross-repo**: pick several repos (a branch each): the tables they share (who writes, who reads, columns both
+  write), the API calls and the Celery tasks between them, with filters. How one change reaches other repos is in
+  its Impact report, not here.
+- **Invariants**: **Find its rules** discovers the rules a repo's history already follows (a saved job), each with
+  how often it holds and its known exceptions; **Blame** finds the commit that first broke it; **Confirm →** (lead or
+  admin) opens a pull request in that repo adding the rule to `.lenscheck/invariants.json`, today's breaks kept as
+  known exceptions so only new ones fire. Confirm needs `LENSCHECK_REPO_WRITE_TOKEN`; without it the page says so.
+- **Flow**: **Trace →** in the Flow catalog (or on any finding) traces that entrypoint in place: the overview, story
+  lanes, table timeline and every step with its source, the same page `flow --html` exports. The hosted server
+  takes the repo as `owner/name` only and traces a clean export of the commit, never a path on the server.
+  Several matching entrypoints come back as choices. Explaining a flow with Claude stays in the local tool.
 
 Every row of the Impact report and the Audit has **Look closer** buttons: **Map →** (the repo map, searched for
 that route), **Trace →** (the Flow catalog, filtered to it), **Shared with →** (cross-repo, with the other repos)
 and **Rule →** (the Invariants table, filtered to the rule). Each view keeps its state in the address, so any
 view is a link you can share: `#impact?repo=acme/shop&pr=12` (or `&base=main&head=feat`, `&merge=<sha>`,
-`&commit=<sha>`, plus `&others=acme/billing`), `#audit?targets=acme/shop@main,acme/billing`,
-`#map?repo=acme/shop&branch=dev&q=orders/`. With `LENSCHECK_DASHBOARD_URL` set, the server bot's PR comment links
+`&commit=<sha>`, plus `&others=acme/billing`), `#audit?targets=acme/shop@feat:main,acme/billing&cross=1`,
+`#map?repo=acme/shop&branch=dev&q=orders/`, `#crossrepo?repos=acme/shop,acme/billing&route=orders/`,
+`#flow?repo=acme/shop&q=orders/`, `#inv?repo=acme/shop&rule=auth-before-write`. A button on an Impact report row
+opens the view at the exact commit that was reviewed. The old standalone pages (`/app`, `/map`, `/crossrepo`,
+`/flow`) send you to the same view of the dashboard, with the same parameters. With `LENSCHECK_DASHBOARD_URL` set, the server bot's PR comment links
 **Full report** to that PR's Impact report.
 
 **Refresh** on the Overview fetches the monitored repos and rebuilds the dashboard data in the background, with
@@ -238,8 +262,11 @@ paths and URLs are refused, and so are branch names that look like git options.
 ```
 
 Each analysis runs in its own child process, so a slow or stuck one can be killed
-(`LENSCHECK_JOB_TIMEOUT`) and two never share the engine's state. Not in the hosted dashboard yet: the invariant
-"Confirm" button, and native Repo map, Cross-repo and Flow views (they still open their own pages).
+(`LENSCHECK_JOB_TIMEOUT`) and two never share the engine's state. Only one process at a time changes a clone
+(clone, fetch, reset) or analyzes its working tree, so the worker and the server never trip over each other. The
+worker also cleans up after each refresh: saved results older than `LENSCHECK_RESULTS_DAYS` or of a branch that no
+longer exists, and clones picked on demand that nobody used for `LENSCHECK_CLONE_DAYS` (monitored repos are never
+removed). Settings → Health shows the disk this takes.
 
 ## Running it for a team
 
@@ -319,6 +346,10 @@ The settings for `serve`:
 | `LENSCHECK_JOB_WORKERS` | analyses that may run at once (default 2) |
 | `LENSCHECK_JOB_TIMEOUT` | seconds before one analysis is killed (default 900) |
 | `LENSCHECK_GIT_TIMEOUT` | seconds before a clone or fetch is killed (default 900) |
+| `LENSCHECK_REPO_WRITE_TOKEN` | token that can open pull requests in the analyzed repos (contents + pull requests), for **Confirm →** on a discovered rule |
+| `LENSCHECK_DASHBOARD_URL` | the dashboard's address: the server bot's PR comment links **Full report** to that PR's Impact report |
+| `LENSCHECK_RESULTS_DAYS` | worker: days a saved result is kept (default 30) |
+| `LENSCHECK_CLONE_DAYS` | worker: days an on-demand clone may sit unused before it is removed (default 30) |
 
 `serve` also needs `GITHUB_TOKEN` (**Contents: read** on the repos people may pick) to clone private repos on demand.
 Saved results live in `<dashboard dir>/results`.
