@@ -1,5 +1,8 @@
 """The Impact report and the Overview refresh of the hosted dashboard (dashboard v2, phases 1–2)."""
 import json
+import os
+import shutil
+import subprocess
 import threading
 import time
 
@@ -91,6 +94,59 @@ def test_a_pr_number_is_reviewed_in_hosted_mode_and_the_view_file_is_served(tmp_
     code, js = _get(httpd, "/views/impact.js")
     assert code == 200 and "LCViews.impact" in js
     assert _get(httpd, "/views/../serve.py")[0] == 404 and _get(httpd, "/views/nope.js")[0] == 404
+    code, js = _get(httpd, "/diffview.js")
+    assert code == 200 and "window.LCDiff" in js
+
+
+# ---- the report's diff and blast list, drawn by web/diffview.js and web/graph.js from a real review ----------------
+
+WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "lenscheck", "web")
+
+
+def _node(files, body):
+    """Load web/<files> under node with a bare `window`, run `body`; returns what it prints, as JSON."""
+    src = "var window = {};\n" + "\n".join(open(os.path.join(WEB, f), encoding="utf-8").read() for f in files)
+    return json.loads(subprocess.run(["node", "-e", src + "\n" + body], capture_output=True, text=True,
+                                     check=True).stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_each_finding_maps_onto_its_lines_in_the_diff_and_the_blast_list_links_its_endpoints(tmp_path):
+    repo = tmp_path / "shop"
+    _shop(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "checkout", "-q", "-b", "feat")
+    _write(repo, "orders/views.py", "from .models import Order\ndef create(request):\n"
+           "    Order.objects.create(email=request.POST['email'])\n"
+           "def cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n"
+           "def purge(request):\n    x = '<script>'\n    Order.objects.all().delete()\n")
+    _write(repo, "urls.py", "from django.urls import path\nfrom orders import views\nurlpatterns = [path('orders/', "
+           "views.create), path('orders/cancel/', views.cancel), path('orders/purge/', views.purge)]\n")
+    _git(repo, "commit", "-qam", "cancel and purge")
+    R = diff.run_review(str(repo), base="main", head="feat")["review"]
+    purge = next(c for c in R["changes"] if c["route"] == "orders/purge/")
+    got = _node(["diffview.js", "graph.js"], "const D = window.LCDiff, G = window.LCGraph, R = " + json.dumps(R) + """;
+const files = D.parse(R.raw_diff), c = R.changes.find(x => x.route === "orders/purge/"), only = D.filesOf(c);
+const marks = {};
+R.changes.forEach(x => D.filesOf(x).forEach(p => (marks[p] = marks[p] || []).push({sev: x.sev, route: x.route})));
+const hl = {}; only.forEach(p => { hl[p] = D.linesOf(c, p); });
+console.log(JSON.stringify({files: files.map(f => [f.path, f.adds, f.dels]), only: [...only],
+  lines: [...D.linesOf(c, "orders/views.py")], adds: files[0].hunks.flatMap(h => h.lines).filter(l => l.t === "add").map(l => l.n),
+  detail: D.html(files, {only: only, highlight: hl}), all: D.html(files, {findings: marks}), none: D.html(files, {only: new Set(["x.py"])}),
+  blast: G.blast(R.blast_graph), quiet: G.blast({nodes: [], edges: []}),
+  graph: G.draw(c.graph)}));""")
+    assert ["orders/views.py", 5, 0] in got["files"] and got["only"] == ["orders/views.py"]   # repo-relative, as git
+    assert got["lines"] and set(got["lines"]) <= set(got["adds"])            # the facts point at added lines
+    assert got["detail"].count('class="dline add hl"') == len(got["lines"])
+    assert "&lt;script&gt;" in got["detail"] and "<script>" not in got["detail"] + got["all"] + got["graph"]
+    assert 'data-route="orders/purge/"' in got["all"] and 'data-route="orders/cancel/"' in got["all"]
+    assert "No diff for these files." in got["none"]
+    # both new endpoints write orders: that is the blast radius, and each endpoint chip opens its change
+    assert "orders" in got["blast"] and "2 endpoints" in got["blast"] and got["quiet"] == ""
+    assert 'class="blast-ep" data-route="orders/purge/"' in got["blast"]
+    assert ">+</text>" in got["graph"] and purge["sev"] == CRIT              # a new endpoint: every block is new
 
 
 # ---- one real run: a PR fetched by number, its reach into another repo -----------------------------------------

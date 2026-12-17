@@ -130,6 +130,38 @@
   .mv-snline{display:flex;padding:0 10px;white-space:pre}
   .mv-snline.hl{background:color-mix(in srgb,var(--med) 18%,transparent)}
   .mv-snn{color:var(--faint);width:42px;text-align:right;margin-right:14px;user-select:none;flex:none}
+  /* Impact report: a change's tabs, the diff (diffview.js) and the blast list (graph.js) */
+  .ip-detail{padding:2px 0 4px}
+  .ip-detail>.seg{margin:0 0 12px}
+  .difffile{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;overflow:hidden;background:var(--panel)}
+  .dfhead{cursor:pointer;display:flex;align-items:center;gap:10px;padding:8px 12px;list-style:none;flex-wrap:wrap}
+  .dfhead::-webkit-details-marker{display:none}
+  .dfhead::before{content:"▸";color:var(--faint)}.difffile[open]>.dfhead::before{content:"▾"}
+  .difffile[open]>.dfhead{border-bottom:1px solid var(--line)}
+  .dfpath{font-size:12.5px;font-weight:600;word-break:break-all;flex:1}
+  .dfstat{font-size:11.5px;font-weight:600;white-space:nowrap}.dfstat .pls{color:var(--low)}.dfstat .mns{color:var(--crit)}
+  .fbadge,.blast-ep{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border:1px solid var(--line);
+    border-radius:6px;background:var(--field);color:var(--mut);font:11.5px ui-monospace,Menlo,monospace;cursor:pointer;white-space:nowrap}
+  .fbadge:hover,.blast-ep:hover{border-color:var(--acc);color:var(--fg)}
+  .dfbody{overflow-x:auto;font:12px/1.55 ui-monospace,Menlo,monospace;background:var(--bg)}
+  .dhunk{color:var(--link);padding:3px 12px;background:color-mix(in srgb,var(--acc) 7%,transparent);white-space:pre}
+  .dline{display:flex}
+  .dno{flex:none;width:42px;text-align:right;padding:0 8px;color:var(--faint);user-select:none}
+  .dtx{flex:1;padding:0 10px;white-space:pre-wrap;word-break:break-word;min-width:0}
+  .dline.add{background:color-mix(in srgb,var(--low) 13%,transparent)}
+  .dline.del{background:color-mix(in srgb,var(--crit) 13%,transparent)}
+  .dline.hl{box-shadow:inset 3px 0 var(--acc)}
+  .blast-list{margin:0 0 14px}
+  .blast-row{border:1px solid var(--line);border-radius:8px;margin:0 0 6px;overflow:hidden;background:var(--panel)}
+  .blast-row>summary{list-style:none;cursor:pointer;padding:8px 12px;display:flex;align-items:center;gap:11px}
+  .blast-row>summary::-webkit-details-marker{display:none}
+  .blast-row>summary:hover{background:var(--hover)}
+  .blast-name{font-size:12.5px;flex:none;min-width:150px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .blast-track{flex:1;height:6px;border-radius:4px;background:var(--active);overflow:hidden;min-width:50px}
+  .blast-fill{display:block;height:100%;border-radius:4px;background:var(--faint)}
+  .blast-fill.table{background:var(--low)}.blast-fill.external{background:var(--crit)}.blast-fill.async{background:var(--purple)}
+  .blast-count{flex:none;font-size:12px;color:var(--mut);min-width:96px;text-align:right;font-variant-numeric:tabular-nums}
+  .blast-eps{padding:2px 12px 10px;display:flex;flex-wrap:wrap;gap:6px}
   .au-targets{display:flex;flex-direction:column;gap:6px;margin:0 0 16px}
   .au-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px 8px 14px;border:1px solid var(--line);
     border-radius:10px;background:var(--panel)}
@@ -302,6 +334,7 @@
   @media (max-width:520px){
     .brand small{display:none}
     .tile.hero .val{font-size:44px}
+    .blast-name{min-width:0;flex:1}.blast-track{display:none}.blast-count{min-width:0}
     /* stack each entrypoint into a mini card: 4 columns can't fit a phone */
     #flowList thead{display:none}
     #flowList tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -664,7 +697,9 @@
 
 <script src="jobs.js"></script>
 <script src="graph.js"></script>
+<script src="diffview.js"></script>
 <script src="flow.js"></script>
+<script src="glossary.js"></script>
 <script>
 (function(){
 "use strict";
@@ -2268,20 +2303,21 @@ function refsOf(slug){   // cached once the repo is cloned
 }
 
 /* ---------------- repo map (views/map.js) ---------------- */
-let HOSTED=false, MODE="", TOOLS=false, DEFAULT_REPO="";
+let HOSTED=false, MODE="", TOOLS=false, DEFAULT_REPO="", DEMO_ONLY=false;
 const DATA_SECTIONS=["overview","prs","repos","shared","pii","alerts","settings"];   // they read dashboard.json
 async function toolsOnly(){
   let c={};try{c=await LCJobs.request("api/config")}catch(e){}
   if(!c.hosted){showNoData();return}
-  TOOLS=true;HOSTED=true;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";
+  TOOLS=true;HOSTED=true;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";DEMO_ONLY=!!c.demo_only;
   const org=$("#orgName");if(org)org.textContent=MODE==="local"?"local":NAME;
   $$(".side .hosted").forEach(n=>{n.hidden=false});
   DATA_SECTIONS.forEach(x=>{const b=$('.nav-item[data-s="'+x+'"]');if(b)b.hidden=true});
+  if(DEMO_ONLY)$$(".nav-item[data-s]").forEach(b=>{b.hidden=b.dataset.s!=="impact"});   // a public demo server: examples only
   $$(".side .grp").forEach(g=>{let n=g.nextElementSibling,any=false;
     while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden)any=true;n=n.nextElementSibling}
     g.hidden=!any});
   $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(c=>{c.hidden=true});   // the rule table reads dashboard.json
-  const r=route();go(DATA_SECTIONS.includes(r.s)||!r.s?"impact":r.s,r.p);
+  const r=route();go(DEMO_ONLY||DATA_SECTIONS.includes(r.s)||!r.s?"impact":r.s,r.p);
 }
 const mapOn=()=>HOSTED&&can("risky");
 function mapSlug(e){   // a repo row maps that repo; a single repo's app rows map the whole repo
@@ -2440,7 +2476,7 @@ window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
 /* what views in their own file (web/views/*.js) may use */
 window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
-  get mode(){return MODE},get defaultRepo(){return DEFAULT_REPO},
+  get mode(){return MODE},get defaultRepo(){return DEFAULT_REPO},get demoOnly(){return DEMO_ONLY},
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},
