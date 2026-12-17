@@ -39,7 +39,10 @@
 - **Engine:** a model read or written through another manager (`Topic.active.filter()`, a
   `QuerySet.as_manager()`, a manager declared on an abstract base) counts for that model, also as a generic
   view's `queryset`. Celery signal handlers (`@app.on_after_finalize.connect`, `@beat_init.connect`,
-  `@worker_ready.connect`, …) are entrypoints, with the tasks they enqueue.
+  `@worker_ready.connect`, …) are entrypoints, with the tasks they enqueue. Django 5.1's
+  `LoginRequiredMiddleware`: when settings always add it, a view with no auth marker reads as login and a
+  `@login_not_required` one as public; added only under an `if` (`if REQUIRE_LOGIN:`), the view stays unknown and
+  says why.
 - [COVERAGE.md](COVERAGE.md#3-open-source-apps-it-is-measured-on) lists the 24 open-source apps Lenscheck's accuracy
   is measured on, with the commit measured.
 

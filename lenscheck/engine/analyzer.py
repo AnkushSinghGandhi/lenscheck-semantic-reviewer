@@ -129,6 +129,7 @@ class RepoIndex:
         self.url_files: list[str] = []
         self.drf_present = False               # REST_FRAMEWORK settings seen
         self.default_permissions = None        # DEFAULT_PERMISSION_CLASSES (list) or None
+        self.login_middleware = None           # Django's LoginRequiredMiddleware: "always", or the `if` it sits under
         self.module_consts: dict[str, dict] = {}   # file -> {NAME: folded string}
         self.global_consts: dict[str, str] = {}    # repo-wide URL constants (unambiguous only)
         self.class_models: dict[str, str] = {}     # Serializer/Form/etc. name -> its Meta.model table
@@ -167,6 +168,7 @@ class RepoIndex:
                 self.url_files.append(path)
             if "settings" in path:
                 self._scan_drf(tree)
+                self._scan_login_middleware(tree)
             mc = _module_str_consts(tree)              # this module's top-level string constants
             self.module_consts[path] = mc
             for name, val in mc.items():               # merge into the repo-wide table
@@ -391,6 +393,21 @@ class RepoIndex:
                     if _const_str(k) == "DEFAULT_PERMISSION_CLASSES" and isinstance(v, (ast.List, ast.Tuple)):
                         self.default_permissions = [
                             (_const_str(e) or _dotted(e) or "").split(".")[-1] for e in v.elts]
+
+    def _scan_login_middleware(self, tree):
+        """Django 5.1's LoginRequiredMiddleware in MIDDLEWARE: "always" when a module-level statement adds it, else
+        the `if` it sits under (weblate: `if REQUIRE_LOGIN:`). A conditional one wins: login can't be claimed then."""
+        for st in tree.body:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or not _adds_login_middleware(st):
+                continue
+            if isinstance(st, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr)):
+                where = "always"
+            elif isinstance(st, ast.If):
+                where = ("if " if any(map(_adds_login_middleware, st.body)) else "unless ") + ast.unparse(st.test)
+            else:
+                where = "under a runtime condition"            # try / for / with
+            if self.login_middleware in (None, "always"):
+                self.login_middleware = where
 
     def find_class(self, name: str, near: str = ""):
         return _pick(self.classes.get(name), near)
@@ -2418,6 +2435,55 @@ def _is_auth_gate(fn):
     return user and deny
 
 
+_LOGIN_MIDDLEWARE = "django.contrib.auth.middleware.LoginRequiredMiddleware"   # only Django's own: never a namesake
+
+
+def _adds_login_middleware(node):
+    """A statement that puts Django's LoginRequiredMiddleware into MIDDLEWARE."""
+    ns = list(ast.walk(node))
+    return any(isinstance(n, ast.Constant) and n.value == _LOGIN_MIDDLEWARE for n in ns) and \
+        any(isinstance(n, ast.Name) and n.id == "MIDDLEWARE" for n in ns)
+
+
+def _marks_public(decos):
+    """`@login_not_required` or `@method_decorator(login_not_required, …)`: public even under LoginRequiredMiddleware."""
+    for d in decos:
+        call = d if isinstance(d, ast.Call) else None
+        name = _dotted(call.func if call else d).split(".")[-1]
+        if name == "login_not_required":
+            return True
+        if name == "method_decorator" and call and call.args:
+            a = call.args[0]
+            if _marks_public(a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a]):
+                return True
+    return False
+
+
+def _class_marks_public(index, cls, cfile, _seen=()):
+    """On the class, its dispatch(), or a repo base class (a decorated base's dispatch() is inherited)."""
+    if _marks_public(cls.decorator_list) or any(
+            _marks_public(m.decorator_list) for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "dispatch"):
+        return True
+    for b in cls.bases:
+        bn = _base_id(b)
+        if bn and bn not in _seen:
+            bcls, bfile = index.find_class(bn, near=cfile)
+            if bcls is not None and _class_marks_public(index, bcls, bfile, _seen + (cls.name,)):
+                return True
+    return False
+
+
+def _plain_view_auth(index, public):
+    """A plain Django view with no auth marker: `@login_not_required` says public; LoginRequiredMiddleware that
+    settings always add makes login the default; one added only under a condition leaves it unknown."""
+    if public:
+        return Edge(VERIFIED, ["@login_not_required"], note="explicitly public")
+    if index.login_middleware == "always":
+        return Edge(VERIFIED, ["LoginRequiredMiddleware"], note="login by default: settings add LoginRequiredMiddleware")
+    return Edge(UNKNOWN, note=f"login only {index.login_middleware}: settings add LoginRequiredMiddleware under that "
+                              "condition — verify")
+
+
 def _deco_auth(decos, index=None):
     """Auth from view decorators: `@login_required(...)`, `@method_decorator(login_required, …)` or
     `([…])`, DRF's function-view `@permission_classes([...])`, and repo-defined auth gates."""
@@ -2718,6 +2784,7 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
         auth = _deco_auth(fn.decorator_list, index) or None
         drf = any(_dotted(d.func if isinstance(d, ast.Call) else d).split(".")[-1] == "api_view"
                   for d in fn.decorator_list)
+        public = _marks_public(fn.decorator_list)
         owner_file = ffile
     else:
         ep.file, ep.line = _rel(index, cfile), cls.lineno
@@ -2750,6 +2817,7 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
                             ep.methods.append(verb)
         auth = _auth_of(cls, index, file=cfile)
         drf = _is_drf_class(index, cls, cfile)
+        public = _class_marks_public(index, cls, cfile)
         owner_file = cfile
 
     inherited = [m for m in (methods if cls is not None else []) if getattr(m, "lc_cls", name) != name]
@@ -2766,6 +2834,8 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
         else:
             ep.e2_auth = Edge(VERIFIED, auth, note="open — no permission classes" if open_empty
                               else ("explicitly open" if allow_all else ""))
+    elif drf is False and (public or index.login_middleware):
+        ep.e2_auth = _plain_view_auth(index, public)      # DRF views keep their permissions: these only lift the middleware
     elif drf is False and index.default_permissions is not None:
         # DRF's DEFAULT_PERMISSION_CLASSES only guards DRF views. A plain Django view (View, TemplateView,
         # a function) is not covered by it, so claiming "login" from it would be false.
