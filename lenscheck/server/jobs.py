@@ -1,4 +1,4 @@
-"""Background analysis for the hosted dashboard.
+"""Background analysis for the dashboard, hosted (`dashboard serve`) or local (`lenscheck serve`).
 
 A slow analysis (map, audit, review, cross-repo) never runs inside a request. A page asks for the last saved
 result and gets it at once; a job refreshes it in the background and the page swaps the new one in. Results live
@@ -6,6 +6,10 @@ on disk, keyed by repo, branch and commit, so a restart still has something to s
 
 Each analysis runs in its own subprocess: the engine keeps module-level switches (`analyzer._EXT`), so two
 analyses in one process would race, and a subprocess can be killed when it hangs.
+
+Hosted, a repo is `owner/name`: a managed clone that a job fetches first. Local, a repo is a path on this machine
+(or a git URL, cloned into lenscheck's own cache): a working copy is analyzed as it is and never fetched, reset or
+checked out, and an empty branch means its working tree.
 """
 import hashlib
 import json
@@ -20,6 +24,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from lenscheck import gitutil
 from lenscheck.repo.map import SEV_ORDER
 from lenscheck.review import diff
 from lenscheck.review.diff import CRIT, HIGH, MED, LOW
@@ -57,7 +62,7 @@ class Store:
         self.root = root
 
     def _path(self, kind, repo, name):
-        return os.path.join(self.root, _safe(repo.replace("/", "__")), kind, name + ".json")
+        return os.path.join(self.root, _repo_dir(repo), kind, name + ".json")
 
     def get(self, kind, repo, name):
         try:
@@ -69,6 +74,14 @@ class Store:
 
     def put(self, kind, repo, name, rec):
         dash._write_json(self._path(kind, repo, name), rec)
+
+
+def _repo_dir(repo):
+    """The folder of one repo's results: owner__name, or a local path's name plus a hash (long paths that share a
+    parent would collide once cut to length)."""
+    if repo.startswith("_") or dash.clone_path("", repo):
+        return _safe(repo.replace("/", "__"))
+    return _safe(os.path.basename(repo.rstrip("/")) or "repo") + "-" + _hash(repo)
 
 
 def target(spec):
@@ -102,34 +115,93 @@ def _git(path, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def rev(path, ref):
-    """The commit `ref` names in this clone (the remote branch first), or None."""
+def rev(path, ref, local=False):
+    """The commit `ref` names here, or None: a clone's remote branch first, a working copy's own branch first."""
     if not ref or ref.startswith("-"):          # it lands in git's argv
         return None
-    for cand in (f"origin/{ref}", ref):
+    for cand in ((ref, f"origin/{ref}") if local else (f"origin/{ref}", ref)):
         out = _git(path, "rev-parse", "--verify", "--quiet", cand + "^{commit}")
         if out:
             return out
     return None
 
 
-def default_branch(path):
+def default_branch(path, local=False):
     out = _git(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    return out.split("/", 1)[1] if "/" in out else None
+    if "/" in out:
+        return out.split("/", 1)[1]
+    if local:                                   # a working copy with no remote: main, master, else where it is
+        for name in ("main", "master"):
+            if _git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}"):
+                return name
+        return _git(path, "rev-parse", "--abbrev-ref", "HEAD") or None
+    return None
 
 
-def branches(path):
-    """Remote branch names of a clone, most recently changed first."""
+def branches(path, local=False):
+    """Branch names, most recently changed first: a clone's remote branches; a working copy's own, then the
+    remote ones it does not have."""
     out = _git(path, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/remotes/origin")
-    return [b[len("origin/"):] for b in out.splitlines() if b.startswith("origin/") and b != "origin/HEAD"]
+    remote = [b[len("origin/"):] for b in out.splitlines() if b.startswith("origin/") and b != "origin/HEAD"]
+    if not local:
+        return remote
+    own = _git(path, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads").splitlines()
+    return own + [b for b in remote if b not in own]
+
+
+def local_repo(rid):
+    """Local mode: the repo `rid` names. A git URL is its cache clone (None until a job has cloned it); a path is
+    a git work tree's root, resolved. None for anything else."""
+    if not isinstance(rid, str) or not rid or rid.startswith("-"):
+        return None
+    if gitutil.is_url(rid):
+        return gitutil.cached_clone(rid)
+    path = os.path.realpath(os.path.expanduser(rid))
+    return path if os.path.isdir(os.path.join(path, ".git")) else None
+
+
+def canon(rid):
+    """Local mode: one id per repo, so `.` and its full path share their saved results."""
+    return rid if gitutil.is_url(rid) else local_repo(rid)
+
+
+def worktree_sha(path):
+    """A working tree's state as a "sha": HEAD plus what is changed and untracked on top of it, so an edit makes
+    the saved result stale."""
+    head = _git(path, "rev-parse", "HEAD")
+    d = subprocess.run(["git", "-C", path, "diff", "HEAD", "--no-color", "--no-ext-diff"], capture_output=True,
+                       timeout=60).stdout
+    untracked = []
+    for rel in _git(path, "ls-files", "--others", "--exclude-standard").splitlines():
+        try:
+            st = os.stat(os.path.join(path, rel))
+            untracked.append(f"{rel}:{st.st_size}:{int(st.st_mtime)}")
+        except OSError:
+            pass
+    return "wt-" + _hash(head, hashlib.sha1(d).hexdigest(), *untracked)
 
 
 def _clone(ctx, slug):
+    if ctx.get("local"):
+        return local_repo(slug)
     path = dash.clone_path(ctx["clone_dir"], slug)
     return path if path and os.path.isdir(os.path.join(path, ".git")) else None
 
 
-def _review_shas(path, spec):
+def _prepare(ctx, rid):
+    """The repo on disk, ready to analyze. Hosted: the managed clone, fetched. Local: the working copy as it is,
+    never fetched or reset; a git URL is cloned or fetched into lenscheck's cache."""
+    if not ctx.get("local"):
+        return dash.ensure_repo(ctx["clone_dir"], rid, ctx["allowed_orgs"])
+    if gitutil.is_url(rid):
+        return gitutil.ensure_local(rid)
+    path = local_repo(rid)
+    if not path:
+        raise RuntimeError(f"{rid} is not a git repository on this machine")
+    return path
+
+
+def _review_shas(path, spec, local=False):
     """The commits a review compares, from the clone. A PR's head is known once a job fetched it (else None)."""
     if spec.get("pr"):
         head = rev(path, PR_REF.format(spec["pr"]))
@@ -137,13 +209,19 @@ def _review_shas(path, spec):
     shas = {}
     for k in ("base", "head", "merge", "commit"):
         if spec.get(k):
-            shas[k] = rev(path, spec[k])
+            shas[k] = rev(path, spec[k], local)
             if not shas[k]:
                 raise ValueError(f"unknown {k} {spec[k]!r}")
     return shas
 
 
 def _repo_branch(item):
+    """`owner/name@branch` or `/path/to/repo@branch` → (repo, branch or None); a git URL takes no branch."""
+    if gitutil.is_url(item):
+        return item, None
+    if item.startswith(("/", "~", ".")):       # a path may hold an "@" of its own: the last one, if a ref follows
+        head, sep, tail = item.rpartition("@")
+        return (head, tail or None) if sep and head and ":" not in tail else (item, None)
     slug, _, branch = item.partition("@")
     return slug, branch or None
 
@@ -167,10 +245,15 @@ def local_sha(ctx, spec):
     path = _clone(ctx, spec["repo"])
     if not path:
         return None
+    local = bool(ctx.get("local"))
     if kind == "sync":
         return _git(path, "rev-parse", "HEAD") or None
+    if local and kind in ("invariants", "blame"):      # both walk the history behind HEAD
+        return rev(path, "HEAD", local)
+    if local and kind in ("map", "audit", "flow") and not spec.get("branch"):
+        return worktree_sha(path)
     if kind == "review":
-        shas = _review_shas(path, spec)
+        shas = _review_shas(path, spec, local)
         if shas is None:
             return None
         sha = "..".join(s[:12] for s in shas.values())
@@ -181,8 +264,8 @@ def local_sha(ctx, spec):
                 return None
             sha += "+" + other[:12]
         return sha
-    branch = spec.get("branch") or default_branch(path)
-    sha = rev(path, branch)
+    branch = spec.get("branch") or default_branch(path, local)
+    sha = rev(path, branch, local)
     if not sha:
         raise ValueError(f"unknown branch {branch!r}")
     return sha
@@ -260,9 +343,9 @@ def run_job(ctx, spec):
         return data["generated_at"], data
     if kind == "crossrepo":
         for item in spec["repos"]:
-            dash.ensure_repo(ctx["clone_dir"], _repo_branch(item)[0], ctx["allowed_orgs"])
+            _prepare(ctx, _repo_branch(item)[0])
     else:
-        path = dash.ensure_repo(ctx["clone_dir"], spec["repo"], ctx["allowed_orgs"])
+        path = _prepare(ctx, spec["repo"])
     if kind == "review":
         return _run_review(ctx, spec, path)
     sha = local_sha(ctx, spec)
@@ -272,28 +355,37 @@ def run_job(ctx, spec):
         repos = []
         for item in spec["repos"]:
             slug, branch = _repo_branch(item)
-            repos.append(f"{_clone(ctx, slug)}@{local_sha(ctx, {'kind': 'audit', 'repo': slug, 'branch': branch})}")
+            repos.append(_at(_clone(ctx, slug), local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})))
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
     return sha, _analyze(ctx, work)
 
 
+def _at(path, sha):
+    """How the engine names a repo at a commit; a working tree is just its path."""
+    return path if sha.startswith("wt-") else f"{path}@{sha}"
+
+
 def _run_review(ctx, spec, path):
     """The Impact report: the review plus team rules (the repo's own file at head), accepted findings and the
     reach into the other repos, all from one job so every section is about the same commits."""
+    local = bool(ctx.get("local"))
     for item in spec.get("others") or []:
-        dash.ensure_repo(ctx["clone_dir"], _repo_branch(item)[0], ctx["allowed_orgs"])
+        _prepare(ctx, _repo_branch(item)[0])
     work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"])}
     if spec.get("pr"):
-        work["refs"], base_from = fetch_pr(ctx, path, spec["repo"], spec["pr"])
+        if local and not gitutil.is_url(spec["repo"]):     # a PR lives on GitHub: never fetched into a working copy
+            raise RuntimeError("to review a PR here, give the repo as its GitHub URL, or compare its branch with the base")
+        slug = "/".join(diff._gh_owner_repo(spec["repo"])) if local else spec["repo"]
+        work["refs"], base_from = fetch_pr(ctx, path, slug, spec["pr"])
         work["pr"] = {"number": spec["pr"], "base_from": base_from}
     else:
-        work["refs"] = _review_shas(path, spec)
+        work["refs"] = _review_shas(path, spec, local)
     work["others"] = []
     for item in spec.get("others") or []:
         slug, branch = _repo_branch(item)
-        work["others"].append(f"{_clone(ctx, slug)}@{local_sha(ctx, {'kind': 'audit', 'repo': slug, 'branch': branch})}")
+        work["others"].append(_at(_clone(ctx, slug), local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})))
     return local_sha(ctx, spec), _analyze(ctx, work)
 
 
@@ -549,17 +641,17 @@ def _items(value):
     return list(dict.fromkeys(v.strip() for v in (value or []) if isinstance(v, str) and v.strip()))
 
 
-def job_specs(kind, params, slug_ok):
+def job_specs(kind, params, slug_ok, canon=None):
     """The job specs a request asks for: one, or one per audit target. `params` are plain values (a query or a
-    JSON body); `slug_ok(owner/name)` says whether this server may analyze that repo. A ValueError carries a
-    reason fit to show the person."""
+    JSON body); `slug_ok(repo)` says whether this server may analyze that repo, and `canon(repo)` (local mode)
+    gives its one id. A ValueError carries a reason fit to show the person."""
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
 
     def repo_of(slug):
         if not isinstance(slug, str) or not slug_ok(slug):
             raise ValueError(f"repo {slug!r} is not available here")
-        return slug
+        return canon(slug) if canon else slug
 
     if kind == "dashboard":
         return [{"kind": kind}]
@@ -614,9 +706,10 @@ def job_specs(kind, params, slug_ok):
         others = []
         for item in _items(params.get("others")):
             slug, branch = _repo_branch(item)
-            if slug.lower() == spec["repo"].lower():
+            other = repo_of(slug)
+            if other.lower() == spec["repo"].lower():
                 continue
-            others.append(f"{repo_of(slug)}@{_ref(branch, 'branch')}" if branch else repo_of(slug))
+            others.append(f"{other}@{_ref(branch, 'branch')}" if branch else other)
         if len(others) > MAX_TARGETS:
             raise ValueError(f"at most {MAX_TARGETS} other repos")
         if others:
@@ -634,16 +727,18 @@ def job_specs(kind, params, slug_ok):
     return [{"kind": kind, "repo": repo_of(params.get("repo")), "branch": _ref(params.get("branch"), "branch")}]
 
 
-def audit_targets(value, slug_ok):
-    """[(audit spec, base audit spec or None)] from `owner/name[@branch][:base]` items. The base is the branch
-    the NEW badges compare with (git refs never contain ":"), itself just another saved audit."""
+def audit_targets(value, slug_ok, canon=None):
+    """[(audit spec, base audit spec or None)] from `repo[@branch][:base]` items. The base is the branch the NEW
+    badges compare with (git refs never contain ":"), itself just another saved audit."""
     items = _items(value)
     if len(items) > MAX_TARGETS:
         raise ValueError(f"at most {MAX_TARGETS} targets")
     out = []
     for item in items:
-        main, _, base = item.partition(":")
-        spec = job_specs("audit", {"targets": main}, slug_ok)[0]
+        main, sep, base = item.rpartition(":")
+        if not sep or gitutil.is_url(item):
+            main, base = item, ""
+        spec = job_specs("audit", {"targets": main}, slug_ok, canon)[0]
         out.append((spec, {"kind": "audit", "repo": spec["repo"], "branch": _ref(base, "base")} if base else None))
     return out
 

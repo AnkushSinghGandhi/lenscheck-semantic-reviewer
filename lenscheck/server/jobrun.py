@@ -18,7 +18,7 @@ def run(work):
         return _audit(work)
     if kind == "map":
         from lenscheck.repo import map as map_repo
-        data = map_repo.build_map(work["path"], ref=work["sha"])
+        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"])
         data.update(repo=work["repo"], ref=work.get("branch"), sha=work["sha"])
         return data
     if kind == "review":
@@ -83,13 +83,12 @@ def _audit(work):
     """One commit as flat rows, no graphs: every endpoint at the engine's severity, and every break of the repo's
     confirmed team rules (at the rule's severity), from a single analysis."""
     from lenscheck.engine import analyze_repo
-    from lenscheck.gitutil import export
     from lenscheck.repo import map as map_repo
     from lenscheck.rules import enforce
     with tempfile.TemporaryDirectory(prefix="lc_audit_") as snap:
-        export(work["path"], work["sha"], snap)
-        eps = analyze_repo(snap)
-        m = map_repo.build_map(snap, eps=eps)
+        tree = _snapshot(work, snap)
+        eps = analyze_repo(tree)
+        m = map_repo.build_map(tree, eps=eps)
     rows, app_of = [], {}
     for a in m["apps"]:
         for r in a["endpoints"]:
@@ -116,14 +115,13 @@ def _audit(work):
 
 
 def _flow(work):
-    """One entrypoint or saved journey, traced on a clean export of the commit (never the clone's working tree),
-    under the repo's own name. Several matching entrypoints come back as choices, not as a failure."""
-    from lenscheck.gitutil import export
+    """One entrypoint or saved journey, traced on a clean export of the commit (or, local, the working tree as it
+    is), under the repo's own name. Several matching entrypoints come back as choices, not as a failure."""
     from lenscheck.repo import flow
     with tempfile.TemporaryDirectory(prefix="lc_flow_") as tmp:
-        root = os.path.join(tmp, work["repo"].split("/")[1])     # the name the page shows
+        root = os.path.join(tmp, os.path.basename(work["path"].rstrip("/")))     # the name the page shows
         os.makedirs(root)
-        export(work["path"], work["sha"], root)
+        root = _snapshot(work, root)
         try:
             if work.get("journey"):
                 spec = flow.load_journey(os.path.join(root, ".lenscheck", "journeys", work["journey"]))
@@ -133,6 +131,20 @@ def _flow(work):
         except flow.Ambiguous as e:
             return {"ambiguous": True, "ranked": e.ranked}
         return flow.page_data(f)
+
+
+def _worktree(work):
+    return str(work.get("sha") or "").startswith("wt-")
+
+
+def _snapshot(work, into):
+    """Where to analyze: a working tree as it is on disk (a "wt-" sha, local mode), else a clean export of the
+    commit into `into`."""
+    if _worktree(work):
+        return work["path"]
+    from lenscheck.gitutil import export
+    export(work["path"], work["sha"], into)
+    return into
 
 
 def _ends(refs):
@@ -145,7 +157,14 @@ def _ends(refs):
 
 
 def _rules_text(path, rev):
-    """The repo's own team rules (`.lenscheck/invariants.json`) as of `rev`, or None without one."""
+    """The repo's own team rules (`.lenscheck/invariants.json`) as of `rev` (a "wt-" rev: on disk), or None."""
+    if str(rev).startswith("wt-"):
+        try:
+            with open(os.path.join(path, ".lenscheck", "invariants.json"), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return None
+        return text if text.strip() else None
     r = subprocess.run(["git", "-C", path, "show", f"{rev}:.lenscheck/invariants.json"],
                        capture_output=True, text=True)
     return r.stdout if r.returncode == 0 and r.stdout.strip() else None

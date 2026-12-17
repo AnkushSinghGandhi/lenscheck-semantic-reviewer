@@ -1,0 +1,133 @@
+"""`lenscheck serve` on the dashboard: repos are paths on this machine, analyzed as they are by the same job
+runner as the hosted dashboard. A working copy is never fetched, reset or checked out."""
+import json
+import os
+import subprocess
+
+import pytest
+
+from lenscheck.server import jobs as jobs_mod
+from lenscheck.server import serve
+from lenscheck.server.jobs import Jobs, Store
+from test_dashboard import _shop, _write
+from test_jobs import _settle
+from test_serve_dashboard import _get, _start, stop  # noqa: F401
+from test_sync import _git, _remote
+
+JOB = {"X-Lenscheck-View": "job"}
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A working copy cloned from a remote, with one commit of its own and an uncommitted new endpoint."""
+    _, bare = _remote(tmp_path / "remotes", "acme/shop", _shop)
+    work = tmp_path / "code" / "shop"
+    subprocess.run(["git", "clone", "-q", str(bare), str(work)], check=True)
+    _write(work, "NOTE.md", "local only")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-qm", "ahead of origin")
+    _write(work, "orders/views.py", "from .models import Order\ndef create(request):\n"
+           "    Order.objects.create(email=request.POST['email'])\ndef purge(request):\n    Order.objects.all().delete()\n")
+    _write(work, "urls.py", "from django.urls import path\nfrom orders import views\n"
+           "urlpatterns = [path('orders/', views.create), path('orders/purge/', views.purge)]\n")
+    return str(work)
+
+
+def _ctx(tmp_path):
+    return {"local": True, "clone_dir": None, "allowed_orgs": [], "timeout": 300, "policy": None, "out": str(tmp_path)}
+
+
+# ---- what a local repo is ---------------------------------------------------------------------------------------
+
+def test_a_local_repo_is_a_git_work_tree_named_any_way_and_nothing_else(repo, tmp_path, monkeypatch):
+    assert jobs_mod.local_repo(repo + "/") == repo and jobs_mod.local_repo(str(tmp_path)) is None
+    assert jobs_mod.local_repo("-x") is None and jobs_mod.local_repo("https://example.com/none.git") is None
+    monkeypatch.chdir(repo)
+    assert jobs_mod.canon(".") == repo                          # "." and the full path share their results
+
+
+def test_items_name_a_path_or_a_slug_with_a_branch_and_a_url_without_one():
+    rb = jobs_mod._repo_branch
+    assert rb("/srv/x@feature/a") == ("/srv/x", "feature/a") and rb("/srv/x") == ("/srv/x", None)
+    assert rb("acme/shop@dev") == ("acme/shop", "dev")
+    assert rb("git@github.com:acme/x.git") == ("git@github.com:acme/x.git", None)
+    ok = lambda r: True  # noqa: E731
+    (spec, base), = jobs_mod.audit_targets("/srv/x@feat:main", ok)
+    assert spec == {"kind": "audit", "repo": "/srv/x", "branch": "feat"} and base["branch"] == "main"
+
+
+def test_long_paths_under_one_parent_keep_their_results_apart(tmp_path):
+    parent = "/home/someone/work/" + "a-very-long-folder-name-" * 4 + "/"
+    a, b = jobs_mod._repo_dir(parent + "service-one"), jobs_mod._repo_dir(parent + "service-two")
+    assert a != b and a.startswith("service-one-")
+    assert jobs_mod._repo_dir("acme/shop") == "acme__shop" and jobs_mod._repo_dir("_cross") == "_cross"
+
+
+def test_a_working_copy_reads_its_own_branch_and_its_working_tree(repo):
+    local, remote = _git(repo, "rev-parse", "main"), _git(repo, "rev-parse", "origin/main")
+    assert local != remote
+    assert jobs_mod.rev(repo, "main", local=True) == local and jobs_mod.rev(repo, "main") == remote
+    assert jobs_mod.default_branch(repo, local=True) == "main" and "main" in jobs_mod.branches(repo, local=True)
+    before = jobs_mod.worktree_sha(repo)
+    assert before.startswith("wt-") and jobs_mod.worktree_sha(repo) == before
+    _write(repo, "orders/extra.py", "x = 1\n")                   # untracked
+    assert jobs_mod.worktree_sha(repo) != before
+
+
+def test_a_local_job_analyzes_the_working_tree_and_never_fetches_or_resets_it(repo, tmp_path, monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("a working copy must never be synced")
+    monkeypatch.setattr(jobs_mod.dash, "ensure_repo", forbidden)
+    monkeypatch.setattr(jobs_mod.dash, "sync", forbidden)
+    status, heads = _git(repo, "status", "--porcelain"), _git(repo, "show-ref")
+    sha, data = jobs_mod.run_job(_ctx(tmp_path), {"kind": "map", "repo": repo, "branch": None})
+    assert sha.startswith("wt-")
+    routes = {e["route"] for a in data["apps"] for e in a["endpoints"]}
+    assert "orders/purge/" in routes                              # the uncommitted endpoint
+    assert _git(repo, "status", "--porcelain") == status and _git(repo, "show-ref") == heads
+    with pytest.raises(RuntimeError, match="GitHub URL"):          # a PR is never fetched into a working copy
+        jobs_mod.run_job(_ctx(tmp_path), {"kind": "review", "repo": repo, "pr": 3})
+
+
+# ---- the server ----------------------------------------------------------------------------------------------------
+
+def _local(tmp_path, stop, repo, **extra):
+    jobs = Jobs(Store(str(tmp_path / "results")), _ctx(tmp_path))
+    httpd = _start(tmp_path, jobs=jobs, repo=repo, **extra)
+    stop(httpd)
+    return httpd, jobs
+
+
+def test_the_dashboard_asks_the_job_api_and_the_old_page_still_gets_its_answer(repo, tmp_path, stop):
+    httpd, jobs = _local(tmp_path, stop, repo)
+    cfg = json.loads(_get(httpd, "/api/config")[1])
+    assert cfg["mode"] == "local" and cfg["repo"] == repo
+    code, body = _get(httpd, f"/api/map?repo={repo}", JOB)
+    v = json.loads(body)
+    assert code == 200 and v["state"] == "running" and v["job"]["kind"] == "map"
+    _settle(jobs, v["job"])
+    v = json.loads(_get(httpd, f"/api/map?repo={repo}", JOB)[1])
+    assert v["state"] == "fresh" and v["sha"].startswith("wt-")
+    old = json.loads(_get(httpd, f"/api/map?repo={repo}")[1])     # app.html's direct call, unchanged
+    assert "apps" in old and "state" not in old
+    refs = json.loads(_get(httpd, f"/api/refs?repo={repo}", JOB)[1])
+    assert refs["current"] == "main" and refs["default"] == "main"
+    assert repo in json.loads(_get(httpd, "/api/repos", JOB)[1])["cloned"]
+    assert _get(httpd, f"/api/map?repo={tmp_path}", JOB)[0] == 400                # not a git repo
+
+
+def test_a_public_demo_server_shows_demos_and_reads_nothing_else(repo, tmp_path, stop):
+    httpd, _ = _local(tmp_path, stop, repo, demo_only=True)
+    assert _get(httpd, "/api/demos")[0] == 200
+    assert _get(httpd, f"/api/map?repo={repo}", JOB)[0] == 403 and _get(httpd, f"/api/refs?repo={repo}")[0] == 403
+
+
+def test_only_this_machine_by_default_and_a_network_bind_needs_a_login(monkeypatch):
+    rule = serve.bind_rule
+    assert rule("127.0.0.1", {"app": "full"}) is None and rule("0.0.0.0", {"app": "full", "token": "t"}) is None
+    assert rule("0.0.0.0", {"app": "full"}) == "refuse" and rule("0.0.0.0", {"app": "full"}, insecure=True) is None
+    assert rule("0.0.0.0", {"app": "full", "demos": {"a": {}}}) == "demo_only"
+    assert rule("0.0.0.0", {"app": "dashboard", "demos": {"a": {}}}) == "refuse"
+    for var in ("HOST", "LENSCHECK_TOKEN", "LENSCHECK_TRUST_PROXY", "LENSCHECK_DEMO_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    assert serve.main(["--host", "0.0.0.0", "--no-open", "--repo", os.getcwd()]) == 2

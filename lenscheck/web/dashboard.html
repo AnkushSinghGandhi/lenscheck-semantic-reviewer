@@ -935,7 +935,7 @@ async function load(){
       el("p",{class:"note"},(msg||"Access denied.")+" Ask a Lenscheck admin to add your team."));
     return;
   }
-  if(r.status===404){showNoData();return}
+  if(r.status===404){toolsOnly();return}
   if(!r.ok){
     showMessage("Could not load dashboard data",el("p",{class:"note"},"HTTP "+r.status));
     return;
@@ -1612,7 +1612,7 @@ function flowMethods(m){
   const verbs=(Array.isArray(m)?m:[]).filter(v=>typeof v==="string"&&v&&!v.startsWith("<")&&!v.endsWith(".py"));
   return verbs.length?verbs.join("/")+" ":"";
 }
-function repoSlug(name){return (OK_REPOS.find(r=>r.name===name)||{}).slug||""}
+function repoSlug(name){const r=OK_REPOS.find(x=>x.name===name)||{};return (MODE==="local"?r.path:r.slug)||""}
 function traceHref(f){   // hosted: traced in place, by owner/name; local: the flow page, by path
   if(mapOn())return repoSlug(f.repo)?hashOf("flow",{repo:repoSlug(f.repo),q:f.full_route||f.route||""}):"";
   return "flow?repo="+encodeURIComponent(flowPath(f.repo))+"&q="+encodeURIComponent(f.full_route||f.route||"")+tokenSuffix();
@@ -2268,11 +2268,25 @@ function refsOf(slug){   // cached once the repo is cloned
 }
 
 /* ---------------- repo map (views/map.js) ---------------- */
-let HOSTED=false;
+let HOSTED=false, MODE="", TOOLS=false, DEFAULT_REPO="";
+const DATA_SECTIONS=["overview","prs","repos","shared","pii","alerts","settings"];   // they read dashboard.json
+async function toolsOnly(){
+  let c={};try{c=await LCJobs.request("api/config")}catch(e){}
+  if(!c.hosted){showNoData();return}
+  TOOLS=true;HOSTED=true;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";
+  const org=$("#orgName");if(org)org.textContent=MODE==="local"?"local":NAME;
+  $$(".side .hosted").forEach(n=>{n.hidden=false});
+  DATA_SECTIONS.forEach(x=>{const b=$('.nav-item[data-s="'+x+'"]');if(b)b.hidden=true});
+  $$(".side .grp").forEach(g=>{let n=g.nextElementSibling,any=false;
+    while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden)any=true;n=n.nextElementSibling}
+    g.hidden=!any});
+  $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(c=>{c.hidden=true});   // the rule table reads dashboard.json
+  const r=route();go(DATA_SECTIONS.includes(r.s)||!r.s?"impact":r.s,r.p);
+}
 const mapOn=()=>HOSTED&&can("risky");
 function mapSlug(e){   // a repo row maps that repo; a single repo's app rows map the whole repo
   const r=UNIT==="repo"?OK_REPOS.find(x=>x.name===e.id):(OK_REPOS.length===1?OK_REPOS[0]:null);
-  return r&&r.slug||"";
+  return r&&(MODE==="local"?r.path:r.slug)||"";
 }
 function mapBtn(e){   // "Map →" on a repo's row or card, only where the server can run the map
   const slug=mapSlug(e);
@@ -2342,7 +2356,7 @@ $("#ovRefresh").addEventListener("click",()=>{
 /* the Tools group only where the server can run analyses and the viewer may use them */
 function hostedNav(){
   fetch("api/config"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")).then(r=>r.json()).then(c=>{
-    HOSTED=!!c.hosted;
+    HOSTED=!!c.hosted;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
     if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
@@ -2405,24 +2419,28 @@ function go(s,p){p=p||{};
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   tip.hide();
-  if(s==="overview")requestAnimationFrame(renderOverview);
+  if(s==="overview"&&!TOOLS)requestAnimationFrame(renderOverview);
   if(s==="impact")mountView("impact",$("#impactRoot"),p);else unmountView("impact");
   if(s==="audit")mountView("audit",$("#auditRoot"),p);else unmountView("audit");
   if(s==="map")mountView("map",$("#mapRoot"),p);else unmountView("map");
   if(s==="crossrepo")mountView("crossrepo",$("#crossrepoRoot"),p);else unmountView("crossrepo");
-  if(s==="inv"&&p.rule){$("#invQ").value=invRule(p.rule);renderInv()}
+  if(s==="inv"&&p.rule&&!TOOLS){$("#invQ").value=invRule(p.rule);renderInv()}
   $("#invRoot").hidden=!(s==="inv"&&mapOn());
   if(s==="inv"&&mapOn())mountView("invariants",$("#invRoot"),p);else unmountView("invariants");
-  const tracing=s==="flow"&&mapOn()&&!!p.repo&&!!(p.q||p.journey);   // a trace replaces the catalog
+  const tracing=s==="flow"&&mapOn()&&(TOOLS||!!p.repo&&!!(p.q||p.journey));   // a trace replaces the catalog
   $("#flowRoot").hidden=!tracing;$("#flowCatalog").hidden=tracing;
   if(tracing)mountView("flow",$("#flowRoot"),p);else unmountView("flow");
-  if(s==="flow"&&p.q&&!tracing){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
+  if(s==="flow"&&p.q&&!tracing&&!TOOLS){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
 }
 $$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);window.scrollTo(0,0)}));
 window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
 /* what views in their own file (web/views/*.js) may use */
 window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
+  get mode(){return MODE},get defaultRepo(){return DEFAULT_REPO},
+  repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
+  get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
+  get branchHint(){return MODE==="local"?"working tree":"default branch"},
   repos:auRepoList,refsOf,mapOn,route};
 
 let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview")renderOverview()},150)});

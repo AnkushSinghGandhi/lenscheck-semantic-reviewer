@@ -387,8 +387,9 @@ changes, invariant alerts and the full diff. Tabs for **Repo Map**, **Cross-repo
 **Dashboard** sit along the top. Options: `--repo <path-or-url>` · `--port 8765` · `--invariants <file>` ·
 `--host` · `--no-open`.
 
-> `lenscheck serve` listens on all interfaces by default (so it can be deployed). On a shared network
-> use `--host 127.0.0.1`, or set `LENSCHECK_TOKEN`.
+> `lenscheck serve` listens on this machine only (`127.0.0.1`). To serve it on a network, pass `--host` and
+> set `LENSCHECK_TOKEN` or put it behind an SSO proxy (`LENSCHECK_TRUST_PROXY=1`); with neither it refuses, and
+> a `--demo-dir` server shows only its demos.
 
 </details>
 
