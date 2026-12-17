@@ -7,7 +7,7 @@ Local:
 
 Deployed (e.g. Render) it reads these env vars:
     PORT                 port to bind (Render sets this)                     [default 8765]
-    HOST                 interface to bind                                   [default 0.0.0.0]
+    HOST                 interface to bind; another host needs LENSCHECK_TOKEN or an SSO proxy  [default 127.0.0.1]
     LENSCHECK_TOKEN          if set, /api/* requires ?token=... (lock down public deploys)
     LENSCHECK_ALLOWED_REPOS  comma-separated substrings; only matching repos may be reviewed
     LENSCHECK_BASE_PATH      serve under a sub-path, e.g. /lenscheck (behind a reverse proxy)
