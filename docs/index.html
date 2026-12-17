@@ -210,12 +210,6 @@
   @media(max-width:900px){.setup .st{grid-template-columns:1fr;gap:12px}.setup .num{font-size:2.4rem}}
 
   /* ---- dashboard ---- */
-  .dash-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  @media(max-width:860px){.dash-grid{grid-template-columns:1fr}}
-  .dash-grid figure{margin:0}
-  .dash-grid .shot{margin-top:0;aspect-ratio:16/10}
-  .dash-grid .shot img{height:100%;object-fit:cover;object-position:top left}
-  .dash-grid figcaption{font:500 12px/1.5 var(--mono);color:var(--muted-2);margin-top:10px}
   .ticks{list-style:none;margin-top:22px}
   .ticks li{padding:11px 0 11px 26px;border-bottom:1px solid var(--line);color:var(--muted);position:relative;font-size:15.5px}
   .ticks li::before{content:"";position:absolute;left:2px;top:19px;width:9px;height:9px;background:var(--accent);border-radius:1px}
@@ -245,6 +239,7 @@
     <a href="features.html">Features</a>
     <a href="contract.html">Contract</a>
     <a href="compare.html">Compare</a>
+    <a href="tutorial.html">Tutorial</a>
     <a href="docs.html">Docs</a>
     <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
@@ -568,7 +563,7 @@
       <div class="eyebrow">Built to be trusted</div>
       <h2>It never says “safe” when it means “unknown”.</h2>
       <p class="lead">Every fact carries how sure Lenscheck is. If it couldn't trace something, it says so and points at the line to read — it never fills the gap with a guess.</p>
-      <p class="lead" style="font-size:1rem">When it names a table it is right — <b>0 invented</b> in a real-world spot check. What it can and can't see is measured and written down in <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md">COVERAGE.md</a>.</p>
+      <p class="lead" style="font-size:1rem">When it names a table it is right — <b>0 invented</b> in a real-world spot check. What it can and can't see is measured and written down in <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md">COVERAGE.md</a>, on <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md#3-open-source-apps-it-is-measured-on">24 open-source Django, Flask and FastAPI apps</a>.</p>
     </div>
     <div class="ladder">
       <div class="rung"><span class="sym" style="color:var(--w-ok)">✓</span><span class="name">VERIFIED</span><p>Traced from the route to the line. You can check it in one click.</p></div>
@@ -642,7 +637,7 @@
 <span class="tok-cmd">lenscheck</span> dashboard serve</pre></div>
     </div>
   </div>
-  <p class="cap" style="margin-top:18px">Full walkthrough with every option: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer#set-it-up-for-your-team-4-steps">README → Set it up for your team</a>.</p>
+  <p class="cap" style="margin-top:18px">Step by step, with screenshots: <a href="tutorial.html">the tutorial</a>. Every command and flag: <a href="docs.html">the docs</a>.</p>
 </div></section>
 
 <!-- ============ DASHBOARD ============ -->
@@ -662,13 +657,20 @@
         <li><b>Settings in one file</b> — monitored repos, branch rules, five roles; saving opens a pull request.</li>
         <li><b>A PR bot</b> for repos that can't run GitHub Actions, and a weekly Slack digest.</li>
       </ul>
-      <div class="hero-links"><a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Dashboard guide →</a> <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LOCAL_VS_HOSTED.md">Laptop vs team server →</a></div>
+      <div class="hero-links"><a class="btn ghost" href="tutorial.html#team">Dashboard guide →</a> <a class="btn ghost" href="tutorial.html">Laptop vs team server →</a></div>
     </div>
   </div>
-  <div class="dash-grid" style="margin-top:28px">
-    <figure><div class="shot"><img src="images/readme/dashboard-drill.png" alt="Every repo worst first, each with Open → and Map →" width="2880" height="1240" loading="lazy"></div><figcaption>Every repo, worst first</figcaption></figure>
-    <figure><div class="shot"><img src="images/readme/dashboard-shared.png" alt="Shared tables across repos and egress destinations" width="2880" height="1560" loading="lazy"></div><figcaption>Tables two services fight over</figcaption></figure>
-    <figure><div class="shot"><img src="images/readme/dashboard-inv.png" alt="Each confirmed rule by repo: held, or how many endpoints break it" width="2880" height="1120" loading="lazy"></div><figcaption>Every confirmed rule × every repo</figcaption></figure>
+  <div class="tabs">
+    <div class="tablist" role="tablist" aria-label="Dashboard pages">
+      <button role="tab" id="t-repos" aria-selected="true" aria-controls="p-repos">Repositories</button>
+      <button role="tab" id="t-shared" aria-selected="false" aria-controls="p-shared" tabindex="-1">Shared tables</button>
+      <button role="tab" id="t-pii" aria-selected="false" aria-controls="p-pii" tabindex="-1">PII inventory</button>
+      <button role="tab" id="t-rules" aria-selected="false" aria-controls="p-rules" tabindex="-1">Team rules</button>
+    </div>
+    <div role="tabpanel" id="p-repos" aria-labelledby="t-repos"><img src="images/readme/dashboard-drill.png" alt="Every repo worst first, each with its counts, Open → for its apps and Map → for every endpoint" width="2880" height="1240" loading="lazy"></div>
+    <div role="tabpanel" id="p-shared" aria-labelledby="t-shared" hidden><img src="images/readme/dashboard-shared.png" alt="Tables written or read by more than one repo, and the outside destinations data leaves through" width="2880" height="1560" loading="lazy"></div>
+    <div role="tabpanel" id="p-pii" aria-labelledby="t-pii" hidden><img src="images/readme/dashboard-pii.png" alt="Every endpoint that reads personal data, its auth and severity, and where that data goes" width="2880" height="1400" loading="lazy"></div>
+    <div role="tabpanel" id="p-rules" aria-labelledby="t-rules" hidden><img src="images/readme/dashboard-inv.png" alt="Each confirmed rule by repo: held, or how many endpoints break it" width="2880" height="1120" loading="lazy"></div>
   </div>
   <div class="figwell bezel"><img src="images/readme/diagram-team.png" alt="Running the dashboard for a team: worker and serve share one data folder; a settings file and your SSO proxy decide the rest" width="2368" height="1120" loading="lazy"></div>
 </div></section>
@@ -733,7 +735,8 @@
       </div>
       <div class="f-col"><h4>Docs</h4>
         <a href="docs.html">Documentation</a>
-        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Dashboard guide</a>
+        <a href="tutorial.html">Tutorial: laptop or team</a>
+        <a href="tutorial.html#team">Dashboard guide</a>
         <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md">Rules</a>
         <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/blog/lenscheck-complete-guide.md">Complete guide</a>
       </div>
