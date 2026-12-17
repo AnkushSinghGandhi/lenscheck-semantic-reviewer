@@ -156,6 +156,22 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
             await b.js("location.hash='impact?repo=acme/shop&base=main&head=feat'")
             await b.wait("document.querySelector('#impactRoot .verdict .big')", 180)
             assert await b.js("!!document.querySelector('#impactRoot .verdict .sev.crit')")      # the verdict's severity
+            # a change opens into its graph, its lines in the diff and where to look; the address keeps it open
+            await b.js("document.querySelector('#impactRoot tr.ip-row .xbtn').click()")
+            await b.wait("document.querySelector('#impactRoot .ip-detail svg.lc-graph')", 10)
+            assert "f=orders" in await b.js("location.hash")
+            tab = "[...document.querySelectorAll('#impactRoot .ip-detail .seg button')].find(t=>t.innerText==='%s').click()"
+            await b.js(tab % "Diff")
+            await b.wait("document.querySelector('#impactRoot .ip-detail .dline.add.hl')", 10)
+            await b.js(tab % "Where to look")
+            await b.js("document.querySelector('#impactRoot .ip-detail .mv-fact.clk').click()")
+            await b.wait("document.querySelector('#impactRoot .ip-detail .mv-snline.hl')", 60)     # its source, at head
+            assert await b.js("!!document.querySelector('#impactRoot .difffile .fbadge[data-route]')")   # files changed
+            await b.js("document.querySelector('#impactRoot tr.ip-row .xbtn').click()")                 # close it
+            assert "f=" not in await b.js("location.hash")
+            await b.js("document.querySelector('#impactRoot .fbadge[data-route]').click()")   # a file's badge opens its change
+            await b.wait("document.querySelector('#impactRoot .ip-detail')", 10)
+            assert "f=orders" in await b.js("location.hash")
             links = await b.js("Object.fromEntries([...document.querySelectorAll('#impactRoot .drill a')]"
                                ".map(a=>[a.innerText,a.getAttribute('href')]))")
             assert {"Map →", "Trace →", "Shared with →", "Rule →"} <= set(links), links
@@ -206,17 +222,23 @@ def local_site(tmp_path, monkeypatch):
            "    Order.objects.create(email=request.POST['email'])\ndef purge(request):\n    Order.objects.all().delete()\n")
     _write(work, "urls.py", "from django.urls import path\nfrom orders import views\n"
            "urlpatterns = [path('orders/', views.create), path('orders/purge/', views.purge)]\n")
+    httpd = _serve_local(tmp_path, str(work))
+    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "repo": str(work)}
+    httpd.shutdown()
+
+
+def _serve_local(tmp_path, repo, **extra):
+    """`lenscheck serve` as main() builds it: the dashboard with a local job runner."""
     (tmp_path / "dash").mkdir()
-    cfg = {"repo": str(work), "invariants": "", "token": "", "allowed": [], "base_path": "", "preload": {}, "demos": {},
+    cfg = {"repo": repo, "invariants": "", "token": "", "allowed": [], "base_path": "", "preload": {}, "demos": {},
            "demo_dir": "", "dashboard_dir": str(tmp_path / "dash"), "app": "full", "local_owner": True, "policy": None,
            "policy_default": False, "policy_http": None, "policy_ttl": 60, "pii_groups": [], "admin_groups": [],
-           "trust_proxy": False}
+           "trust_proxy": False, **extra}
     ctx = {"local": True, "clone_dir": None, "allowed_orgs": [], "timeout": 300, "policy": None, "out": str(tmp_path)}
     cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(str(tmp_path / "results")), ctx)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(cfg))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "repo": str(work)}
-    httpd.shutdown()
+    return httpd
 
 
 def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, chrome):
@@ -239,6 +261,54 @@ def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, 
             await b.wait("(document.querySelector('#flowRoot [role=status]')||{innerText:''}).innerText.includes('entrypoint')", 20)
             await b.js("location.hash='inv'")
             await b.wait("document.querySelector('#invRoot [role=status]')", 20)
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())
+
+
+DEMO = {"title": "Add a purge endpoint", "base": "1111111", "head": "2222222", "shortstat": "1 file changed",
+        "verdict": {"sev": "🔴", "headline": "🔴 Anyone can delete every order", "counts": {"🔴": 1}},
+        "changes": [{"sev": "🔴", "kind": "NEW ENDPOINT", "route": "orders/purge/", "why": "open, deletes orders",
+                     "auth": "open", "tables": ["orders"], "unknowns": ["pii ?: reads Order"],
+                     "investigate": [{"where": "orders/views.py:4", "fact": "handler purge (GET)"}],
+                     "graph": {"nodes": [{"id": "r", "label": "orders/purge/", "type": "route", "state": "added"},
+                                         {"id": "h", "label": "purge", "type": "handler", "loc": "orders/views.py:4",
+                                          "state": "added"}],
+                               "edges": [{"from": "r", "to": "h", "kind": "handled by", "state": "added"}]}}],
+        "raw_diff": "diff --git a/orders/views.py b/orders/views.py\n--- a/orders/views.py\n+++ b/orders/views.py\n"
+                    "@@ -3,0 +4,2 @@\n+def purge(request):\n+    Order.objects.all().delete()\n"}
+
+
+@pytest.fixture
+def demo_site(tmp_path):
+    """A public demo server (no login, reachable from the network): one pre-baked review, nothing else to read."""
+    d = tmp_path / "demos"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps([{"id": "purge", "title": "An open purge", "file": "purge.json"}]))
+    (d / "purge.json").write_text(json.dumps(DEMO))
+    httpd = _serve_local(tmp_path, str(tmp_path), demos=serve._load_demos(str(d)), demo_dir=str(d), demo_only=True)
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+
+
+def test_a_public_demo_server_opens_on_its_example_in_the_same_report(demo_site, chrome):
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(demo_site + "/dashboard")
+            await b.wait("document.querySelector('#impactRoot .verdict .big')", 20)
+            shown = await b.js("[...document.querySelectorAll('.side .nav-item[data-s]')].filter(n=>!n.hidden).map(n=>n.dataset.s)")
+            assert shown == ["impact"] and "demo=purge" in await b.js("location.hash"), shown
+            await b.js("document.querySelector('#impactRoot tr.ip-row .xbtn').click()")
+            await b.wait("document.querySelector('#impactRoot .ip-detail svg.lc-graph')", 10)
+            await b.js("document.querySelector('#impactRoot .ip-detail svg g[data-loc]')"
+                       ".dispatchEvent(new MouseEvent('click',{bubbles:true}))")
+            await b.wait("(document.querySelector('#impactRoot .mv-snhead')||{innerText:''}).innerText.includes('no source')", 10)
+            await b.js("[...document.querySelectorAll('#impactRoot .ip-detail .seg button')].find(t=>t.innerText==='Where to look').click()")
+            where = await b.js("document.querySelector('#impactRoot .ip-detail').innerText")
+            assert "unresolved: pii ?: reads Order" in where and "[object" not in where, where
             assert b.errors == [], b.errors
 
     asyncio.run(run())

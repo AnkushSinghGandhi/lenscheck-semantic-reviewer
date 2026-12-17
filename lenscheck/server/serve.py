@@ -577,7 +577,7 @@ def make_handler(cfg):
                 if path in ("/", "", "/index.html"):
                     return self._redirect((bp or "") + "/dashboard")
                 allowed = {"/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js", "/graph.js", "/flow.js",
-                           "/healthz", "/api/dashboard", "/api/config", "/api/flow",
+                           "/diffview.js", "/healthz", "/api/dashboard", "/api/config", "/api/flow",
                            "/api/flow/candidates", "/api/policy"}
                 if cfg.get("jobs"):                      # the analysis tools, behind the engineer role below
                     allowed |= {"/app", "/app.html", "/map", "/map.html", "/crossrepo", "/crossrepo.html",
@@ -615,7 +615,7 @@ def make_handler(cfg):
                 if path in VIEW_FILES:
                     return self._send(200, open(os.path.join(HERE, "web", path.lstrip("/")), "rb").read(),
                                       "application/javascript; charset=utf-8")
-                if path in ("/glossary.js", "/graph.js", "/flow.js"):   # shared page scripts
+                if path in ("/glossary.js", "/graph.js", "/flow.js", "/diffview.js"):   # shared page scripts
                     return self._send(200, open(os.path.join(HERE, "web", path[1:]), "rb").read(),
                                       "application/javascript; charset=utf-8")
                 if path == "/healthz":
@@ -648,6 +648,8 @@ def make_handler(cfg):
 
                 # a public demo server (no login, not on this machine) only shows its demos
                 if cfg.get("demo_only") and path.startswith("/api/") and path != "/api/config":
+                    if path == "/api/dashboard":        # no data here: the dashboard opens on the examples
+                        return self._json(404, {"error": "not found"})
                     return self._json(403, {"error": "this server only shows demos"})
                 # the job API: hosted always; local for the dashboard (the old local pages still use the direct
                 # endpoints under the same paths until they are retired)
@@ -742,7 +744,9 @@ def make_handler(cfg):
                 if path == "/api/config":
                     out = {"repo": cfg["repo"], "invariants": cfg["invariants"], "locked": bool(cfg["allowed"]),
                            "has_demos": bool(cfg["demos"]), "hosted": bool(cfg.get("jobs")), "mode": cfg.get("mode"),
-                           "preload": cfg["preload"]}
+                           "preload": cfg["preload"], "demo_only": bool(cfg.get("demo_only"))}
+                    if cfg.get("demo_only"):            # a public server: no paths of this machine
+                        out.update(repo="", invariants="")
                     if cfg.get("mode") == "hosted" and "risky" in self._who()["caps"]:   # the Overview's Refresh state
                         out["dashboard_job"] = cfg["jobs"].current({"kind": "dashboard"})
                     return self._json(200, out)

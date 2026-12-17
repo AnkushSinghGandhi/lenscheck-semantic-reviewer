@@ -117,8 +117,18 @@ def test_the_dashboard_asks_the_job_api_and_the_old_page_still_gets_its_answer(r
 
 
 def test_a_public_demo_server_shows_demos_and_reads_nothing_else(repo, tmp_path, stop):
-    httpd, _ = _local(tmp_path, stop, repo, demo_only=True)
-    assert _get(httpd, "/api/demos")[0] == 200
+    d = tmp_path / "demos"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps([{"id": "purge", "title": "An open purge", "file": "purge.json"}]))
+    (d / "purge.json").write_text(json.dumps({"title": "An open purge", "changes": []}))
+    httpd, _ = _local(tmp_path, stop, repo, demo_only=True, demos=serve._load_demos(str(d)), demo_dir=str(d),
+                      data={"schema": 1, "repos": []})
+    assert json.loads(_get(httpd, "/api/demos")[1])["demos"][0]["id"] == "purge"
+    assert json.loads(_get(httpd, "/api/review?demo=purge", JOB)[1])["title"] == "An open purge"
+    cfg = json.loads(_get(httpd, "/api/config")[1])
+    assert cfg["demo_only"] and repo not in json.dumps(cfg)                    # no path of this machine
+    assert _get(httpd, "/api/dashboard")[0] == 404                             # the page opens on the examples
+    assert _get(httpd, "/diffview.js")[0] == 200
     assert _get(httpd, f"/api/map?repo={repo}", JOB)[0] == 403 and _get(httpd, f"/api/refs?repo={repo}")[0] == 403
 
 
