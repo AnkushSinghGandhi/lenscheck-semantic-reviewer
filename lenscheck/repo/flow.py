@@ -1014,7 +1014,8 @@ def page_data(flow, screens=(), explain=False, model=None, refresh=False):
     if narrative is None:
         narrative = narrate.fallback(flow, phases, step_phase, timeline)
 
-    return {"flow": flow, "story": phases, "step_phase": step_phase,
+    # local paths only served to read the snippets above: a shared page or a server's answer carries none
+    return {"flow": {k: v for k, v in flow.items() if k not in ("repo", "repo_paths")}, "story": phases, "step_phase": step_phase,
             "timeline": timeline, "sources": sources, "narrative": narrative, "narrative_meta": meta}
 
 

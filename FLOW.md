@@ -89,7 +89,7 @@ lenscheck flow ./svc /push --crossrepo ../other --html flow.html --screen s3=sho
   by default.
 - **Steps** — the full step tree per phase, collapsible, with markers, guard lines, `(see sN)` links
   and `✂ not followed` badges. Search filters by text, table or file; click a step for its source
-  snippet (with a `vscode://` link when the repo path is known).
+  snippet.
 
 `--screen [STEP=]PATH` attaches a screenshot (png / jpg / jpeg / gif / webp, ≤ 5 MB) to a step's
 card, or to the first phase when no step is given; it is embedded as a data URI. Bad files are
