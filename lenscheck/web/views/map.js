@@ -41,7 +41,8 @@
     box.textContent = "";
     const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                autocomplete: "off", value: S.p.repo || "" });
-    const branch = el("input", { class: "inp", list: "mvRefs", placeholder: L.branchHint, "aria-label": "Branch",
+    const branch = el("input", { class: "inp", list: "mvRefs", "aria-label": "Branch",   // which branch an empty field reads
+                                 placeholder: L.mode !== "local" && S.refs && S.refs.default ? "default branch: " + S.refs.default : L.branchHint,
                                  autocomplete: "off", value: S.p.branch || "" });
     const refs = el("datalist", { id: "mvRefs" }, ((S.refs && S.refs.branches) || []).map(b => el("option", { value: b })));
     const go = () => {
@@ -214,7 +215,7 @@
   /* ---- mount / unmount ---- */
   function mount(host, p) {
     unmount();
-    S = { p: { repo: p.repo || (L.mode === "local" ? L.defaultRepo : ""), branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
+    S = { p: { repo: p.repo || L.defaultRepo, branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
           stop: null, data: null, shown: null, refs: null };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository and branch" });
@@ -222,7 +223,8 @@
     S.body = el("div");
     host.append(S.pick, S.status, S.body);
     LCGraph.onNode = (loc, node) => source(loc, node);
-    L.repos();
+    const mine = S;
+    L.repos().then(() => { if (S === mine && !S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); show(); } });
     drawPicker(); loadRefs(); show();
   }
   function unmount() { stop(); S = null; }

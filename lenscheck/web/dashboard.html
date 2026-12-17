@@ -2297,6 +2297,13 @@ function auRepoList(){
     return REPOS;
   }).catch(()=>REPOS);
 }
+/* the repo a view opens on when its link names none: this server's own (local), else the one picked in the top
+   bar, else the only one there is (a single-repo dashboard) */
+function defaultRepo(){
+  if(MODE==="local")return DEFAULT_REPO;
+  if(OK_REPOS.length===1&&OK_REPOS[0].slug)return OK_REPOS[0].slug;
+  return REPOS.length===1?REPOS[0]:"";
+}
 function refsOf(slug){   // cached once the repo is cloned
   if(REFS[slug]&&REFS[slug].cloned)return Promise.resolve(REFS[slug]);
   return LCJobs.request("api/refs?repo="+encodeURIComponent(slug)).then(d=>{REFS[slug]=d;return d})
@@ -2477,7 +2484,7 @@ window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
 /* what views in their own file (web/views/*.js) may use */
 window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
-  get mode(){return MODE},get defaultRepo(){return DEFAULT_REPO},get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
+  get mode(){return MODE},get defaultRepo(){return defaultRepo()},get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},

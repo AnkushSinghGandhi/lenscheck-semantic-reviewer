@@ -112,7 +112,7 @@
 
   function mount(host, p) {
     unmount();
-    S = { repo: p.repo || (L.mode === "local" ? L.defaultRepo : ""), rule: p.rule || "", stop: null, blames: {}, shown: null, confirm: { ok: false, note: "" } };
+    S = { repo: p.repo || L.defaultRepo, rule: p.rule || "", stop: null, blames: {}, shown: null, confirm: { ok: false, note: "" } };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
@@ -122,7 +122,7 @@
         (L.mode === "local" ? "added to this server's rules file" : "a pull request on .lenscheck/invariants.json") +
         "); today's breaks stay as known exceptions, so only new ones fire."),
       S.pick, S.status, S.body);
-    L.repos().then(list => { if (S && !S.repo && list.length === 1) { S.repo = list[0]; } if (S) show(); });
+    L.repos().then(() => { if (S && !S.repo) S.repo = L.defaultRepo; if (S) show(); });
   }
   function unmount() { stop(); S = null; }
 
