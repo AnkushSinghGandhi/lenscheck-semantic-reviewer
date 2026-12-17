@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 
 from lenscheck.repo.map import SEV_ORDER
 from lenscheck.review import diff
-from lenscheck.review.diff import CRIT, HIGH
+from lenscheck.review.diff import CRIT, HIGH, MED, LOW
 from lenscheck.rules import policy as policy_mod
 from lenscheck.server import dashboard as dash
 
@@ -30,6 +30,7 @@ RETRY_AFTER = 60        # seconds before a failed analysis is tried again withou
 FORCE_EVERY = 60        # seconds between two forced refreshes of one result by one person
 DASHBOARD_EVERY = 300   # seconds between two Overview refreshes, whoever presses it (minutes of CPU each)
 PR_REF = "refs/lenscheck/pr/{}"
+TREND_KEEP = 90         # per-commit points kept in an audit's history, for its trend line
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
 
@@ -296,8 +297,18 @@ def _run_review(ctx, spec, path):
 
 def _save(store, spec, sha, data, began):
     kind, repo, name = target(spec)
-    store.put(kind, repo, name, {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(),
-                                 "took_s": round(time.time() - began, 1), "data": data})
+    rec = {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(), "took_s": round(time.time() - began, 1),
+           "data": data}
+    if kind == "audit":                         # one point per commit, so a branch's risk has a trend line
+        prev = store.get(kind, repo, name) or {}
+        counts = {}
+        for r in (data or {}).get("rows") or []:
+            counts[r["sev"]] = counts.get(r["sev"], 0) + 1
+        hist = [p for p in prev.get("history") or [] if p.get("sha") != sha]
+        hist.append({"sha": sha, "at": rec["computed_at"], "crit": counts.get(CRIT, 0), "high": counts.get(HIGH, 0),
+                     "med": counts.get(MED, 0)})
+        rec["history"] = hist[-TREND_KEEP:]
+    store.put(kind, repo, name, rec)
 
 
 def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
@@ -438,6 +449,7 @@ class Jobs:
         else:
             state = "fresh" if fresh else "stale"
         return {"state": state, "data": rec["data"] if rec else None, "sha": rec["sha"] if rec else None,
+                "history": rec.get("history") if rec else None,
                 "latest_sha": sha, "computed_at": rec.get("computed_at") if rec else None,
                 "took_s": rec.get("took_s") if rec else None, "job": self._view(job),
                 "error": job["error"] if job and job["state"] == "failed" else None}
@@ -557,13 +569,58 @@ def job_specs(kind, params, slug_ok):
     return [{"kind": kind, "repo": repo_of(params.get("repo")), "branch": _ref(params.get("branch"), "branch")}]
 
 
+def audit_targets(value, slug_ok):
+    """[(audit spec, base audit spec or None)] from `owner/name[@branch][:base]` items. The base is the branch
+    the NEW badges compare with (git refs never contain ":"), itself just another saved audit."""
+    items = _items(value)
+    if len(items) > MAX_TARGETS:
+        raise ValueError(f"at most {MAX_TARGETS} targets")
+    out = []
+    for item in items:
+        main, _, base = item.partition(":")
+        spec = job_specs("audit", {"targets": main}, slug_ok)[0]
+        out.append((spec, {"kind": "audit", "repo": spec["repo"], "branch": _ref(base, "base")} if base else None))
+    return out
+
+
+def audit_rows(repo, branch, sha, data):
+    """One saved audit as flat rows: every endpoint and team-rule break. A result saved before rows existed
+    (a map of apps) still reads, as its critical and high endpoints."""
+    data = data or {}
+    if "rows" not in data:
+        return flatten_audit(repo, branch, sha, data)
+    return [dict(r, repo=repo, branch=branch, sha=sha) for r in data["rows"]]
+
+
+def row_key(r):
+    """What makes a finding the same one on two branches (for NEW): where, how bad, which rule."""
+    return r["route"], r["sev"], r.get("rule") or ""
+
+
+def mark_shared(rows, cross):
+    """Mark each row whose endpoint writes a table another of these repos reads or writes (from a cross-repo
+    result of the same repos). Repos are matched by name: the cross-repo graph names them by folder."""
+    index = {}
+    for t in (cross or {}).get("shared_tables") or []:
+        for rn, a in t["by_repo"].items():
+            others = [{"repo": o.split("@")[0], "how": "writes" if b.get("written_by") else "reads", "table": t["table"]}
+                      for o, b in t["by_repo"].items() if o != rn]
+            for e in a.get("written_by") or []:
+                index.setdefault((rn.split("@")[0], e["route"]), []).extend(others)
+    for r in rows:
+        hit = index.get((r["repo"].split("/")[-1], r["route"]))
+        if hit:
+            r["shared_with"] = hit
+
+
 def flatten_audit(repo, branch, sha, data):
     """The critical and high endpoints of one saved audit, one flat row each (the call graphs stay behind)."""
     rows = []
     for app in (data or {}).get("apps") or []:
         for r in app["endpoints"]:
             if r["sev"] in (CRIT, HIGH):
-                rows.append({"repo": repo, "branch": branch, "sha": sha, "app": app["app"], "route": r["route"],
+                rows.append({"kind": "endpoint", "repo": repo, "branch": branch, "sha": sha, "app": app["app"],
+                             "route": r["route"],
                              "handler": r["handler"], "auth": r["auth"], "sev": r["sev"], "why": r["why"],
-                             "loc": r["loc"], "kind": r["kind"], "methods": r["methods"], "tags": r["tags"]})
+                             "loc": r["loc"], "entry": r["kind"], "methods": r["methods"], "tags": r["tags"]})
     return sorted(rows, key=lambda r: (SEV_ORDER[r["sev"]], r["repo"], r["route"]))

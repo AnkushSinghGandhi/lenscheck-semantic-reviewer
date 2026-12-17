@@ -234,24 +234,9 @@ def make_handler(cfg):
                             "computed_at": None, "took_s": None, "job": None}
 
             if path == "/api/audit":
-                specs = specs_for("audit", {"targets": g("targets"), "repo": g("repo"), "branch": g("branch")})
-                if specs is None:
-                    return True
-                targets, findings = [], []
-                for spec in specs:
-                    v = view(spec)
-                    targets.append({"repo": spec["repo"], "branch": spec["branch"],
-                                    **{k: v.get(k) for k in ("state", "sha", "latest_sha", "computed_at",
-                                                             "took_s", "job", "error")}})
-                    findings += jobs_mod.flatten_audit(spec["repo"], spec["branch"], v.get("sha"), v.get("data"))
-                findings.sort(key=lambda r: (map_repo.SEV_ORDER[r["sev"]], r["repo"], r["route"]))
-                totals = {}
-                for r in findings:
-                    totals[r["sev"]] = totals.get(r["sev"], 0) + 1
-                self._json(200, {"targets": targets, "findings": findings, "totals": totals})
+                self._audit(g, view)
             elif path == "/api/map":
-                kind = "audit" if g("risky") == "1" else "map"
-                specs = specs_for(kind, {"repo": g("repo"), "branch": g("branch") or g("ref")})
+                specs = specs_for("map", {"repo": g("repo"), "branch": g("branch") or g("ref")})
                 if specs is None:
                     return True
                 v = view(specs[0])
@@ -313,6 +298,60 @@ def make_handler(cfg):
             else:
                 return False
             return True
+
+        def _audit(self, g, view):
+            """What is risky on these branches now: every saved audit's rows, with accepted findings applied from
+            the settings at read time (accepting needs no recompute), NEW against an optional base branch, and
+            "shared with" from a cross-repo result of the same repos. Low rows are counted, not listed."""
+            from lenscheck.server import dashboard as dash
+            one = g("repo") and g("repo") + ("@" + g("branch") if g("branch") else "")
+            try:
+                pairs = jobs_mod.audit_targets(g("targets") or one, self._slug_ok)
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            pol, pol_error = None, None
+            if cfg.get("policy") and not _default_missing(cfg):
+                try:
+                    pol, _ = policy_mod.load(cfg["policy"], http=cfg.get("policy_http"))
+                except Exception as e:                # unreadable settings accept nothing, and say so
+                    pol_error = str(e)
+            targets, rows = [], []
+            for spec, base in pairs:
+                v = view(spec)
+                mine = jobs_mod.audit_rows(spec["repo"], spec["branch"], v.get("sha"), v.get("data"))
+                t = {"repo": spec["repo"], "branch": spec["branch"], "history": v.get("history"),
+                     **{k: v.get(k) for k in ("state", "sha", "latest_sha", "computed_at", "took_s", "job", "error")}}
+                if base:
+                    bv = view(base)
+                    t["base"] = {"branch": base["branch"], "state": bv["state"], "sha": bv.get("sha"),
+                                 "error": bv.get("error")}
+                    if bv.get("data") is not None:
+                        seen = {jobs_mod.row_key(r) for r in jobs_mod.audit_rows(base["repo"], base["branch"],
+                                                                                 bv.get("sha"), bv["data"])}
+                        for r in mine:
+                            r["new"] = jobs_mod.row_key(r) not in seen
+                acc = policy_mod.accepted_for(pol, spec["repo"]) if pol else {}
+                for r in mine:
+                    e = acc.get((r.get("rule") or dash._accepted_rule(r), r["route"]))
+                    if e:
+                        r["accepted"] = {k: e.get(k) for k in ("reason", "by", "at", "until")}
+                targets.append(t)
+                rows += mine
+            cross = None
+            if g("cross") == "1" and len(pairs) >= 2:
+                spec = jobs_mod.job_specs("crossrepo", {"repos": [s["repo"] + ("@" + s["branch"] if s["branch"] else "")
+                                                                  for s, _ in pairs]}, self._slug_ok)[0]
+                cv = view(spec)
+                jobs_mod.mark_shared(rows, cv.get("data"))
+                cross = {k: cv.get(k) for k in ("state", "sha", "computed_at", "error", "job")}
+            totals = {}
+            for r in rows:
+                if not r.get("accepted"):
+                    totals[r["sev"]] = totals.get(r["sev"], 0) + 1
+            rows = [r for r in rows if r["sev"] != map_repo.LOW]
+            rows.sort(key=lambda r: (map_repo.SEV_ORDER[r["sev"]], bool(r.get("accepted")), r["repo"], r["route"]))
+            self._json(200, {"targets": targets, "findings": rows, "totals": totals, "cross": cross,
+                             "policy_error": pol_error})
 
         def _confirm_state(self, who):
             """(may this person confirm a rule here, and if not, why) — Confirm opens a PR in the repo."""

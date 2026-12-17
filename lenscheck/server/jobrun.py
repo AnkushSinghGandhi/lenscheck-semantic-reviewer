@@ -14,9 +14,11 @@ BLAME_SNAPSHOTS = 8
 
 def run(work):
     kind = work["kind"]
-    if kind in ("map", "audit"):
+    if kind == "audit":
+        return _audit(work)
+    if kind == "map":
         from lenscheck.repo import map as map_repo
-        data = map_repo.build_map(work["path"], risky=(kind == "audit"), ref=work["sha"])
+        data = map_repo.build_map(work["path"], ref=work["sha"])
         data.update(repo=work["repo"], ref=work.get("branch"), sha=work["sha"])
         return data
     if kind == "review":
@@ -72,6 +74,45 @@ def run(work):
         data["graph"] = {"nodes": graph["nodes"], "edges": graph["edges"]}
         return data
     raise ValueError(f"unknown job kind {kind!r}")
+
+
+RULE_ROWS = ("auth-before-write", "pii-egress-authed")     # + auth-group:*, the rules an endpoint can break
+
+
+def _audit(work):
+    """One commit as flat rows, no graphs: every endpoint at the engine's severity, and every break of the repo's
+    confirmed team rules (at the rule's severity), from a single analysis."""
+    from lenscheck.engine import analyze_repo
+    from lenscheck.gitutil import export
+    from lenscheck.repo import map as map_repo
+    from lenscheck.rules import enforce
+    with tempfile.TemporaryDirectory(prefix="lc_audit_") as snap:
+        export(work["path"], work["sha"], snap)
+        eps = analyze_repo(snap)
+        m = map_repo.build_map(snap, eps=eps)
+    rows, app_of = [], {}
+    for a in m["apps"]:
+        for r in a["endpoints"]:
+            app_of.setdefault(r["route"], a["app"])
+            rows.append({"kind": "endpoint", "app": a["app"],
+                         "tables": sorted({n["label"] for n in r["graph"]["nodes"] if n["type"] == "table"}),
+                         **{k: r[k] for k in ("route", "handler", "auth", "sev", "why", "loc", "methods", "tags")},
+                         "entry": r["kind"]})
+    try:
+        corpus = json.loads(_rules_text(work["path"], work["sha"]) or "[]")
+    except ValueError:
+        corpus = []
+    for inv in corpus if isinstance(corpus, list) else []:
+        rid = (inv.get("id") or "") if isinstance(inv, dict) else ""
+        if not rid or not inv.get("confirmed") or not (rid in RULE_ROWS or rid.startswith("auth-group:")):
+            continue
+        known = {e.get("route") for e in inv.get("baseline_exceptions") or [] if isinstance(e, dict)}
+        title = enforce.plain_rule({"id": rid, "stmt": inv.get("statement", "")})[0]
+        for route, why, loc in enforce._violators(rid, eps):
+            rows.append({"kind": "rule", "rule": rid, "app": app_of.get(route, ""), "route": route, "sev":
+                         enforce.SEV.get(inv.get("severity"), enforce.MED), "why": f"{title}: {why}" if why else title,
+                         "loc": loc, "known": route in known, "tables": [], "tags": []})
+    return {"rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus)}
 
 
 def _flow(work):
