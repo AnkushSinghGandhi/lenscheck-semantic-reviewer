@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 
+DISCOVER_SNAPSHOTS = 6      # commits of history sampled to find the rules a repo already follows
+BLAME_SNAPSHOTS = 8
+
 
 def run(work):
     kind = work["kind"]
@@ -43,6 +46,25 @@ def run(work):
     if kind == "dashboard":
         from lenscheck.server import dashboard
         return dashboard.refresh_monitored(work["policy"], work["clone_dir"], work["out"])
+    if kind == "invariants":
+        from lenscheck.rules import invariants
+        _, cands = invariants.discover(work["path"], DISCOVER_SNAPSHOTS)
+        try:
+            current = json.loads(_rules_text(work["path"], work["sha"]) or "null")
+        except ValueError:
+            current = None
+        confirmed = [c.get("id") for c in current if isinstance(c, dict) and c.get("confirmed")] \
+            if isinstance(current, list) else []
+        return {"candidates": invariants.corpus(cands), "confirmed_ids": confirmed,
+                "rules_file": isinstance(current, list)}
+    if kind == "flow":
+        return _flow(work)
+    if kind == "blame":
+        from lenscheck.rules import invariants
+        res = invariants.blame_invariant(work["path"], work["id"], route=work.get("route"), n=BLAME_SNAPSHOTS,
+                                         exact=True)
+        return {"id": work["id"], "route": work.get("route"), "result": res,
+                "text": invariants.render_blame(res, work["id"], work.get("route"))}
     if kind == "crossrepo":
         from lenscheck.repo import crossrepo, xrepo_graph
         data = crossrepo.build(work["repos"], writes_only=bool(work.get("writes_only")))
@@ -50,6 +72,26 @@ def run(work):
         data["graph"] = {"nodes": graph["nodes"], "edges": graph["edges"]}
         return data
     raise ValueError(f"unknown job kind {kind!r}")
+
+
+def _flow(work):
+    """One entrypoint or saved journey, traced on a clean export of the commit (never the clone's working tree),
+    under the repo's own name. Several matching entrypoints come back as choices, not as a failure."""
+    from lenscheck.gitutil import export
+    from lenscheck.repo import flow
+    with tempfile.TemporaryDirectory(prefix="lc_flow_") as tmp:
+        root = os.path.join(tmp, work["repo"].split("/")[1])     # the name the page shows
+        os.makedirs(root)
+        export(work["path"], work["sha"], root)
+        try:
+            if work.get("journey"):
+                spec = flow.load_journey(os.path.join(root, ".lenscheck", "journeys", work["journey"]))
+                f = flow.build_journey(root, spec)
+            else:
+                f = flow.build_flow(root, work["q"], pick=work.get("pick"))
+        except flow.Ambiguous as e:
+            return {"ambiguous": True, "ranked": e.ranked}
+        return flow.page_data(f)
 
 
 def _ends(refs):

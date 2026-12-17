@@ -269,6 +269,18 @@ def make_handler(cfg):
                 if specs is None:
                     return True
                 self._json(200, view(specs[0]))
+            elif path == "/api/invariants":            # the rules a repo already follows, saved + Refresh
+                specs = specs_for("invariants", {"repo": g("repo")})
+                if specs is None:
+                    return True
+                v = view(specs[0])
+                v["can_confirm"], v["confirm_note"] = self._confirm_state(who)
+                self._json(200, v)
+            elif path == "/api/blame":
+                specs = specs_for("blame", {"repo": g("repo"), "id": g("id"), "route": g("route")})
+                if specs is None:
+                    return True
+                self._json(200, view(specs[0]))
             elif path.startswith("/api/jobs/"):
                 job = jobs.get_job(path[len("/api/jobs/"):])
                 self._json(200 if job else 404, job or {"error": "unknown job"})
@@ -278,7 +290,7 @@ def make_handler(cfg):
                                 for r in os.listdir(os.path.join(cfg["clone_dir"], o))
                                 if dash.is_cloned(cfg["clone_dir"], f"{o}/{r}") and self._slug_ok(f"{o}/{r}"))
                 self._json(200, {"cloned": cloned, "allowed_orgs": cfg.get("allowed_orgs") or []})
-            elif path in ("/api/refs", "/api/prs", "/api/source", "/api/invariants", "/api/blame"):
+            elif path in ("/api/refs", "/api/prs", "/api/source"):
                 repo = g("repo")
                 if not self._slug_ok(repo):
                     return self._json(403, {"error": "repo not available here"}) or True
@@ -293,26 +305,82 @@ def make_handler(cfg):
                     self._json(404, {"error": "repo not cloned yet — add it first"})
                 elif path == "/api/prs":
                     self._json(200, {"repo": repo, "prs": diff_pr.list_merges(clone, int(g("n", "30")))})
-                elif path == "/api/source":
+                else:
                     if not g("path"):
                         return self._json(400, {"error": "no path given"}) or True
                     self._json(200, source_snippet(clone, g("ref") or "HEAD", g("path"), int(g("line", "1")),
                                                    int(g("ctx", "6"))))
-                elif path == "/api/invariants":
-                    cands = _discovered(clone, int(g("snapshots", "6")))
-                    self._json(200, {"repo": repo, "candidates": cands, "corpus": None, "can_confirm": False,
-                                     "confirmed_ids": [c["id"] for c in _read_corpus(cfg["invariants"])
-                                                       if c.get("confirmed")]})
-                else:
-                    if not g("id"):
-                        return self._json(400, {"error": "no invariant id (?id=…)"}) or True
-                    result = inv_mod.blame_invariant(clone, g("id"), route=g("route"),
-                                                     n=int(g("snapshots", "8")), exact=g("exact") == "1")
-                    self._json(200, {"repo": repo, "id": g("id"), "result": result,
-                                     "text": inv_mod.render_blame(result, g("id"), g("route"))})
             else:
                 return False
             return True
+
+        def _confirm_state(self, who):
+            """(may this person confirm a rule here, and if not, why) — Confirm opens a PR in the repo."""
+            if "propose_rules" not in who["caps"]:
+                return False, "Confirming a rule needs the lead or admin role."
+            if not (cfg.get("repo_http") or os.environ.get("LENSCHECK_REPO_WRITE_TOKEN")):
+                return False, ("Confirm opens a pull request in the repo: set LENSCHECK_REPO_WRITE_TOKEN "
+                               "(contents + pull requests) where the dashboard runs.")
+            return True, ""
+
+        def _confirm_hosted(self, raw):
+            """Confirm a discovered rule: a pull request in that repo adding it to .lenscheck/invariants.json.
+            The candidate comes from the saved discovery, never from the request body."""
+            import base64
+            import functools
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(415, {"error": "send application/json"})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            who = self._who()
+            ok, why = self._confirm_state(who)
+            if not ok:
+                return self._json(403 if "propose_rules" not in who["caps"] else 400, {"error": why})
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "send a JSON object"})
+            repo, rule = (body or {}).get("repo"), (body or {}).get("id")
+            clone = self._clone_of(repo) if isinstance(repo, str) else None
+            if not clone:
+                return self._json(403, {"error": "repo not available here"})
+            rec = cfg["jobs"].store.get(*jobs_mod.target({"kind": "invariants", "repo": repo}))
+            cand = next((c for c in ((rec or {}).get("data") or {}).get("candidates") or [] if c.get("id") == rule), None)
+            if cand is None:
+                return self._json(404, {"error": f"no discovered rule {rule!r} — discover the repo's rules first"})
+            editor = who["email"] or who["user"] or "someone"
+            http = cfg.get("repo_http") or functools.partial(policy_mod.github_http,
+                                                              token=os.environ["LENSCHECK_REPO_WRITE_TOKEN"])
+            ref = jobs_mod.default_branch(clone) or "main"
+            path = ".lenscheck/invariants.json"
+            try:
+                status, resp = http("GET", f"{policy_mod.API}repos/{repo}/contents/{path}?ref={ref}")
+                if status == 404:
+                    existing, file_sha = [], None
+                elif 200 <= status < 300:
+                    existing = json.loads(base64.b64decode(resp.get("content") or "").decode("utf-8") or "[]")
+                    file_sha = resp.get("sha")
+                else:
+                    return self._json(502, {"error": f"GitHub {status} reading {path}: {resp.get('message', '')}"})
+                if not isinstance(existing, list):
+                    return self._json(409, {"error": f"{path} is not a list of rules — fix it by hand first"})
+                if any(isinstance(c, dict) and c.get("id") == rule and c.get("confirmed") for c in existing):
+                    return self._json(409, {"error": "that rule is already confirmed"})
+                merged = inv_mod.merge_corpus(existing, [inv_mod.confirm_candidate(cand, owner=editor)])
+                res = policy_mod.open_file_pr(
+                    http, repo, path, ref, json.dumps(merged, indent=2, ensure_ascii=False) + "\n",
+                    f"Lenscheck: confirm the rule {rule}",
+                    f"Confirmed from the Lenscheck dashboard by {editor}: {cand.get('statement', '')}\n\n"
+                    "Merge to enforce it on every review. Endpoints that break it today are kept as known "
+                    "exceptions, so only new breaks fire.", file_sha=file_sha, branch_prefix="lenscheck-rules/",
+                    what="rules")
+            except (ValueError, UnicodeDecodeError) as e:
+                return self._json(409, {"error": f"{path} is not valid JSON: {e}"})
+            except policy_mod.PolicyError as e:
+                return self._json(502, {"error": str(e)})
+            print(json.dumps({"audit": "confirm_rule", "repo": repo, "rule": rule, "by": editor, "pr": res.get("pr"),
+                              "at": datetime.now(timezone.utc).isoformat()}), flush=True)
+            return self._json(200, res)
 
         def _post_jobs(self, raw):
             """Refresh: queue the job(s) that recompute a saved result (fetching the newest commits first)."""
@@ -339,6 +407,32 @@ def make_handler(cfg):
                     job, why = None, str(e)
                 out.append({"repo": spec.get("repo"), "branch": spec.get("branch"), "job": job, "note": why})
             return self._json(202, {"jobs": out})
+
+        def _flow_hosted(self, path, g):
+            """Hosted Flow: a repo is owner/name only, never a server path, and is traced at a commit by a
+            background job (saved, then refreshed on demand), like every other analysis here."""
+            from lenscheck.repo import flow as flow_mod
+            repo = g("repo")
+            if not isinstance(repo, str) or not self._slug_ok(repo):
+                return self._json(400, {"error": "flow needs a repo as owner/name"})
+            if path == "/api/flow/candidates":          # the saved journeys; entrypoints come from the catalog
+                clone = self._clone_of(repo)
+                if not clone:
+                    return self._json(404, {"error": "repo not cloned yet — add it first"})
+                js = flow_mod.list_journeys(os.path.join(clone, ".lenscheck", "journeys"))
+                return self._json(200, {"repo": repo, "entries": [],
+                                        "journeys": [{**j, "file": os.path.basename(j["file"])} for j in js]})
+            try:
+                spec = jobs_mod.job_specs("flow", {k: g(k) for k in ("repo", "branch", "q", "journey", "pick")},
+                                          self._slug_ok)[0]
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            who = self._who()
+            try:
+                return self._json(200, cfg["jobs"].view(spec, who["email"] or who["user"] or ""))
+            except ValueError as e:                       # a branch this clone does not have
+                return self._json(200, {"state": "failed", "error": str(e), "data": None, "sha": None,
+                                        "latest_sha": None, "computed_at": None, "took_s": None, "job": None})
 
         def _flow(self, path, g):
             """/api/flow/candidates → entrypoints + saved journeys of a repo; /api/flow → one flow's page data.
@@ -595,6 +689,8 @@ def make_handler(cfg):
                 if path in ("/api/flow", "/api/flow/candidates"):
                     if "trace" not in self._who()["caps"]:
                         return self._json(403, {"error": "tracing code needs the engineer role"})
+                    if cfg.get("jobs"):
+                        return self._flow_hosted(path, g)
                     return self._flow(path, g)
                 if path == "/api/refs":
                     repo = g("repo") or cfg["repo"]
@@ -682,7 +778,9 @@ def make_handler(cfg):
             bp = cfg["base_path"]
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
-            if cfg.get("app") == "dashboard" and path not in ("/api/policy", "/api/jobs"):
+            # the dashboard app never reaches the local corpus writer; hosted Confirm opens a PR instead
+            hosted_post = cfg.get("jobs") and path == "/api/invariants/confirm"
+            if cfg.get("app") == "dashboard" and path not in ("/api/policy", "/api/jobs") and not hosted_post:
                 return self._json(404, {"error": "not found"})
             try:
                 if not self._authorized(g):
@@ -690,6 +788,8 @@ def make_handler(cfg):
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
 
+                if path == "/api/invariants/confirm" and cfg.get("jobs"):
+                    return self._confirm_hosted(raw)
                 if path == "/api/invariants/confirm":
                     body = json.loads(raw or b"{}")
                     # Confirm one discovered candidate into the *server-configured* corpus only —
