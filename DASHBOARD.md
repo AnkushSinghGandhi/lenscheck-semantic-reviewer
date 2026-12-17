@@ -46,7 +46,8 @@ editable and saves to `policy.json` next to the dashboard data. `lenscheck serve
 | Invariants | each confirmed rule × repo: held, or how many endpoints break it | `.lenscheck/invariants.json` |
 | Flow catalog | every route, task, command and signal; **Trace →** opens `/flow` for it | `flow --catalog` |
 | Audit | the 🔴 and 🟠 endpoints of any repo and branch, or several repos at once | `map`, saved per commit |
-| Tools: Review a PR, Repo map, Cross-repo | the full review, map and cross-repo pages, same engine | saved per commit |
+| Repo map | the map of any repo and branch, shown inside the dashboard. **Map →** on a repo row or card opens it | `map`, saved per commit |
+| Tools: Review a PR, Cross-repo | the full review and cross-repo pages, same engine | saved per commit |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
 | Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
@@ -187,8 +188,10 @@ URL. The **Tools** group in the sidebar (shown to engineer, security, lead and a
 
 - **Audit**: add repos as `owner/name`, pick a branch for each (or leave it on the default), and get one list of
   every 🔴 critical and 🟠 high endpoint, worst first. It uses the same severity as the PR comment.
+- **Repo map**: a tab that embeds the map page, with a repo and branch picker. **Map →** on an Overview row, a
+  repository card or an Audit row opens it for that repo. **Open full page** gives the standalone page.
 - **Review a PR**: compare two branches, two commits, or look at a merge.
-- **Repo map** and **Cross-repo**: the whole-repo map and the shared-table graph.
+- **Cross-repo**: the shared-table graph of several repos.
 
 Analysis is slow, so the dashboard never makes you wait for it:
 
@@ -196,6 +199,8 @@ Analysis is slow, so the dashboard never makes you wait for it:
 - Nothing saved yet: the first request starts a background job, and the page shows "analysing…" until it lands.
 - A saved result whose branch has moved on says **a newer commit exists**. **Refresh** fetches the newest
   commits and recomputes in the background, and the old result stays on screen until the new one is ready.
+- The worker saves the audit of every monitored repo's default branch after each cycle in which its commit changed,
+  so the first visit already has something to show.
 - Ten people pressing Refresh run it once, and one person can force a refresh of the same result once a minute.
 
 Any repo of an owner in `LENSCHECK_ALLOWED_ORGS` can be picked; it is cloned on first use. With no allowed orgs

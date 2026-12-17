@@ -101,6 +101,8 @@ svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
 svg .elabel{fill:#adbac7;font-size:10.5px}
 .empty{color:var(--mut);padding:48px;text-align:center}
 body.static .live-only{display:none}
+body.embed nav.top{display:none}
+body.embed .controls{top:0}
 .fact.clk{cursor:pointer}.fact.clk:hover .loc{text-decoration:underline}
 .snippet{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
 .snhead{padding:6px 10px;font:12px ui-monospace,monospace;color:var(--mut);border-bottom:1px solid var(--line)}
@@ -185,6 +187,7 @@ function downloadSeed(){
   a.download="lenscheck-invariants.seed.json"; a.click(); URL.revokeObjectURL(a.href);
 }
 async function boot(){
+  if(new URLSearchParams(location.search).get("embed")) document.body.classList.add("embed");   // inside the dashboard: no top bar
   if(window.__MAP_EMBEDDED__){ DATA=window.__MAP_EMBEDDED__; document.body.classList.add("static"); render(); return; }
   const P=new URLSearchParams(location.search), urlRepo=P.get("repo");
   let c={}; try{c=await (await fetch(api("config"))).json();}catch(e){}
