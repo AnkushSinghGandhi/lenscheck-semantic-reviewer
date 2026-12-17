@@ -2476,7 +2476,7 @@ window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
 /* what views in their own file (web/views/*.js) may use */
 window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
-  get mode(){return MODE},get defaultRepo(){return DEFAULT_REPO},get demoOnly(){return DEMO_ONLY},
+  get mode(){return MODE},get defaultRepo(){return DEFAULT_REPO},get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},

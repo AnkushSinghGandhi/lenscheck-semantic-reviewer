@@ -103,7 +103,10 @@ def target(spec):
     if kind == "blame":
         return kind, spec["repo"], _hash(spec["id"], spec.get("route") or "")
     if kind == "flow":
-        return kind, spec["repo"], _hash(*(str(spec.get(k) or "") for k in ("branch", "q", "journey", "pick")))
+        parts = [str(spec.get(k) or "") for k in ("branch", "q", "journey", "pick")]
+        if spec.get("explain"):                 # an explained trace is its own result; a fresh one is not
+            parts.append("explain")
+        return kind, spec["repo"], _hash(*parts, *sorted(spec.get("others") or []))
     branch = spec.get("branch") or ""
     return kind, spec["repo"], f"{_safe(branch)}-{_hash(branch)}"
 
@@ -233,6 +236,9 @@ def local_sha(ctx, spec):
     kind = spec["kind"]
     if kind == "dashboard":
         return None
+    if kind == "flow" and spec.get("others"):  # a trace into other repos is stale when any of them moves
+        own = local_sha(ctx, dict(spec, others=None))
+        return own and _plus_others(ctx, spec, own)
     if kind == "crossrepo":
         shas = []
         for item in spec["repos"]:
@@ -256,18 +262,22 @@ def local_sha(ctx, spec):
         shas = _review_shas(path, spec, local)
         if shas is None:
             return None
-        sha = "..".join(s[:12] for s in shas.values())
-        for item in spec.get("others") or []:      # the other repos' commits are part of what it is about
-            slug, branch = _repo_branch(item)
-            other = local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})
-            if other is None:
-                return None
-            sha += "+" + other[:12]
-        return sha
+        return _plus_others(ctx, spec, "..".join(s[:12] for s in shas.values()))
     branch = spec.get("branch") or default_branch(path, local)
     sha = rev(path, branch, local)
     if not sha:
         raise ValueError(f"unknown branch {branch!r}")
+    return sha
+
+
+def _plus_others(ctx, spec, sha):
+    """`sha` plus the commits of the other repos the result is also about, or None while one is unknown."""
+    for item in spec.get("others") or []:
+        slug, branch = _repo_branch(item)
+        other = local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})
+        if other is None:
+            return None
+        sha += "+" + other[:12]
     return sha
 
 
@@ -348,6 +358,8 @@ def run_job(ctx, spec):
         path = _prepare(ctx, spec["repo"])
     if kind == "review":
         return _run_review(ctx, spec, path)
+    for item in spec.get("others") or []:          # a trace into other repos needs them too
+        _prepare(ctx, _repo_branch(item)[0])
     sha = local_sha(ctx, spec)
     if kind == "sync":
         return sha, {"branches": branches(path), "default": default_branch(path)}
@@ -359,6 +371,12 @@ def run_job(ctx, spec):
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
+    if kind == "flow":
+        work.update(sha=local_sha(ctx, dict(spec, others=None)) if spec.get("others") else sha,   # its own commit
+                    others=[_at(_clone(ctx, s), local_sha(ctx, {"kind": "audit", "repo": s, "branch": b}))
+                            for s, b in map(_repo_branch, spec.get("others") or [])],
+                    explain=bool(spec.get("explain")) and bool(ctx.get("local")),   # Claude never runs on a shared server
+                    refresh=bool(spec.get("refresh")))
     return sha, _analyze(ctx, work)
 
 
@@ -653,6 +671,17 @@ def job_specs(kind, params, slug_ok, canon=None):
             raise ValueError(f"repo {slug!r} is not available here")
         return canon(slug) if canon else slug
 
+    def others_of(repo):        # the other repos a review or a trace reaches into, each at an optional branch
+        out = []
+        for item in _items(params.get("others")):
+            slug, branch = _repo_branch(item)
+            other = repo_of(slug)
+            if other.lower() != repo.lower():
+                out.append(f"{other}@{_ref(branch, 'branch')}" if branch else other)
+        if len(out) > MAX_TARGETS:
+            raise ValueError(f"at most {MAX_TARGETS} other repos")
+        return sorted(out)
+
     if kind == "dashboard":
         return [{"kind": kind}]
     if kind == "invariants":
@@ -680,8 +709,16 @@ def job_specs(kind, params, slug_ok, canon=None):
             pick = int(pick)
         else:
             pick = None
-        return [{"kind": kind, "repo": repo_of(params.get("repo")), "branch": _ref(params.get("branch"), "branch"),
-                 "q": q, "journey": journey, "pick": pick}]
+        spec = {"kind": kind, "repo": repo_of(params.get("repo")), "branch": _ref(params.get("branch"), "branch"),
+                "q": q, "journey": journey, "pick": pick}
+        others = others_of(spec["repo"])
+        if others:
+            spec["others"] = others
+        if params.get("explain") in ("1", 1, True):          # Claude explains it (a local server only, see run_job)
+            spec["explain"] = True
+            if params.get("refresh") in ("1", 1, True):      # ask again instead of reusing the cached explanation
+                spec["refresh"] = True
+        return [spec]
 
     if kind == "crossrepo":
         items = _items(params.get("repos"))
@@ -703,17 +740,9 @@ def job_specs(kind, params, slug_ok, canon=None):
             spec["pr"] = int(pr)
         if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
             raise ValueError("review needs a PR number, base and head, a merge, or a commit")
-        others = []
-        for item in _items(params.get("others")):
-            slug, branch = _repo_branch(item)
-            other = repo_of(slug)
-            if other.lower() == spec["repo"].lower():
-                continue
-            others.append(f"{other}@{_ref(branch, 'branch')}" if branch else other)
-        if len(others) > MAX_TARGETS:
-            raise ValueError(f"at most {MAX_TARGETS} other repos")
+        others = others_of(spec["repo"])
         if others:
-            spec["others"] = sorted(others)
+            spec["others"] = others
         return [spec]
     if kind == "audit" and params.get("targets"):
         items = _items(params["targets"])

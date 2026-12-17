@@ -10,7 +10,7 @@ from lenscheck.server import jobs as jobs_mod
 from lenscheck.server import serve
 from lenscheck.server.jobs import Jobs, Store
 from test_dashboard import _shop, _write
-from test_jobs import _settle
+from test_jobs import _post, _settle
 from test_serve_dashboard import _get, _start, stop  # noqa: F401
 from test_sync import _git, _remote
 
@@ -130,6 +130,8 @@ def test_a_public_demo_server_shows_demos_and_reads_nothing_else(repo, tmp_path,
     assert _get(httpd, "/api/dashboard")[0] == 404                             # the page opens on the examples
     assert _get(httpd, "/diffview.js")[0] == 200
     assert _get(httpd, f"/api/map?repo={repo}", JOB)[0] == 403 and _get(httpd, f"/api/refs?repo={repo}")[0] == 403
+    for path in ("/api/invariants/confirm", "/api/jobs"):                       # and takes no writes
+        assert _post(httpd, path, {"repo": repo, "id": "x", "kind": "map"}, JOB)[0] == 403
 
 
 def test_only_this_machine_by_default_and_a_network_bind_needs_a_login(monkeypatch):
@@ -141,3 +143,65 @@ def test_only_this_machine_by_default_and_a_network_bind_needs_a_login(monkeypat
     for var in ("HOST", "LENSCHECK_TOKEN", "LENSCHECK_TRUST_PROXY", "LENSCHECK_DEMO_DIR"):
         monkeypatch.delenv(var, raising=False)
     assert serve.main(["--host", "0.0.0.0", "--no-open", "--repo", os.getcwd()]) == 2
+
+
+# ---- what only a local server offers ---------------------------------------------------------------------------
+
+def test_a_trace_can_follow_other_repos_and_claude_explains_it_only_when_asked_and_only_here(monkeypatch):
+    def specs(**p):
+        return jobs_mod.job_specs("flow", {"repo": "acme/shop", "q": "orders/", **p}, lambda r: True)
+    plain, = specs()
+    assert jobs_mod.target(plain) == ("flow", "acme/shop", jobs_mod._hash("", "orders/", "", ""))   # keys kept
+    explained, = specs(explain="1", refresh="1", others="acme/billing,acme/shop")
+    assert explained["others"] == ["acme/billing"] and explained["refresh"]           # not itself
+    assert jobs_mod.target(explained) == jobs_mod.target(specs(explain="1", others="acme/billing")[0]) \
+        != jobs_mod.target(plain)                                                        # fresh replaces cached
+    assert "explain" not in specs(refresh="1")[0]
+    seen = []
+    monkeypatch.setattr(jobs_mod, "_prepare", lambda ctx, repo: "/x/" + repo)
+    monkeypatch.setattr(jobs_mod, "_clone", lambda ctx, repo: "/x/" + repo)
+    monkeypatch.setattr(jobs_mod, "local_sha", lambda ctx, spec: "abc" + ("+o" if spec.get("others") else ""))
+    monkeypatch.setattr(jobs_mod, "_analyze", lambda ctx, work: seen.append(work) or {})
+    jobs_mod.run_job({"local": True}, explained)
+    jobs_mod.run_job({}, explained)                                  # a shared server never runs Claude
+    assert seen[0]["explain"] and seen[0]["refresh"] and not seen[1]["explain"]
+    assert seen[0]["sha"] == "abc" and seen[0]["others"] == ["/x/acme/billing@abc"]     # its own commit to export
+
+
+def test_a_local_trace_reads_journeys_from_flows_and_the_picker_suggests_entrypoints(repo, tmp_path, stop, monkeypatch):
+    from lenscheck.repo import flow as flow_mod
+    from lenscheck.server import jobrun
+    _write(repo, ".flows/order.json", json.dumps({"title": "Place, then purge", "steps": [
+        {"name": "Place", "entries": ["create"]}, {"name": "Purge", "entries": ["purge"]}]}))
+    asked, real = {}, flow_mod.page_data
+    monkeypatch.setattr(flow_mod, "page_data", lambda f, **k: asked.update(k) or real(f))
+    out = jobrun._flow({"kind": "flow", "path": repo, "sha": jobs_mod.worktree_sha(repo), "journey": "order.json",
+                        "others": [], "explain": True, "refresh": True})
+    assert asked == {"explain": True, "refresh": True} and out["timeline"] is not None
+    httpd, _ = _local(tmp_path, stop, repo)
+    c = json.loads(_get(httpd, f"/api/flow/candidates?repo={repo}", JOB)[1])
+    assert [j["file"] for j in c["journeys"]] == ["order.json"]
+    assert {"kind": "http", "route": "orders/purge/", "handler": "purge"} in c["entries"]
+
+
+def test_local_confirm_puts_a_discovered_rule_in_the_rules_file_and_never_breaks_it(repo, tmp_path, stop):
+    rules = tmp_path / "rules" / "invariants.json"
+    httpd, jobs = _local(tmp_path, stop, repo, invariants=str(rules), local_owner=True)     # as main() sets it on 127.0.0.1
+    cand = {"id": "auth-before-write", "statement": "Authenticated access before any DB write",
+            "baseline_exceptions": ["orders/purge/"]}
+    jobs.store.put(*jobs_mod.target({"kind": "invariants", "repo": jobs_mod.canon(repo)}),
+                   {"sha": "x", "data": {"candidates": [cand], "confirmed_ids": []}})
+    confirm = {"repo": repo, "id": "auth-before-write"}
+    code, r = _post(httpd, "/api/invariants/confirm", confirm, JOB)
+    assert code == 200 and r["confirmed_ids"] == ["auth-before-write"] and r["file"] == str(rules)
+    saved, = json.loads(rules.read_text())
+    assert saved["confirmed"] and saved["owner"] == "local" and saved["baseline_exceptions"] == ["orders/purge/"]
+    assert _post(httpd, "/api/invariants/confirm", confirm, JOB)[0] == 409             # already confirmed
+    assert _post(httpd, "/api/invariants/confirm", {**confirm, "id": "nope"}, JOB)[0] == 404
+    v = json.loads(_get(httpd, f"/api/invariants?repo={repo}", JOB)[1])
+    assert v["can_confirm"] and v["data"]["confirmed_ids"] == ["auth-before-write"]   # the file counts
+    rules.write_text("{broken")
+    assert _post(httpd, "/api/invariants/confirm", confirm, JOB)[0] == 409 and rules.read_text() == "{broken"
+    other, _ = _local(tmp_path / "b", stop, repo, local_owner=True)                     # no --invariants
+    v = json.loads(_get(other, f"/api/invariants?repo={repo}", JOB)[1])
+    assert not v["can_confirm"] and "--invariants" in v["confirm_note"]

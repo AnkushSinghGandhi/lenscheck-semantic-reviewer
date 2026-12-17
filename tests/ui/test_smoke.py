@@ -184,6 +184,7 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
                 await b.wait(f"!document.getElementById('s-{view}').hidden", 10)
                 await b.wait(f"document.querySelector('{ready}')", 180)
             assert "@" not in links["Map →"] and "branch=" in links["Map →"]      # at the reviewed commit
+            assert not await b.js("!!document.querySelector('#s-flow .ip-others input')")   # Claude: local only
             assert head and b.errors == [], b.errors
 
             # Audit: add, see the rows, refresh
@@ -259,6 +260,13 @@ def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, 
             await b.wait("[...document.querySelectorAll('#mapRoot details.mv-ep summary code')].some(c=>c.innerText==='orders/purge/')", 180)
             await b.js("location.hash='flow'")
             await b.wait("(document.querySelector('#flowRoot [role=status]')||{innerText:''}).innerText.includes('entrypoint')", 20)
+            # local only: Claude can explain a trace; the picker suggests this repo's entrypoints (no catalog here)
+            assert await b.js("!!document.querySelector('#flowRoot .ip-others input[type=checkbox]')")
+            assert not await b.js("!!document.querySelector('#flowRoot a[href=\"#flow\"]')")
+            await b.wait("document.querySelectorAll('#flowEntries option').length > 0", 30)
+            await b.js("const i=document.querySelector('#flowRoot input[aria-label=Entrypoint]');i.value='purge';"
+                       "i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
+            await b.wait("document.querySelector('#flowRoot [data-f=title]')", 180)          # the uncommitted endpoint
             await b.js("location.hash='inv'")
             await b.wait("document.querySelector('#invRoot [role=status]')", 20)
             assert b.errors == [], b.errors

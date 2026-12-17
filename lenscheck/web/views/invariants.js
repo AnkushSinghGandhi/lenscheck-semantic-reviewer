@@ -98,12 +98,14 @@
   }
 
   function confirm(c, btn, slot) {
+    const local = L.mode === "local";          // local: the rules file this server was started with; hosted: a PR
     btn.disabled = true;
-    slot.textContent = "Opening a pull request…";
+    slot.textContent = local ? "Adding it to the rules file…" : "Opening a pull request…";
     LCJobs.request("api/invariants/confirm", { method: "POST", headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
                                                body: JSON.stringify({ repo: S.repo, id: c.id }) }).then(r => {
       slot.textContent = "";
-      slot.append("Pull request opened: ", el("a", { href: r.url, target: "_blank", rel: "noopener" }, "#" + r.pr),
+      if (local) slot.append("Added to ", el("code", null, r.file), ". Commit it: a review checks the rules on its base branch.");
+      else slot.append("Pull request opened: ", el("a", { href: r.url, target: "_blank", rel: "noopener" }, "#" + r.pr),
         ". The rule is enforced once it is merged.");
     }).catch(e => { btn.disabled = false; slot.textContent = "Could not confirm: " + e.message; });
   }
@@ -116,8 +118,9 @@
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.body = el("div");
     host.append(el("h2", null, "Find the rules a repo already follows"),
-      el("p", { class: "sub" }, "Discovered from its history. Confirm one to propose it as a team rule (a pull request on " +
-        ".lenscheck/invariants.json); today's breaks stay as known exceptions, so only new ones fire."),
+      el("p", { class: "sub" }, "Discovered from its history. Confirm one to make it a team rule (" +
+        (L.mode === "local" ? "added to this server's rules file" : "a pull request on .lenscheck/invariants.json") +
+        "); today's breaks stay as known exceptions, so only new ones fire."),
       S.pick, S.status, S.body);
     L.repos().then(list => { if (S && !S.repo && list.length === 1) { S.repo = list[0]; } if (S) show(); });
   }
