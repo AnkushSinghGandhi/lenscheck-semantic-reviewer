@@ -458,7 +458,7 @@
     <div><span class="n">02 · RECORD</span><h3>Eight facts per endpoint</h3><p>Who can call it, the tables it reads and writes, external calls, background jobs, cache keys, personal data, and the checks guarding every write.</p></div>
     <div><span class="n">03 · COMPARE</span><h3>Diff the facts</h3><p>Base against head. What's left is what the change <i>means</i> — ranked worst first, each finding with its <code>file:line</code>.</p></div>
   </div>
-  <div class="figwell bezel"><img src="images/readme/diagram-how.png" alt="Diagram: your Python backend is parsed into facts per endpoint, which become a PR comment, a CI gate, a review UI, an org dashboard and SARIF" width="2336" height="1023" loading="lazy"></div>
+  <div class="figwell bezel"><img src="images/readme/diagram-how.png" alt="Diagram: your Python backend is parsed into facts per endpoint, which become a PR comment, a CI gate, a dashboard and SARIF" width="2400" height="964" loading="lazy"></div>
 </div></section>
 
 <!-- ============ WHAT IT CATCHES ============ -->
@@ -583,16 +583,16 @@
 <section id="see"><div class="wrap">
   <div class="eyebrow">See it</div>
   <h2>Read it where you already work.</h2>
-  <p class="lead">The same analysis, four ways: on the pull request, in a local web UI, as a map of the whole repo, and on a dashboard for every repo you own.</p>
+  <p class="lead">The same analysis on the pull request, as a map of the whole repo, and in one dashboard: on your laptop with <code>lenscheck serve</code>, or for every repo the team owns.</p>
   <div class="tabs">
     <div class="tablist" role="tablist" aria-label="Where to read a review">
       <button role="tab" id="t-dash" aria-selected="true" aria-controls="p-dash">Dashboard</button>
-      <button role="tab" id="t-ui" aria-selected="false" aria-controls="p-ui" tabindex="-1">Review UI</button>
+      <button role="tab" id="t-ui" aria-selected="false" aria-controls="p-ui" tabindex="-1">Impact report</button>
       <button role="tab" id="t-pr" aria-selected="false" aria-controls="p-pr" tabindex="-1">PR comment</button>
       <button role="tab" id="t-map" aria-selected="false" aria-controls="p-map" tabindex="-1">Repo map</button>
     </div>
     <div role="tabpanel" id="p-dash" aria-labelledby="t-dash"><img src="images/readme/dashboard-overview.png" alt="The org dashboard overview" width="2880" height="1780" loading="lazy"></div>
-    <div role="tabpanel" id="p-ui" aria-labelledby="t-ui" hidden><img src="images/readme/review-ui.png" alt="lenscheck serve: invariant alerts, guard changes, the semantic change list and the diff" width="2880" height="2085" loading="lazy"></div>
+    <div role="tabpanel" id="p-ui" aria-labelledby="t-ui" hidden><img src="images/readme/review-ui.png" alt="The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph" width="2880" height="2120" loading="lazy"></div>
     <div role="tabpanel" id="p-pr" aria-labelledby="t-pr" hidden><img src="images/readme/pr-comment.png" alt="The sticky PR comment" width="1860" height="986" loading="lazy"></div>
     <div role="tabpanel" id="p-map" aria-labelledby="t-map" hidden><img src="images/readme/repo-map.png" alt="lenscheck map: every endpoint grouped by app, worst first" width="2880" height="1597" loading="lazy"></div>
   </div>
@@ -634,11 +634,12 @@
     <div class="st">
       <span class="num">04</span>
       <div><h3>See every repo</h3><p>One dashboard for the org. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest.</p><span class="chip">an hour · one small server</span></div>
-      <div class="codeblock"><div class="bar"><span class="label">laptop, or a server behind SSO</span><button class="copy" type="button" data-copy="lenscheck dashboard refresh ~/code/* --backfill 12&#10;lenscheck dashboard serve">Copy</button></div>
+      <div class="codeblock"><div class="bar"><span class="label">laptop, or a server behind SSO</span><button class="copy" type="button" data-copy="lenscheck dashboard refresh ~/code/* --backfill 12&#10;lenscheck serve">Copy</button></div>
 <pre><span class="tok-cmd">lenscheck</span> dashboard refresh ~/code/* --backfill 12
-<span class="tok-cmd">lenscheck</span> dashboard serve   <span class="muted"># → 127.0.0.1:8765/dashboard</span>
-<span class="muted"># for a team:</span>
-<span class="tok-cmd">lenscheck</span> dashboard worker --clone-dir /data/repos</pre></div>
+<span class="tok-cmd">lenscheck</span> serve             <span class="muted"># → 127.0.0.1:8765/dashboard</span>
+<span class="muted"># for a team, behind your SSO proxy:</span>
+<span class="tok-cmd">lenscheck</span> dashboard worker --clone-dir /data/repos
+<span class="tok-cmd">lenscheck</span> dashboard serve</pre></div>
     </div>
   </div>
   <p class="cap" style="margin-top:18px">Full walkthrough with every option: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer#set-it-up-for-your-team-4-steps">README → Set it up for your team</a>.</p>
@@ -655,17 +656,19 @@
       <ul class="ticks">
         <li><b>Risk over time</b> — critical and high findings per repo, backfilled from git history.</li>
         <li><b>Pick a repo, see its apps</b> — and search every list.</li>
+        <li><b>Is this change safe?</b> — the Impact report gives a PR's verdict, the rules it breaks and the repos it reaches.</li>
+        <li><b>The same page on your laptop</b> — <code>lenscheck serve</code> runs it on your working copies, uncommitted changes included.</li>
         <li><b>Shared tables and PII inventory</b> — which services write the same table, where personal data goes.</li>
         <li><b>Settings in one file</b> — monitored repos, branch rules, five roles; saving opens a pull request.</li>
         <li><b>A PR bot</b> for repos that can't run GitHub Actions, and a weekly Slack digest.</li>
       </ul>
-      <div class="hero-links"><a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Dashboard guide →</a></div>
+      <div class="hero-links"><a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Dashboard guide →</a> <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LOCAL_VS_HOSTED.md">Laptop vs team server →</a></div>
     </div>
   </div>
   <div class="dash-grid" style="margin-top:28px">
-    <figure><div class="shot"><img src="images/readme/dashboard-drill.png" alt="One repo picked: its apps" width="2880" height="830" loading="lazy"></div><figcaption>Pick one repo → its apps</figcaption></figure>
-    <figure><div class="shot"><img src="images/readme/dashboard-shared.png" alt="Shared tables across repos and egress destinations" width="2880" height="1562" loading="lazy"></div><figcaption>Tables two services fight over</figcaption></figure>
-    <figure><div class="shot"><img src="images/readme/dashboard-inv.png" alt="Confirmed rules by repo with accepted findings" width="2880" height="986" loading="lazy"></div><figcaption>Every confirmed rule × every repo</figcaption></figure>
+    <figure><div class="shot"><img src="images/readme/dashboard-drill.png" alt="Every repo worst first, each with Open → and Map →" width="2880" height="1240" loading="lazy"></div><figcaption>Every repo, worst first</figcaption></figure>
+    <figure><div class="shot"><img src="images/readme/dashboard-shared.png" alt="Shared tables across repos and egress destinations" width="2880" height="1560" loading="lazy"></div><figcaption>Tables two services fight over</figcaption></figure>
+    <figure><div class="shot"><img src="images/readme/dashboard-inv.png" alt="Each confirmed rule by repo: held, or how many endpoints break it" width="2880" height="1120" loading="lazy"></div><figcaption>Every confirmed rule × every repo</figcaption></figure>
   </div>
   <div class="figwell bezel"><img src="images/readme/diagram-team.png" alt="Running the dashboard for a team: worker and serve share one data folder; a settings file and your SSO proxy decide the rest" width="2368" height="1120" loading="lazy"></div>
 </div></section>

@@ -181,15 +181,17 @@
   </table>
 
   <h4 class="cmd" id="r-serve">lenscheck serve</h4>
-  <p>Start the Lenscheck web UI to explore a repo/PR in the browser.</p>
+  <p>Open the dashboard on your machine (<code>http://127.0.0.1:8765/dashboard</code>): the Impact report, repo map, flow, cross-repo, audit and rule discovery, on your working copies. A repo is a path or a git URL; an empty branch means the working tree, and a working copy is never fetched or reset. The team server runs the same page with <code>lenscheck dashboard serve</code>.</p>
   <pre><code>cd your-repo &amp;&amp; lenscheck serve --port 8765</code></pre>
+  <p><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LOCAL_VS_HOSTED.md">Local vs hosted, step by step with screenshots →</a></p>
   <table>
     <tr><th>Flag / env</th><th>What it does</th></tr>
     <tr><td><code>--repo</code> · <code>LENSCHECK_DEFAULT_REPO</code></td><td>Repo to open.</td></tr>
-    <tr><td><code>--invariants</code> · <code>LENSCHECK_INVARIANTS</code></td><td>Invariant corpus to enforce in the UI.</td></tr>
-    <tr><td><code>--host</code> · <code>HOST</code></td><td>Bind host. Default <code>0.0.0.0</code>.</td></tr>
+    <tr><td><code>--invariants</code> · <code>LENSCHECK_INVARIANTS</code></td><td>The rules file <b>Confirm →</b> adds a discovered rule to.</td></tr>
+    <tr><td><code>--host</code> · <code>HOST</code></td><td>Bind host. Default <code>127.0.0.1</code>. Any other host needs <code>LENSCHECK_TOKEN</code> or an SSO proxy (<code>LENSCHECK_TRUST_PROXY=1</code>), or it refuses to start (<code>--insecure</code> overrides).</td></tr>
     <tr><td><code>--port</code> · <code>PORT</code></td><td>Bind port. Default <code>8765</code>.</td></tr>
-    <tr><td><code>--pr / --commit / --merge / --base / --head</code></td><td>Open this target on load.</td></tr>
+    <tr><td><code>--pr / --commit / --merge / --base / --head</code></td><td>Open this change's Impact report.</td></tr>
+    <tr><td><code>--demo-dir</code></td><td>Serve pre-baked example reviews (<b>Example</b> in the Impact report). On the network with no login, only those.</td></tr>
     <tr><td><code>--no-open</code></td><td>Don't open a browser window.</td></tr>
     <tr><td><code>LENSCHECK_TOKEN</code> · <code>LENSCHECK_ALLOWED_REPOS</code> · <code>LENSCHECK_BASE_PATH</code></td><td>Auth token, repo allowlist, and base path when hosting the UI.</td></tr>
   </table>
