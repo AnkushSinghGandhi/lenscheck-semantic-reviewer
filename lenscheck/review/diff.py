@@ -1241,19 +1241,28 @@ def crossrepo_impact(repo, head, others, changed, changed_routes=()):
     return imp
 
 
-def inline_glossary(html):
-    """Swap the page's `<script src="glossary.js">` for the file itself, so an exported .html opened from
-    file:// (no server) keeps its hover explanations."""
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "glossary.js")
-    js = open(src, encoding="utf-8").read().replace("</script", "<\\/script")
-    return html.replace('<script src="glossary.js"></script>', "<script>" + js + "</script>", 1)
+_LOCAL_SCRIPT = re.compile(r'<script src="([A-Za-z0-9_-]+\.js)"></script>')
+
+
+def inline_scripts(html):
+    """Swap each `<script src="x.js">` of a file in web/ (glossary, graph, …) for the file itself, so an
+    exported .html opened from file:// (no server) still has them."""
+    web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+
+    def one(m):
+        try:
+            js = open(os.path.join(web, m.group(1)), encoding="utf-8").read()
+        except OSError:
+            return m.group(0)
+        return "<script>" + js.replace("</script", "<\\/script") + "</script>"
+    return _LOCAL_SCRIPT.sub(one, html)
 
 
 def write_html(review, path):
     tpl = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "viewer.template.html")
     html = open(tpl, encoding="utf-8").read().replace(
         "__REVIEW_DATA__", json.dumps(review, ensure_ascii=False))
-    open(path, "w", encoding="utf-8").write(inline_glossary(html))
+    open(path, "w", encoding="utf-8").write(inline_scripts(html))
 
 
 def main():

@@ -101,8 +101,6 @@ svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
 svg .elabel{fill:#adbac7;font-size:10.5px}
 .empty{color:var(--mut);padding:48px;text-align:center}
 body.static .live-only{display:none}
-body.embed nav.top{display:none}
-body.embed .controls{top:0}
 .fact.clk{cursor:pointer}.fact.clk:hover .loc{text-decoration:underline}
 .snippet{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
 .snhead{padding:6px 10px;font:12px ui-monospace,monospace;color:var(--mut);border-bottom:1px solid var(--line)}
@@ -148,6 +146,7 @@ body.embed .controls{top:0}
 </main>
 <script src="glossary.js"></script>
 <script src="jobs.js"></script>
+<script src="graph.js"></script>
 <script>
 const $=s=>document.querySelector(s), esc=s=>(s||"").replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // light / dark theme — persisted; head script sets it pre-paint, this syncs the button + toggles
@@ -172,8 +171,6 @@ const KIND_LBL={http:"🌐 api",task:"⏱ tasks",command:"⌘ commands",signal:"
 const G_SEV={"🔴":"sev-crit","🟠":"sev-high","🟡":"sev-med","🟢":"sev-low"};
 const G_KIND={http:"ent-http",task:"ent-task",command:"ent-command",signal:"ent-signal"};
 const G_TAG={open:"tag-open",read:"op-read",write:"op-write",external:"op-external",async:"op-async",cache:"op-cache",pii:"tag-pii"};
-const G_NODE={route:"node-route",handler:"node-handler",table:"node-table",table_write:"node-table-write",dbtable:"node-dbtable",
-  external:"node-external",async:"node-async",cache:"node-cache"};
 const activeKinds=new Set(KINDS);     // entrypoint kind — its own multi-select row, combinable with the chips above
 function toggleKind(k){activeKinds.has(k)?activeKinds.delete(k):activeKinds.add(k);render();}
 
@@ -187,7 +184,6 @@ function downloadSeed(){
   a.download="lenscheck-invariants.seed.json"; a.click(); URL.revokeObjectURL(a.href);
 }
 async function boot(){
-  if(new URLSearchParams(location.search).get("embed")) document.body.classList.add("embed");   // inside the dashboard: no top bar
   if(window.__MAP_EMBEDDED__){ DATA=window.__MAP_EMBEDDED__; document.body.classList.add("static"); render(); return; }
   const P=new URLSearchParams(location.search), urlRepo=P.get("repo");
   let c={}; try{c=await (await fetch(api("config"))).json();}catch(e){}
@@ -302,7 +298,7 @@ function drawEp(det){
     (q.writes.length?` → writes ${esc(q.writes.join(", "))}`:"")+`</div>`).join("");
   box.innerHTML=(e.sev==="🔴"||e.sev==="🟠"?`<div class="why" data-g="why">${e.sev} ${esc(e.why)}</div>`:"")+
     (enq?`<div class="wtl"><h4 data-g="enqueues">Enqueues (async)</h4>${enq}</div>`:"")+
-    drawGraph(e.graph)+
+    LCGraph.draw(e.graph)+
     `<div class="wtl"><h4 data-g="where">Where to look</h4>${facts||'<div class="fact" style="color:var(--mut)">—</div>'}${unk}</div>`;
 }
 
@@ -325,49 +321,7 @@ async function showSource(loc, el){
   }catch(e){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — ${esc(String(e))}</div>`; }
 }
 
-/* ---- flow graph (ported from the review UI) ---- */
-function drawGraph(g){
-  const byType=t=>g.nodes.filter(n=>n.type===t);
-  const route=byType("route"), handler=byType("handler");
-  const leaves=g.nodes.filter(n=>!["route","handler","dbtable"].includes(n.type));
-  const dbt=byType("dbtable");
-  const rowH=44, top=24, colR=16, boxH=26, LABELGAP=130;
-  const w=lbl=>Math.min(260,Math.max(90,clip(lbl,34).length*7.2+22));
-  const maxW=list=>list.reduce((m,n)=>Math.max(m,w(n.label)),90);
-  const colH=colR+maxW(route)+LABELGAP, colL=colH+maxW(handler)+90;
-  const rows=Math.max(route.length,handler.length,leaves.length,1), H=rows*rowH+top*2, yMid=H/2, pos={};
-  const place=(list,x)=>{const s=yMid-(list.length-1)*rowH/2;list.forEach((n,i)=>pos[n.id]=[x,s+i*rowH]);};
-  place(route,colR);place(handler,colH);place(leaves,colL);
-  const colT=colL+maxW(leaves)+90;
-  dbt.forEach(n=>{const pe=g.edges.find(e=>e.to===n.id);pos[n.id]=[colT,(pe&&pos[pe.from])?pos[pe.from][1]:yMid];});
-  function nodeSvg(n){
-    const [x,y]=pos[n.id],ww=w(n.label);let stroke="#6e7681";
-    if(n.type==="handler")stroke="var(--link)";else if(n.type==="external")stroke="var(--crit)";
-    else if(n.type==="async")stroke="var(--purple)";else if(n.type==="cache")stroke="#39c5cf";
-    else if(n.type==="dbtable")stroke=n.explicit===false?"#8b6f3f":"#57ab5a";
-    else if(n.type==="table")stroke=(n.kind||"").includes("write")?"var(--high)":"#6e7681";
-    else if(n.type==="route")stroke="#8b949e";
-    const pii=n.pii?`<circle cx="${x+ww-8}" cy="${y-boxH/2+2}" r="5" fill="var(--crit)" data-g="pii-dot"></circle>`:"";
-    const tip=[n.label,n.type==="handler"&&n.auth?n.auth:"",n.loc||"",n.loc?"(click for source)":""].filter(Boolean).join("  ·  ");
-    const click=n.loc?`onclick="showSource('${esc(n.loc).replace(/'/g,'')}',this)" style="cursor:pointer"`:"";
-    const g=G_NODE[n.type==="table"&&(n.kind||"").includes("write")?"table_write":n.type]||"graph";
-    return `<g ${click} data-g="${g}" data-gx="${esc(tip)}"><rect x="${x}" y="${y-boxH/2}" width="${ww}" height="${boxH}" rx="6" `+
-      `fill="var(--panel)" stroke="${stroke}" stroke-width="1.8"/>`+
-      `<text x="${x+9}" y="${y+4}">${esc(clip(n.label,34))}</text>${pii}</g>`;
-  }
-  function edgeSvg(e){
-    const s=pos[e.from],t=pos[e.to];if(!s||!t)return"";
-    const x1=s[0]+w(g.nodes.find(n=>n.id===e.from).label),y1=s[1],x2=t[0],y2=t[1],mx=(x1+x2)/2;
-    const col=e.kind&&e.kind.includes("write")?"var(--high)":e.kind==="calls"?"var(--crit)":
-      e.kind==="dispatches"?"var(--purple)":(e.kind&&e.kind.startsWith("table"))?"#57ab5a":"#6e7681";
-    const horiz=Math.abs(y1-y2)<8,lx=horiz?(x1+x2)/2:x2-8,ly=horiz?y1-9:y2-6,anchor=horiz?"middle":"end";
-    return `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${col}" stroke-width="1.4" opacity=".55"/>`+
-      `<text class="elabel" x="${lx}" y="${ly}" text-anchor="${anchor}" opacity=".85" data-g="edge-label" data-gx="${esc(e.kind||"")}">${esc(e.kind||"")}</text>`;
-  }
-  const width=(dbt.length?colT+maxW(dbt):colL+maxW(leaves))+24;
-  return `<svg width="100%" viewBox="0 0 ${width} ${H}" style="max-width:${width}px">`+
-    g.edges.map(edgeSvg).join("")+g.nodes.map(nodeSvg).join("")+`</svg>`;
-}
+LCGraph.onNode=showSource;       // a graph node with a source line opens it below
 boot();
 </script>
 </body></html>
