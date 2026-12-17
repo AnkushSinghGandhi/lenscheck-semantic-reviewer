@@ -66,9 +66,46 @@
   .verdict{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 14px}
   .verdict .big{font-size:18px;font-weight:700}
   .ip-pick{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 12px}
+  .xr-repos{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:8px}
+  .xr-repo{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card)}
+  .xr-eps{margin:4px 0 8px;padding-left:18px}.xr-eps li{margin:2px 0;overflow-wrap:anywhere}
+  .xr-eps li.hit code{outline:2px solid var(--acc);border-radius:3px}
+  .xr-links{padding-left:18px}.xr-links li{margin:4px 0;overflow-wrap:anywhere}
   .ip-others{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 14px;font-size:12.5px;color:var(--mut)}
   #impactRoot section.card{margin:0 0 14px}
-  #mapFrame{width:100%;height:calc(100vh - 230px);min-height:420px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+  /* repo map view (views/map.js) */
+  .mv-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+  .mv-chip{border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-size:12.5px;background:var(--card);color:var(--mut);cursor:pointer}
+  .mv-chip:hover{border-color:var(--acc)}
+  .mv-chip[aria-pressed="true"]{background:color-mix(in srgb,var(--acc) 18%,transparent);border-color:var(--acc);color:var(--fg)}
+  .mv-chip b{color:var(--fg)}.mv-chip.risk b{color:var(--crit)}
+  .mv-app{border:1px solid var(--line);border-radius:12px;margin:0 0 12px;overflow:hidden;background:var(--card)}
+  .mv-app>summary{cursor:pointer;padding:12px 16px;display:flex;align-items:center;gap:12px}
+  .mv-app[open]>summary{border-bottom:1px solid var(--line)}
+  .mv-count{margin-left:auto;color:var(--mut);font:12.5px ui-monospace,Menlo,monospace}
+  .mv-ep{border-bottom:1px solid var(--line)}.mv-ep:last-child{border-bottom:0}
+  .mv-ep>summary{cursor:pointer;padding:9px 16px 9px 20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .mv-ep>summary:hover{background:var(--hover)}
+  .mv-auth{color:var(--mut);font:12px ui-monospace,Menlo,monospace}
+  .mv-tags{margin-left:auto;display:flex;gap:5px;flex-wrap:wrap}
+  .mv-tag{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+  .mv-tag.risk{color:var(--crit);border-color:color-mix(in srgb,var(--crit) 40%,transparent)}
+  .mv-detail{padding:8px 16px 16px 20px;background:var(--panel)}
+  .mv-detail h4{margin:12px 0 6px;color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+  .mv-why{margin:4px 0 10px;font-size:13px}
+  .mv-graph{overflow-x:auto}
+  .mv-graph svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
+  .mv-graph svg .elabel{fill:var(--mut);font-size:10.5px}
+  .mv-fact{display:block;width:100%;text-align:left;font:12.5px ui-monospace,Menlo,monospace;padding:2px 0;color:var(--fg);background:none;border:0}
+  .mv-fact.clk{cursor:pointer}.mv-fact.clk:hover .mv-loc{text-decoration:underline}
+  .mv-loc{color:var(--link);margin-right:10px}
+  .mv-unk{color:var(--med)}
+  .mv-snippet{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
+  .mv-snhead{padding:6px 10px;font:12px ui-monospace,Menlo,monospace;color:var(--mut);border-bottom:1px solid var(--line)}
+  .mv-sncode{font:12.5px/1.55 ui-monospace,Menlo,monospace;padding:6px 0;overflow-x:auto}
+  .mv-snline{display:flex;padding:0 10px;white-space:pre}
+  .mv-snline.hl{background:color-mix(in srgb,var(--med) 18%,transparent)}
+  .mv-snn{color:var(--faint);width:42px;text-align:right;margin-right:14px;user-select:none;flex:none}
   .au-targets{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
   .au-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--line);
     border-radius:8px;background:var(--card)}
@@ -268,7 +305,7 @@
     <button class="nav-item" data-s="inv"><span class="ico">📏</span><span class="lbl">Invariants</span></button>
     <button class="nav-item" data-s="flow"><span class="ico">🧭</span><span class="lbl">Flow catalog</span></button>
     <button class="nav-item hosted" data-s="map" hidden><span class="ico">🗺</span><span class="lbl">Repo map</span></button>
-    <a class="nav-item hosted tool" data-page="crossrepo" hidden><span class="ico">🕸</span><span class="lbl">Cross-repo</span></a>
+    <button class="nav-item hosted" data-s="crossrepo" hidden><span class="ico">🕸</span><span class="lbl">Cross-repo</span></button>
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
     <button class="nav-item" data-s="settings"><span class="ico">⚙</span><span class="lbl">Settings</span></button>
@@ -453,6 +490,7 @@
         <p class="note" id="invNote" hidden>none found</p>
         <div id="invDetail"></div><div id="invMsg" role="status" aria-live="polite"></div>
       </div>
+      <div class="card" id="invRoot" hidden style="margin-top:14px"></div>
     </section>
 
     <!-- ================= FLOW CATALOG ================= -->
@@ -461,6 +499,8 @@
         <h1 id="h-flow">Flow catalog</h1>
         <p>Every entrypoint (HTTP route, Celery task, management command, signal) grouped by <span id="flowUnit">repository</span>. Trace one to see its ordered steps, branches and tables. Useful for onboarding.</p>
       </div></div>
+      <div id="flowRoot" hidden></div>
+      <div id="flowCatalog">
       <div class="filters" role="group" aria-label="Flow filters">
         <input class="inp" id="flowQ" type="search" placeholder="Search route, handler, summary or table" aria-label="Search entrypoints">
         <div class="seg" id="flowKind"></div>
@@ -472,6 +512,7 @@
           <div class="ch"><div><h2>Saved journeys</h2><p class="sub">Multi-step walkthroughs saved for this repository</p></div></div>
           <ul class="feed" id="journeys"></ul>
         </div>
+      </div>
       </div>
     </section>
 
@@ -488,41 +529,28 @@
     <section class="sec" id="s-audit" hidden aria-labelledby="h-audit">
       <div class="head"><div>
         <h1 id="h-audit">Audit</h1>
-        <p>The 🔴 critical and 🟠 high endpoints of any repo and branch, or several at once. Shows the last saved result straight away; Refresh fetches the newest commits and recomputes in the background.</p>
+        <p>What is risky on a branch now: every endpoint and team-rule break of any repo and branch, or several at once, worst first. Compare a branch with its base to see what is NEW. Shows the last saved result straight away; Refresh fetches the newest commits and recomputes in the background.</p>
       </div></div>
-      <div class="filters" role="group" aria-label="Add a repository">
-        <input class="inp" id="auRepo" list="auRepos" placeholder="owner/name" aria-label="Repository (owner/name)" autocomplete="off">
-        <datalist id="auRepos"></datalist>
-        <button class="btn" id="auAdd" type="button">Add repo</button>
-        <button class="btn" id="auRefreshAll" type="button">Refresh all</button>
-      </div>
-      <div class="au-targets" id="auTargets"></div>
-      <p class="note" id="auMsg" hidden></p>
-      <div class="filters" role="group" aria-label="Audit filters">
-        <div class="seg" id="auSev">
-          <button type="button" data-v="all" aria-pressed="true">All</button>
-          <button type="button" data-v="🔴" aria-pressed="false">🔴 Critical</button>
-          <button type="button" data-v="🟠" aria-pressed="false">🟠 High</button>
-        </div>
-        <input class="inp" id="auQ" type="search" placeholder="Search route, handler, repo or reason" aria-label="Search findings">
-      </div>
-      <div id="auBody"></div>
+      <datalist id="auRepos"></datalist>
+      <div id="auditRoot"></div>
     </section>
 
     <!-- ================= REPO MAP ================= -->
     <section class="sec" id="s-map" hidden aria-labelledby="h-map">
       <div class="head"><div>
         <h1 id="h-map">Repo map</h1>
-        <p>Every endpoint of a repo and branch, grouped by app, worst first. Shows the last saved map straight away; use Refresh inside it to recompute.</p>
+        <p>Every endpoint of a repo and branch, grouped by app, worst first. Open one to see its graph and where to look; a fact opens its source at the analyzed commit. Shows the last saved map straight away; Refresh recomputes it.</p>
       </div></div>
-      <div class="filters" role="group" aria-label="Choose a repository and branch">
-        <input class="inp" id="mapRepo" list="auRepos" placeholder="owner/name" aria-label="Repository (owner/name)" autocomplete="off">
-        <select id="mapBranch" aria-label="Branch"><option value="">default branch</option></select>
-        <button class="btn" id="mapShow" type="button">Show</button>
-        <a class="btn" id="mapFull" target="_blank" rel="noopener" hidden>Open full page ↗</a>
-      </div>
-      <p class="note" id="mapEmpty">Pick a repo (or press <b>Map →</b> on a repo card) to see its map here.</p>
-      <iframe id="mapFrame" title="Repo map" hidden></iframe>
+      <div id="mapRoot"></div>
+    </section>
+
+    <!-- ================= CROSS-REPO (views/crossrepo.js) ================= -->
+    <section class="sec" id="s-crossrepo" hidden aria-labelledby="h-crossrepo">
+      <div class="head"><div>
+        <h1 id="h-crossrepo">Cross-repo</h1>
+        <p>Tables several repos share (who writes, who reads), and the API calls and Celery tasks between them. How a change reaches other repos is in its Impact report.</p>
+      </div></div>
+      <div id="crossrepoRoot"></div>
     </section>
 
     <!-- ================= DIGEST & ALERTS ================= -->
@@ -594,6 +622,8 @@
 <div id="tip" aria-hidden="true"></div>
 
 <script src="jobs.js"></script>
+<script src="graph.js"></script>
+<script src="flow.js"></script>
 <script>
 (function(){
 "use strict";
@@ -713,6 +743,7 @@ function dataTable(head,rows,numCols){
 const TOKEN=new URLSearchParams(location.search).get("token")||"";
 const fmtD=d=>d.toLocaleDateString("en-US",{month:"short",day:"numeric"});
 const SEV={crit:{i:"🔴",l:"Critical"},high:{i:"🟠",l:"High"},med:{i:"🟡",l:"Medium"},low:{i:"🟢",l:"Low"}};
+const dot=k=>el("i",{class:"dot "+k,"aria-hidden":"true"});
 const sevBadge=s=>SEV[s]?el("span",{class:"sev "+s},SEV[s].i+" "+SEV[s].l):el("span",{class:"chip"},String(s||""));
 
 let D=null;
@@ -1543,7 +1574,9 @@ function flowMethods(m){
   const verbs=(Array.isArray(m)?m:[]).filter(v=>typeof v==="string"&&v&&!v.startsWith("<")&&!v.endsWith(".py"));
   return verbs.length?verbs.join("/")+" ":"";
 }
-function traceHref(f){
+function repoSlug(name){return (OK_REPOS.find(r=>r.name===name)||{}).slug||""}
+function traceHref(f){   // hosted: traced in place, by owner/name; local: the flow page, by path
+  if(mapOn())return repoSlug(f.repo)?hashOf("flow",{repo:repoSlug(f.repo),q:f.full_route||f.route||""}):"";
   return "flow?repo="+encodeURIComponent(flowPath(f.repo))+"&q="+encodeURIComponent(f.full_route||f.route||"")+tokenSuffix();
 }
 function writesCell(f){
@@ -1571,14 +1604,15 @@ function renderJourneys(){
   }
   js.forEach(j=>{
     const dir=String(j.file||"").replace(/[\\/][^\\/]*$/,"");
-    const href="flow?repo="+encodeURIComponent(flowPath(j.repo))+"&journeys="+encodeURIComponent(dir)+
+    const href=mapOn()?(repoSlug(j.repo)?hashOf("flow",{repo:repoSlug(j.repo),journey:String(j.file||"").split(/[\\/]/).pop()}):"")
+      :"flow?repo="+encodeURIComponent(flowPath(j.repo))+"&journeys="+encodeURIComponent(dir)+
       "&journey="+encodeURIComponent(j.file||"")+tokenSuffix();
     ul.append(el("li",null,
       el("span",{class:"fi"},"🧭"),
       el("div",{class:"fb"},
         el("div",{class:"ft"},j.title||j.name||""),
         j.error?el("div",{class:"fm"},j.error):el("div",{class:"fm"},(j.repo||"")+" · "+(j.steps||0)+" steps")),
-      el("a",{class:"btn fa",href:href},"Open")));
+      href?el("a",{class:"btn fa",href:href},"Open"):null));
   });
 }
 function renderFlow(){
@@ -1639,7 +1673,7 @@ function renderFlow(){
       tb.append(el("tr",null,
         el("td",null,el("span",{class:"kind"},f.kind||"")),
         cell,writesCell(f),
-        el("td",null,can("trace")?el("a",{class:"btn",href:traceHref(f)},"Trace →"):el("span",{class:"rmeta"},"Trace →"))));
+        el("td",null,can("trace")&&traceHref(f)?el("a",{class:"btn",href:traceHref(f)},"Trace →"):el("span",{class:"rmeta"},"Trace →"))));
     });
     t.append(tb);
     list.append(el("h3",null,name," ",el("span",{class:"rmeta"},String(items.length))));
@@ -1659,6 +1693,7 @@ function ago(iso){
   const h=Math.round(m/60);if(h<24)return h+" h ago";
   return Math.round(h/24)+" d ago";
 }
+const mb=b=>(b/1048576).toFixed(b<10485760?1:0)+" MB";
 function localTime(iso){const t=Date.parse(iso);return t?new Date(t).toLocaleString():"unknown"}
 function shortSha(s){return s?String(s).slice(0,7):"—"}
 async function loadPolicy(){
@@ -2133,7 +2168,9 @@ function renderSettings(){
   fill("kvHealth",[
     ["Repos analysed",okCount+" of "+repos.length],
     ["Data age",ago(R.generated_at)+(ageMs>24*3600*1000?" · stale":"")],
-    ["Recent alerts",String((R.alerts||[]).length)]]);
+    ["Recent alerts",String((R.alerts||[]).length)],
+    ["Disk",R.disk?mb(R.disk.clone_bytes)+" clones · "+mb(R.disk.results_bytes)+" saved results":"not measured yet (the worker does it)"],
+    ["Last cleanup",R.disk?localTime(R.disk.at)+" · "+R.disk.results_pruned+" results, "+(R.disk.clones_pruned||[]).length+" clones removed":"—"]]);
   loadPolicy();
 }
 
@@ -2174,39 +2211,10 @@ function render(){
 }
 function asOf(){const at=(RAW||D||{}).generated_at;return at?"data as of "+localTime(at)+" ("+ago(at)+")":""}
 
-/* ---------------- audit (hosted dashboard) ---------------- */
-const AU={targets:[],view:null,sev:"all",q:"",stop:null,refs:{},err:""};
-try{AU.targets=(JSON.parse(localStorage.getItem("lenscheck.audit.targets")||"[]")||[]).filter(t=>t&&typeof t.repo==="string")}catch(e){}
-const auSpec=t=>t.repo+(t.branch?"@"+t.branch:"");
-function auSave(){   // the URL is the state (shareable); localStorage only remembers the last set
-  try{localStorage.setItem("lenscheck.audit.targets",JSON.stringify(AU.targets))}catch(e){}
-  if(state.section==="audit")setParams("audit",{targets:AU.targets.map(auSpec).join(",")});
-}
-const auPath=()=>"api/audit?targets="+encodeURIComponent(AU.targets.map(auSpec).join(","));
-const SEVKEY={"🔴":"crit","🟠":"high"};
-const STATE={fresh:["ok","✅ fresh"],stale:["gf","🕘 newer commit exists"],running:["none","⏳ running"],
-  failed:["new","❌ failed"],missing:["none","— not computed"]};
-
-function auStop(){if(AU.stop){AU.stop();AU.stop=null}}
-function auLoad(){
-  auStop();AU.err="";
-  if(!AU.targets.length){AU.view=null;renderAudit();return}
-  AU.stop=LCJobs.show(auPath(),v=>{AU.view=v;renderAudit();auRefs(v)},e=>{AU.err=e.message;renderAudit()});
-}
-function auRefresh(list){
-  auStop();AU.err="";
-  LCJobs.refresh(list.map(t=>({kind:"audit",repo:t.repo,branch:t.branch||null})),auPath(),
-    v=>{AU.view=v;renderAudit();auRefs(v)},e=>{AU.err=e.message;renderAudit()}).then(stop=>{if(typeof stop==="function")AU.stop=stop});
-}
-function auRefs(v){   // branch lists, once a repo is cloned
-  (v&&v.targets||[]).forEach(t=>{
-    if(AU.refs[t.repo]&&AU.refs[t.repo].cloned)return;
-    if(t.state==="missing"||t.state==="running"&&!t.sha)return;
-    refsOf(t.repo).then(renderAudit);
-  });
-}
-/* shared pickers: cloned repos (the #auRepos datalist every repo input uses) and a repo's branches/commits */
+/* ---------------- shared pickers ----------------
+   Cloned repos (the #auRepos datalist every repo input uses) and a repo's branches and commits. */
 let REPOS=[];
+const REFS={};
 function auRepoList(){
   return LCJobs.request("api/repos").then(d=>{
     REPOS=d.cloned||[];
@@ -2216,80 +2224,13 @@ function auRepoList(){
   }).catch(()=>REPOS);
 }
 function refsOf(slug){   // cached once the repo is cloned
-  if(AU.refs[slug]&&AU.refs[slug].cloned)return Promise.resolve(AU.refs[slug]);
-  return LCJobs.request("api/refs?repo="+encodeURIComponent(slug)).then(d=>{AU.refs[slug]=d;return d})
+  if(REFS[slug]&&REFS[slug].cloned)return Promise.resolve(REFS[slug]);
+  return LCJobs.request("api/refs?repo="+encodeURIComponent(slug)).then(d=>{REFS[slug]=d;return d})
     .catch(()=>({cloned:false,branches:[],commits:[]}));
 }
 
-function renderAudit(){
-  const box=$("#auTargets");box.textContent="";
-  const byRepo={};((AU.view&&AU.view.targets)||[]).forEach(t=>{byRepo[t.repo+"@"+(t.branch||"")]=t});
-  AU.targets.forEach((t,i)=>{
-    const v=byRepo[t.repo+"@"+(t.branch||"")]||{};
-    const st=STATE[v.state]||STATE.missing;
-    const refs=AU.refs[t.repo];
-    const sel=el("select",{"aria-label":"Branch of "+t.repo,onchange:e=>{t.branch=e.target.value;auSave();auLoad()}},
-      el("option",{value:""},"default branch"),
-      ((refs&&refs.branches)||[]).map(b=>el("option",{value:b,selected:b===t.branch},b)));
-    const note=v.state==="running"?(v.sha?"refreshing… showing the saved result":"analysing… the first run can take a minute")
-      :v.state==="failed"&&!v.sha?String(v.error||"failed"):LCJobs.note(Object.assign({},v,{data:true}));
-    box.append(el("div",{class:"au-row"},
-      el("span",{class:"repo mono",text:t.repo}),sel,
-      el("span",{class:"st "+st[0],text:st[1]}),
-      el("span",{class:"when",text:note}),
-      el("button",{class:"btn",type:"button",onclick:()=>auRefresh([t])},"Refresh"),
-      el("a",{class:"btn",href:drill("map",{repo:t.repo,branch:t.branch})},"Map →"),
-      el("button",{class:"btn",type:"button","aria-label":"Remove "+t.repo,onclick:()=>{AU.targets.splice(i,1);auSave();auLoad()}},"Remove")));
-  });
-  const msg=$("#auMsg");msg.hidden=!AU.err;msg.textContent=AU.err;
-  const body=$("#auBody");body.textContent="";
-  if(!AU.targets.length){body.append(el("p",{class:"note"},"Add a repo above (owner/name). The first audit clones it, which can take a minute."));return}
-  const all=(AU.view&&AU.view.findings)||[];
-  const q=AU.q.toLowerCase();
-  const list=all.filter(f=>(AU.sev==="all"||f.sev===AU.sev)&&(!q||[f.route,f.handler,f.repo,f.why,f.app].join(" ").toLowerCase().includes(q)));
-  const crit=all.filter(f=>f.sev==="🔴").length,high=all.filter(f=>f.sev==="🟠").length;
-  body.append(el("div",{class:"tiles t3"},
-    el("div",{class:"card tile"},el("div",{class:"label"},"🔴 Critical"),el("div",{class:"val"},String(crit))),
-    el("div",{class:"card tile"},el("div",{class:"label"},"🟠 High"),el("div",{class:"val"},String(high))),
-    el("div",{class:"card tile"},el("div",{class:"label"},"Repos"),el("div",{class:"val"},String(AU.targets.length)))));
-  const card=el("div",{class:"card"},el("div",{class:"ch"},el("div",null,el("h2",null,"Findings"),
-    el("p",{class:"sub"},"Same severity as the PR comment, worst first. Only endpoints and jobs rated 🔴 or 🟠."))));
-  const t=el("table",{class:"t"});
-  t.append(el("thead",null,el("tr",null,["Severity","Repo · branch","Endpoint","Auth","Why","Location","Look closer"].map(h=>el("th",{scope:"col"},h)))));
-  const tb=el("tbody");
-  list.forEach(f=>tb.append(el("tr",null,
-    el("td",null,sevBadge(SEVKEY[f.sev])),
-    el("td",{class:"mono"},f.repo+(f.branch?" · "+f.branch:"")),
-    el("td",null,el("code",null,(methodsText(f.methods)+" "+(f.route||"")).trim())),
-    el("td",null,f.auth||""),
-    el("td",null,f.why||""),
-    el("td",{class:"mono"},f.loc||""),
-    el("td",null,drillBtns(f,["map","trace"])))));
-  if(!list.length)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},
-    all.length?"No matches.":(AU.view&&AU.view.targets.some(x=>x.state==="running")?"Analysing…":"Nothing critical or high found."))));
-  t.append(tb);card.append(el("div",{class:"tw"},t));body.append(card);
-}
-function auInit(p){
-  const want=p&&p.targets?p.targets.split(",").map(x=>{const i=x.indexOf("@");
-    return i<0?{repo:x,branch:""}:{repo:x.slice(0,i),branch:x.slice(i+1)}}).filter(t=>SLUG.test(t.repo)):null;
-  auRepoList();
-  if(want&&want.map(auSpec).join(",")!==AU.targets.map(auSpec).join(",")){AU.targets=want;auSave();auLoad();return}
-  auSave();                                   // put the remembered targets in the URL
-  if(AU.view===null)auLoad();
-}
-$("#auAdd").addEventListener("click",()=>{
-  const v=$("#auRepo").value.trim();
-  if(!/^[\w.-]+\/[\w.-]+$/.test(v)){AU.err="Type the repo as owner/name";renderAudit();return}
-  if(!AU.targets.some(t=>t.repo===v&&!t.branch)){AU.targets.push({repo:v,branch:""});auSave()}
-  $("#auRepo").value="";auLoad();
-});
-$("#auRefreshAll").addEventListener("click",()=>{if(AU.targets.length)auRefresh(AU.targets)});
-$("#auQ").addEventListener("input",e=>{AU.q=e.target.value;renderAudit()});
-segWire("auSev",v=>{AU.sev=v;renderAudit()});
-
-/* ---------------- repo map tab (the hosted map page, embedded) ---------------- */
+/* ---------------- repo map (views/map.js) ---------------- */
 let HOSTED=false;
-const MP={repo:"",branch:"",q:"",loaded:""};
 const mapOn=()=>HOSTED&&can("risky");
 function mapSlug(e){   // a repo row maps that repo; a single repo's app rows map the whole repo
   const r=UNIT==="repo"?OK_REPOS.find(x=>x.name===e.id):(OK_REPOS.length===1?OK_REPOS[0]:null);
@@ -2299,35 +2240,6 @@ function mapBtn(e){   // "Map →" on a repo's row or card, only where the serve
   const slug=mapSlug(e);
   return mapOn()&&slug?el("a",{class:"btn","aria-label":"Open the map of "+e.id,href:drill("map",{repo:slug})},"Map →"):null;
 }
-function mapFrameSrc(embed){
-  if(!MP.repo)return "";
-  return "map?repo="+encodeURIComponent(MP.repo)+(MP.branch?"&ref="+encodeURIComponent(MP.branch):"")
-    +(MP.q?"&q="+encodeURIComponent(MP.q):"")+(embed?"&embed=1":"")+(TOKEN?"&token="+encodeURIComponent(TOKEN):"");
-}
-function mapBranches(){   // the branch picker follows the repo
-  const sel=$("#mapBranch");
-  const fill=d=>{sel.textContent="";sel.append(el("option",{value:""},"default branch"),
-    ...((d&&d.branches)||[]).map(b=>el("option",{value:b,selected:b===MP.branch},b)))};
-  if(!MP.repo){fill(null);return}
-  if(AU.refs[MP.repo]){fill(AU.refs[MP.repo]);return}
-  fill(null);
-  refsOf(MP.repo).then(d=>{if(d.cloned)mapBranches()});
-}
-function renderMap(){
-  $("#mapRepo").value=MP.repo;mapBranches();
-  if(state.section==="map")setParams("map",{repo:MP.repo,branch:MP.branch,q:MP.q});
-  const src=mapFrameSrc(true),frame=$("#mapFrame");
-  $("#mapEmpty").hidden=!!src;frame.hidden=!src;
-  const full=$("#mapFull");full.hidden=!src;if(src)full.href=mapFrameSrc(false);
-  if(src&&MP.loaded!==src){MP.loaded=src;frame.src=src}      // reload only when the target changed
-}
-$("#mapShow").addEventListener("click",()=>{
-  const v=$("#mapRepo").value.trim();
-  if(!/^[\w.-]+\/[\w.-]+$/.test(v)){$("#mapEmpty").hidden=false;$("#mapEmpty").textContent="Type the repo as owner/name";return}
-  if(v!==MP.repo){MP.branch="";MP.q=""}
-  MP.repo=v;renderMap();
-});
-$("#mapBranch").addEventListener("change",e=>{MP.branch=e.target.value;renderMap()});
 
 /* ---------------- drill-downs ----------------
    A row anywhere (Impact report, Audit) names repo, branch, route, tables, rule and the other repos in play;
@@ -2335,14 +2247,16 @@ $("#mapBranch").addEventListener("change",e=>{MP.branch=e.target.value;renderMap
 const DRILL={map:"Map →",trace:"Trace →",shared:"Shared with →",rule:"Rule →"};
 function drill(kind,row){
   if(kind==="map")return hashOf("map",{repo:row.repo,branch:row.branch,q:row.route});
-  if(kind==="trace")return hashOf("flow",{q:row.route});
-  if(kind==="shared")return hashOf("crossrepo",{repos:[row.repo].concat(row.others||[]).join(","),table:(row.tables||[])[0]});
-  if(kind==="rule")return hashOf("inv",{rule:row.rule});
+  if(kind==="trace")return mapOn()&&row.repo?hashOf("flow",{repo:row.repo,branch:row.branch,q:row.route}):hashOf("flow",{q:row.route});
+  if(kind==="shared")return hashOf("crossrepo",{repos:[row.at||row.repo].concat(row.others||[]).join(","),route:row.route,
+    table:(row.tables||[])[0]});
+  if(kind==="rule")return hashOf("inv",{repo:row.repo,rule:row.rule});
   return "";
 }
 function canDrill(kind,row){   // never show a button that leads nowhere
   if(kind==="map")return mapOn()&&!!row.repo;
-  if(kind==="trace")return can("trace")&&!!row.route&&(D&&D.flows||[]).some(f=>f.route===row.route||f.full_route===row.route);
+  if(kind==="trace")return can("trace")&&!!row.route&&(mapOn()&&!!row.repo
+    ||(D&&D.flows||[]).some(f=>f.route===row.route||f.full_route===row.route));   // hosted traces any route
   if(kind==="shared")return mapOn()&&!!row.repo&&(row.tables||[]).length>0&&(row.others||[]).length>0;
   if(kind==="rule")return !!row.rule;
   return false;
@@ -2354,16 +2268,21 @@ function drillBtns(row,kinds){
 /* ---------------- views in their own file (web/views/<name>.js) ----------------
    Loaded on first visit; each is LCViews.<name> = {mount(host, params), unmount()}. */
 window.LCViews=window.LCViews||{};
-const VW={loading:{},cur:null};
+const VW={loading:{},cur:null,want:null};
 function mountView(name,host,p){
-  const run=()=>{const v=LCViews[name];if(!v)return;if(VW.cur&&VW.cur!==name)unmountView(VW.cur);VW.cur=name;v.mount(host,p)};
+  VW.want=name;                     // the view asked for last wins, even if an earlier one loads later
+  const run=()=>{const v=LCViews[name];if(!v||VW.want!==name)return;
+    if(VW.cur&&VW.cur!==name)unmountView(VW.cur);VW.cur=name;v.mount(host,p)};
   if(LCViews[name])return run();
   if(!VW.loading[name])VW.loading[name]=new Promise((ok,bad)=>{
     const sc=el("script",{src:"views/"+name+".js"});sc.onload=ok;sc.onerror=bad;document.head.append(sc)});
-  VW.loading[name].then(()=>{if(state.section===name)run()}).catch(()=>{
+  VW.loading[name].then(run).catch(()=>{
     host.textContent="";host.append(el("p",{class:"note"},"Could not load this view — reload the page."))});
 }
-function unmountView(name){if(VW.cur===name){const v=LCViews[name];if(v&&v.unmount)v.unmount();VW.cur=null}}
+function unmountView(name){
+  if(VW.want===name)VW.want=null;
+  if(VW.cur===name){const v=LCViews[name];if(v&&v.unmount)v.unmount();VW.cur=null}
+}
 
 /* ---------------- overview refresh (hosted): one background job rebuilds the data this page reads ---------------- */
 let OVT=null;
@@ -2389,9 +2308,10 @@ function hostedNav(){
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
     if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
-    $$("a.tool").forEach(a=>{a.href=a.dataset.page+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")});
     $("#ovRefresh").hidden=!on;
     if(on&&c.dashboard_job)ovJob(c.dashboard_job);
+    if(on&&(state.section==="inv"||state.section==="flow"))go(state.section,route().p);   // their hosted parts appear now
+    if(on)renderFlow();                                  // Trace → links become in-place traces
   }).catch(()=>{});
 }
 
@@ -2431,7 +2351,7 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
 /* router: #<section>?k=v… — the hash is the view's state, so every view and drill-down is a shareable link */
-const SECTIONS=["overview","prs","impact","audit","repos","shared","pii","inv","flow","map","alerts","settings"];
+const SECTIONS=["overview","prs","impact","audit","repos","shared","pii","inv","flow","map","crossrepo","alerts","settings"];
 function route(){const h=location.hash.slice(1),i=h.indexOf("?");
   return {s:i<0?h:h.slice(0,i),p:Object.fromEntries(new URLSearchParams(i<0?"":h.slice(i+1)))}}
 function hashOf(s,p){const q=new URLSearchParams();for(const k in p||{})if(p[k]!=null&&p[k]!=="")q.set(k,p[k]);
@@ -2442,24 +2362,28 @@ function invRule(id){   // a rule id → the statement the Invariants table is k
   return id;
 }
 function go(s,p){p=p||{};
-  if(s==="crossrepo"){   // its native view is not built yet: the cross-repo page, with the same repos
-    location.href="crossrepo?"+new URLSearchParams(Object.assign({repos:p.repos||""},TOKEN?{token:TOKEN}:{}));return}
   if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   tip.hide();
   if(s==="overview")requestAnimationFrame(renderOverview);
   if(s==="impact")mountView("impact",$("#impactRoot"),p);else unmountView("impact");
-  if(s==="audit")auInit(p);else auStop();
-  if(s==="map"){if(p.repo){MP.repo=p.repo;MP.branch=p.branch||"";MP.q=p.q||""}auRepoList();renderMap()}
+  if(s==="audit")mountView("audit",$("#auditRoot"),p);else unmountView("audit");
+  if(s==="map")mountView("map",$("#mapRoot"),p);else unmountView("map");
+  if(s==="crossrepo")mountView("crossrepo",$("#crossrepoRoot"),p);else unmountView("crossrepo");
   if(s==="inv"&&p.rule){$("#invQ").value=invRule(p.rule);renderInv()}
-  if(s==="flow"&&p.q){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
+  $("#invRoot").hidden=!(s==="inv"&&mapOn());
+  if(s==="inv"&&mapOn())mountView("invariants",$("#invRoot"),p);else unmountView("invariants");
+  const tracing=s==="flow"&&mapOn()&&!!p.repo&&!!(p.q||p.journey);   // a trace replaces the catalog
+  $("#flowRoot").hidden=!tracing;$("#flowCatalog").hidden=tracing;
+  if(tracing)mountView("flow",$("#flowRoot"),p);else unmountView("flow");
+  if(s==="flow"&&p.q&&!tracing){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
 }
 $$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);window.scrollTo(0,0)}));
 window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
 /* what views in their own file (web/views/*.js) may use */
-window.LC={el,$,$$,sevBadge,SEV,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,
+window.LC={el,$,$$,sevBadge,SEV,dot,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
   repos:auRepoList,refsOf,mapOn,route};
 
 let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview")renderOverview()},150)});

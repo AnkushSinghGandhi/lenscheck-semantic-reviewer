@@ -15,8 +15,9 @@
   const MODES = [["pr", "PR"], ["branches", "Branches"], ["merge", "Merge"], ["commit", "Commit"]];
   const HOW = { data: "gets changed data", contract: "depends on the changed interface",
                 "co-writer": "also writes the same table" };
-  const RULE_KIND = { "NEW VIOLATION": "🔴 new violation", WEAKENING: "🔴 weakened", "STILL-VIOLATING": "still violating",
-                      "STILL-OUT": "still outside", ACCEPTED: "✅ accepted", RESOLVED: "🟢 resolved" };
+  const RULE_KIND = { "NEW VIOLATION": ["new", "New violation"], WEAKENING: ["new", "Weakened"],
+                      "STILL-VIOLATING": ["gf", "Still violating"], "STILL-OUT": ["gf", "Still outside"],
+                      ACCEPTED: ["ok", "Accepted"], RESOLVED: ["ok", "Resolved"] };
   const MAX_OTHERS = 10;      // the default reach check; each extra repo is analyzed in the same job
   let S = null;
 
@@ -183,23 +184,29 @@
     t.append(tb);
     return el("div", { class: "tw" }, t);
   }
-  function rowOf(route, tables) {   // the drill-down contract: what a button needs to open the right view
-    return { repo: S.p.repo, branch: modeOf(S.p) === "branches" ? S.p.head : "", route: route, tables: tables || [],
-             others: others() };
+  // the drill-down contract: what a button needs to open the right view, at the exact commit reviewed
+  // (a removed endpoint only exists at the base)
+  function rowOf(route, tables, removed) {
+    const R = S.R || {}, at = removed ? R.base : R.head;
+    return { repo: S.p.repo, branch: at || "", route: route, tables: tables || [], others: others(),
+             at: at ? S.p.repo + "@" + at : "" };
   }
   const code = t => el("code", null, t || "");
 
   function draw(R) {
     const b = S.body;
     b.textContent = "";
+    S.R = R;
     b.append(headline(R), changed(R), rules(R), reach(R), blast(R), egress(R), unseen(R));
   }
 
   function headline(R) {
     const v = R.verdict, top = el("section", { class: "card" });
     if (!v) top.append(el("p", { class: "note" }, "Saved by an older version, without a verdict: press Refresh."));
-    else top.append(el("div", { class: "verdict" }, el("span", { class: "big" }, plain(v.headline)),
-      ["🔴", "🟠", "🟡", "🟢"].filter(k => v.counts[k]).map(k => el("span", { class: "chip" }, k + " " + v.counts[k]))));
+    else top.append(el("div", { class: "verdict" }, sev(v.sev),       // the comment's emoji becomes the pill
+      el("span", { class: "big" }, plain(v.headline).replace(/^(🔴|🟠|🟡|🟢)\s*/u, "")),
+      ["🔴", "🟠", "🟡", "🟢"].filter(k => v.counts[k]).map(k =>
+        el("span", { class: "chip" }, L.dot(KEY[k]), L.SEV[KEY[k]].l + " " + v.counts[k]))));
     const range = R.base && R.head ? R.base + ".." + R.head : "";
     top.append(el("p", { class: "sub" }, [R.title, (R.shortstat || "").trim(), R.title === range ? "" : range]
       .filter(Boolean).join(" · ")));
@@ -211,19 +218,21 @@
     return card("What changed", "Endpoints and jobs whose behaviour changed, worst first",
       table(["Severity", "Change", "Endpoint", "Auth", "Why", "Look closer"], cs.map(c => [
         sev(c.sev), String(c.kind || "").toLowerCase(), code(c.route), c.auth || "", md(c.why),
-        L.drillBtns(rowOf(c.route, c.tables), ["map", "trace", "shared"])]), "No endpoint changed behaviour."));
+        L.drillBtns(rowOf(c.route, c.tables, c.kind === "REMOVED ENDPOINT"), ["map", "trace", "shared"])]),
+      "No endpoint changed behaviour."));
   }
 
   function rules(R) {
     const fs = (R.invariants || []).filter(f => f.kind !== "HELD");
     const rows = fs.map(f => [
-      el("span", null, sev(f.kind === "ACCEPTED" ? "" : f.sev), " ", RULE_KIND[f.kind] || f.kind),
+      el("div", { class: "drill" }, f.kind === "ACCEPTED" ? null : sev(f.sev),
+        el("span", { class: "st " + (RULE_KIND[f.kind] || ["none"])[0] }, (RULE_KIND[f.kind] || [, f.kind])[1])),
       el("div", null, el("div", null, md(f.stmt || f.id)), f.detail ? el("div", { class: "note" }, md(f.detail)) : null,
         (f.rows || []).length ? el("ul", null, f.rows.slice(0, 20).map(r => el("li", null, code(r[0]),
           r[1] ? " " + r[1] : "", r[2] ? el("span", { class: "note mono" }, " " + r[2]) : null))) : null),
-      L.drillBtns({ rule: f.id }, ["rule"])]);
+      L.drillBtns({ rule: f.id, repo: S.p.repo }, ["rule"])]);
     (R.guards || []).slice().sort(worst).forEach(g => rows.push([
-      el("span", null, sev(g.sev), " guard " + (g.kind || "changed")),
+      el("div", { class: "drill" }, sev(g.sev), el("span", { class: "st gf" }, "Guard " + (g.kind || "changed"))),
       el("div", null, el("div", null, md(g.text)), el("div", { class: "note" }, code(g.route), " ", g.loc || "")),
       L.drillBtns(rowOf(g.route), ["map", "trace"])]));
     return card("Team rules broken or weakened", "Rules from the repo's .lenscheck/invariants.json at the base (the ones " +
@@ -248,9 +257,10 @@
       "changed file with no rated change)",
       table(["Severity", "Repo", "Endpoint", "How", "Path", "Look closer"], as.map(a => [
         sev(a.sev), el("span", { class: "mono" }, String(a.repo).split("@")[0]), code(a.handler || a.route),
-        (HOW[a.kind] || a.kind) + (a.confidence === "exact" ? "" : " · ⚠ verify"),
+        el("span", null, HOW[a.kind] || a.kind, a.confidence === "exact" ? null : el("span", { class: "chip", style: "margin-left:6px" }, "verify")),
         el("span", { class: "note" }, (a.path || []).join(" → ").replace(/@([0-9a-f]{7})[0-9a-f]+/g, "@$1")),
-        L.drillBtns({ repo: slugOf(a.repo), route: a.route }, ["map"])]), "The change reaches no endpoint in the other repos."));
+        L.drillBtns({ repo: slugOf(a.repo), branch: String(a.repo).split("@")[1] || "", route: a.route }, ["map"])]),
+      "The change reaches no endpoint in the other repos."));
   }
 
   function blast(R) {
