@@ -401,7 +401,7 @@ def make_handler(cfg):
             if cfg.get("app") == "dashboard":
                 if path in ("/", "", "/index.html"):
                     return self._redirect((bp or "") + "/dashboard")
-                allowed = {"/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js",
+                allowed = {"/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js", "/graph.js", "/flow.js",
                            "/healthz", "/api/dashboard", "/api/config", "/api/flow",
                            "/api/flow/candidates", "/api/policy"}
                 if cfg.get("jobs"):                      # the analysis tools, behind the engineer role below
@@ -433,8 +433,8 @@ def make_handler(cfg):
                 if path in VIEW_FILES:
                     return self._send(200, open(os.path.join(HERE, "web", path.lstrip("/")), "rb").read(),
                                       "application/javascript; charset=utf-8")
-                if path == "/glossary.js":      # the shared hover glossary every page loads
-                    return self._send(200, open(os.path.join(HERE, "web", "glossary.js"), "rb").read(),
+                if path in ("/glossary.js", "/graph.js", "/flow.js"):   # shared page scripts
+                    return self._send(200, open(os.path.join(HERE, "web", path[1:]), "rb").read(),
                                       "application/javascript; charset=utf-8")
                 if path == "/healthz":
                     return self._json(200, {"ok": True})

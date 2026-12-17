@@ -17,7 +17,7 @@ import tempfile
 from lenscheck.rules import invariants as inv_mod
 from lenscheck.engine.analyzer import analyze_repo
 from lenscheck.review.diff import (endpoint_risk, auth_str, items, ops_of, is_open, unknowns, build_graph,
-                     task_enqueues, inline_glossary, CRIT, HIGH, MED, LOW)
+                     task_enqueues, inline_scripts, CRIT, HIGH, MED, LOW)
 from lenscheck.gitutil import ensure_local, export
 
 SEV_ORDER = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
@@ -202,7 +202,7 @@ def write_html(m, path):
     inject = "<script>window.__MAP_EMBEDDED__=" + json.dumps(m, ensure_ascii=False) + ";</script>\n"
     html = tpl.replace("<script>", inject + "<script>", 1)   # runs before the page's own script
     with open(path, "w", encoding="utf-8") as f:
-        f.write(inline_glossary(html))
+        f.write(inline_scripts(html))
 
 
 def main():

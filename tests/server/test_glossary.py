@@ -61,8 +61,10 @@ def test_glossary_js_is_served():
 
 
 def test_html_exports_inline_the_glossary(tmp_path):
-    assert "LC_GLOSSARY" in diff_pr.inline_glossary('<script src="glossary.js"></script>')
+    assert "LC_GLOSSARY" in diff_pr.inline_scripts('<script src="glossary.js"></script>')
     out = tmp_path / "map.html"
     map_repo.write_html({"repo": "x", "total": 0, "shown": 0, "apps": [], "kinds": {}}, str(out))
     html = out.read_text(encoding="utf-8")
     assert "LC_GLOSSARY" in html and 'src="glossary.js"' not in html
+    assert "window.LCGraph" in html and 'src="graph.js"' not in html          # the map's graph works offline too
+    assert diff_pr.inline_scripts('<script src="nope.js"></script>') == '<script src="nope.js"></script>'

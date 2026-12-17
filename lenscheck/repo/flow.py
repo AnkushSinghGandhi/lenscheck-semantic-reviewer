@@ -949,7 +949,7 @@ def write_html(flow, path, screens=(), explain=False, model=None, refresh=False)
     from lenscheck.review import diff as diff_pr
     html = template.replace("__FLOW_DATA__",
                             json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
-    html = diff_pr.inline_glossary(html)
+    html = diff_pr.inline_scripts(html)
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
     return data["narrative_meta"]
@@ -1154,7 +1154,7 @@ def write_catalog_html(cat, path):
         html = f.read().replace("__CATALOG_DATA__", json.dumps(cat, ensure_ascii=False).replace("</", "<\\/"))
     from lenscheck.review import diff as diff_pr
     with open(path, "w", encoding="utf-8") as f:
-        f.write(diff_pr.inline_glossary(html))
+        f.write(diff_pr.inline_scripts(html))
 
 
 def _html_target(arg, flow):
