@@ -20,6 +20,16 @@ CAND = {"id": "auth-before-write", "statement": "Authenticated access before any
 
 # ---- the pages and their files ------------------------------------------------------------------------------
 
+def test_the_views_and_the_shared_graph_are_served_and_the_map_page_uses_it(tmp_path, stop):
+    httpd, _, _ = _hosted(tmp_path, stop)
+    for f in ("/views/map.js", "/views/invariants.js", "/graph.js"):
+        assert _get(httpd, f)[0] == 200, f
+    import os
+    from lenscheck.server import serve
+    page = open(os.path.join(serve.HERE, "web", "map.html"), encoding="utf-8").read()
+    assert '<script src="graph.js"></script>' in page and "function drawGraph" not in page and "embed" not in page
+
+
 # ---- discovering, blaming and confirming rules ---------------------------------------------------------------
 
 def test_a_blame_names_a_plain_rule_id_and_an_optional_route():
@@ -118,7 +128,7 @@ def test_hosted_flow_never_takes_a_server_path(tmp_path, stop):
     assert fake.calls == []
     code, body = _get(httpd, "/api/flow?repo=acme/shop&q=orders/", ENGINEER)
     assert code == 200 and json.loads(body)["state"] == "running"
-    assert _get(httpd, "/flow.js")[0] == 200
+    assert _get(httpd, "/views/flow.js")[0] == 200 and _get(httpd, "/flow.js")[0] == 200
 
 
 def test_a_real_flow_is_traced_at_the_commit_and_shows_no_server_path(remotes):
