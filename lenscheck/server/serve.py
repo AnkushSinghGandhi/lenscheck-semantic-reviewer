@@ -34,7 +34,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlencode, urlparse, parse_qs
 
 from lenscheck.review import diff as diff_pr           # noqa: E402
 from lenscheck.rules import invariants as inv_mod                          # noqa: E402
@@ -50,6 +50,13 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # lenscheck
 # hosted dashboard: the routes that run the engine, all behind the engineer role
 HOSTED_API = {"/api/audit", "/api/map", "/api/review", "/api/crossrepo", "/api/repos", "/api/refs", "/api/prs",
               "/api/source", "/api/invariants", "/api/blame"}
+# hosted: the standalone tool pages are views of the dashboard now; their links keep working
+# (page → view, and which query keys carry over, renamed where the view names them differently)
+OLD_PAGES = {"/app": ("impact", {"repo": "repo", "pr": "pr", "base": "base", "head": "head", "merge": "merge",
+                                 "commit": "commit"}),
+             "/map": ("map", {"repo": "repo", "ref": "branch", "branch": "branch", "q": "q"}),
+             "/crossrepo": ("crossrepo", {"repos": "repos"}),
+             "/flow": ("flow", {"repo": "repo", "q": "q", "journey": "journey", "pick": "pick", "branch": "branch"})}
 # the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
 VIEW_FILES = {f"/views/{name}.js" for name in ("impact",)}
 CACHE = {}       # (repo, merge, base, head, pr, inv) -> review
@@ -543,6 +550,13 @@ def make_handler(cfg):
                 if path not in allowed and not (cfg.get("jobs") and path.startswith("/api/jobs/")):
                     return self._json(404, {"error": "not found"})
             try:
+                page = path[:-5] if path.endswith(".html") else path
+                if cfg.get("jobs") and page in OLD_PAGES:
+                    view, keys = OLD_PAGES[page]
+                    params = {new: os.path.basename(g(old)) if old == "journey" else g(old)
+                              for old, new in keys.items() if g(old)}
+                    token = ("?" + urlencode({"token": g("token")})) if g("token") else ""
+                    return self._redirect(f"{bp or ''}/dashboard{token}#{view}" + ("?" + urlencode(params) if params else ""))
                 if path in ("/", "/index.html", "/app", "/app.html", ""):
                     # `lenscheck serve` goes straight to the usage page (the review UI)
                     return self._send(200, open(os.path.join(HERE, "web", "app.html"), "rb").read(),
@@ -622,6 +636,11 @@ def make_handler(cfg):
                     if "trace" not in caps:
                         data["flows"] = []
                         data["journeys"] = []
+                    try:                                    # disk use, from the worker's last prune
+                        with open(os.path.join(os.path.dirname(p), "health.json"), encoding="utf-8") as f:
+                            data["disk"] = json.load(f)
+                    except (OSError, ValueError):
+                        pass
                     data["viewer"] = {"pii": "pii" in caps, "pii_groups": cfg.get("pii_groups") or [],
                                       "token": bool(cfg.get("token")),
                                       "sso": bool(cfg.get("trust_proxy")),

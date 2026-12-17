@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -212,9 +213,10 @@ def _analyze(ctx, work):
 def fetch_pr(ctx, path, slug, n):
     """Fetch PR #n's head into the clone. Returns (refs, base_from): the base comes from the GitHub API when
     this server can read the PR, else it is the merge-base with the default branch, and base_from says which."""
-    r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", "origin", f"+pull/{n}/head:{PR_REF.format(n)}"],
-                       env=dash.git_env(ctx.get("token")), capture_output=True, text=True,
-                       timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
+    with dash.repo_lock(path):
+        r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", "origin",
+                            f"+pull/{n}/head:{PR_REF.format(n)}"], env=dash.git_env(ctx.get("token")),
+                           capture_output=True, text=True, timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
     if r.returncode != 0:
         raise RuntimeError(f"could not fetch PR #{n}: " + dash._err_tail(r))
     head = rev(path, PR_REF.format(n))
@@ -330,6 +332,69 @@ def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
         except Exception as e:
             print(f"warning: audit of {slug} failed: {type(e).__name__}: {str(e)[-ERR_LIMIT:]}", file=sys.stderr)
     return done
+
+
+def _size(root):
+    total = 0
+    for d, _, files in os.walk(root):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(d, f))
+            except OSError:
+                pass
+    return total
+
+
+def _age_days(path, now):
+    try:
+        return (now - os.path.getmtime(path)) / 86400
+    except OSError:
+        return None
+
+
+_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def prune(results_root, clone_dir, monitored, results_days=30, clone_days=30, now=None):
+    """Free the disk the hosted dashboard fills: saved results older than `results_days` or of a branch the
+    clone no longer has, and clones nobody fetched for `clone_days` that are not monitored. Returns what it did
+    and the sizes left, for Settings."""
+    now = now or time.time()
+    gone = 0
+    for d, _, files in os.walk(results_root):
+        for fn in files:
+            path = os.path.join(d, fn)
+            rec = None
+            try:
+                with open(path, encoding="utf-8") as f:
+                    rec = json.load(f)
+            except (OSError, ValueError):
+                pass
+            old = (_age_days(path, now) or 0) > results_days
+            branch = (rec or {}).get("branch") if isinstance(rec, dict) else None
+            slug = os.path.relpath(d, results_root).split(os.sep)[0].replace("__", "/", 1)
+            clone = _clone({"clone_dir": clone_dir}, slug) if branch and not _SHA.match(branch) else None
+            if old or (clone and branch not in branches(clone)):
+                try:
+                    os.remove(path)
+                    gone += 1
+                except OSError:
+                    pass
+    keep = {m.lower() for m in monitored}
+    dropped = []
+    for owner in sorted(os.listdir(clone_dir)) if os.path.isdir(clone_dir) else []:
+        for name in sorted(os.listdir(os.path.join(clone_dir, owner))) if os.path.isdir(os.path.join(clone_dir, owner)) else []:
+            slug, path = f"{owner}/{name}", os.path.join(clone_dir, owner, name)
+            if slug.lower() in keep or not os.path.isdir(os.path.join(path, ".git")):
+                continue
+            with dash.repo_lock(path):           # a job fetching it now has just made it "used"
+                last = min((a for a in (_age_days(os.path.join(path, ".git", f), now) for f in ("FETCH_HEAD", "HEAD"))
+                            if a is not None), default=0)
+                if last > clone_days:
+                    shutil.rmtree(path, ignore_errors=True)
+                    dropped.append(slug)
+    return {"results_pruned": gone, "clones_pruned": dropped, "clone_bytes": _size(clone_dir),
+            "results_bytes": _size(results_root), "at": _now()}
 
 
 # ---- the job table ---------------------------------------------------------------------------------------
