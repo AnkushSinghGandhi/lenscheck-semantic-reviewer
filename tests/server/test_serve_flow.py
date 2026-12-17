@@ -1,29 +1,35 @@
-"""`lenscheck serve` Flow tab: the page in served mode, /api/flow/candidates and /api/flow, and the same trust
-boundary as the other endpoints (token, repo allowlist for every path, no option-like values). Real handler on an
-ephemeral port."""
+"""`lenscheck serve` Flow: the old /flow page opens the dashboard's Flow view, and /api/flow(/candidates) run as
+saved jobs behind the same trust boundary as every endpoint (token, repo allowlist for every repo, no option-like
+values, a journey named by its file name only, never a path). Real handler on an ephemeral port."""
 import contextlib
 import json
+import subprocess
 import threading
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 import pytest
 
 from lenscheck.server import serve
+from lenscheck.server.jobs import Jobs, Store
+from test_jobs import _settle
 
 APPS = "from django.apps import AppConfig\nclass AppCfg(AppConfig):\n    name = 'app'\n"
 
 
 @contextlib.contextmanager
-def _serve(**over):
+def _serve(tmp, **over):
+    """`lenscheck serve` on this machine, as main() builds it: the dashboard with a local job runner."""
     cfg = {"repo": "", "invariants": "", "token": "", "allowed": [], "base_path": "", "preload": {},
-           "demos": {}, "demo_dir": ""}
+           "demos": {}, "demo_dir": "", "local_owner": True}
     cfg.update(over)
+    cfg["jobs"] = Jobs(Store(str(tmp / "results")), {"local": True, "clone_dir": None, "allowed_orgs": [],
+                                                     "timeout": 300, "policy": None, "out": str(tmp)})
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(cfg))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        yield httpd.server_address
+        yield httpd.server_address, cfg["jobs"]
     finally:
         httpd.shutdown()
 
@@ -32,12 +38,21 @@ def _req(addr, path):
     c = HTTPConnection(*addr, timeout=60)
     c.request("GET", path)
     r = c.getresponse()
-    return r.status, r.read().decode("utf-8")
+    return r.status, r.read().decode("utf-8"), r.getheader("Location")
 
 
 def _api(addr, path, **params):
-    status, body = _req(addr, path + "?" + urlencode(params))
+    status, body, _ = _req(addr, path + "?" + urlencode(params))
     return status, json.loads(body or "{}")
+
+
+def _flow(addr, jobs, **params):
+    """A trace as the dashboard reads it: the saved result, once the job that computes it is done."""
+    status, v = _api(addr, "/api/flow", **params)
+    if status == 200 and v.get("job"):
+        _settle(jobs, v["job"])
+        status, v = _api(addr, "/api/flow", **params)
+    return status, v
 
 
 def _write(root, rel, src):
@@ -60,58 +75,58 @@ def repo(tmp_path):
     _write(root, ".flows/push.json", json.dumps({"name": "push", "title": "Push",
                                                  "steps": [{"name": "Upload", "entries": ["lead_upload"]},
                                                            {"name": "Check", "entries": ["user_upload"]}]}))
+    for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "init"]):
+        subprocess.run(["git", "-C", str(root), *cmd], check=True, capture_output=True)
     (tmp_path / "outside").mkdir()
     return {"root": str(root), "allowed": str(tmp_path / "allowed"), "outside": str(tmp_path / "outside"),
             "tmp": tmp_path}
 
 
-def test_flow_page_is_served_without_baked_data(repo):
-    with _serve() as addr:
-        status, html = _req(addr, "/flow")
-    assert status == 200 and "window.FLOW_DATA = null;" in html and 'id="flowform"' in html
-    assert 'src="glossary.js"' in html
+def test_the_old_flow_page_opens_the_dashboards_flow_view(repo, tmp_path):
+    with _serve(tmp_path) as (addr, _):
+        _, _, to = _req(addr, "/flow?" + urlencode({"repo": "/x/svc", "q": "lead_upload", "journey": "/x/svc/.flows/push.json",
+                                                    "crossrepo": "/x/b", "explain": "1"}))
+    assert to == "/dashboard#flow?repo=%2Fx%2Fsvc&q=lead_upload&journey=push.json&others=%2Fx%2Fb&explain=1"
 
 
-def test_candidates_list_entrypoints_and_repo_journeys(repo):
-    with _serve() as addr:
+def test_candidates_list_entrypoints_and_repo_journeys(repo, tmp_path):
+    with _serve(tmp_path) as (addr, _):
         status, body = _api(addr, "/api/flow/candidates", repo=repo["root"])
     assert status == 200
     assert {"lead_upload", "user_upload"} <= {e["handler"] for e in body["entries"]}
-    assert [j["name"] for j in body["journeys"]] == ["push"]
+    assert [(j["name"], j["file"]) for j in body["journeys"]] == [("push", "push.json")]
 
 
-def test_flow_returns_page_data_and_ambiguity_then_pick(repo):
-    with _serve() as addr:
-        status, body = _api(addr, "/api/flow", repo=repo["root"], q="lead_upload")
+def test_flow_returns_page_data_and_ambiguity_then_pick(repo, tmp_path):
+    with _serve(tmp_path) as (addr, jobs):
+        status, v = _flow(addr, jobs, repo=repo["root"], q="lead_upload")
+        body = v["data"]
         assert status == 200 and body["narrative_meta"]["source"] == "facts"
         assert {"flow", "story", "timeline", "sources", "narrative"} <= set(body)
         assert any(t["table"] == "leads" for t in body["timeline"])
-        status, body = _api(addr, "/api/flow", repo=repo["root"], q="upload")
-        assert status == 409 and len(body["ranked"]) >= 2
-        status, body = _api(addr, "/api/flow", repo=repo["root"], q="upload", pick="1")
-        assert status == 200 and body["flow"]["entry"]["handler"] in {"lead_upload", "user_upload"}
+        status, v = _flow(addr, jobs, repo=repo["root"], q="upload")
+        assert v["data"]["ambiguous"] and len(v["data"]["ranked"]) >= 2           # choices, not a failure
+        status, v = _flow(addr, jobs, repo=repo["root"], q="upload", pick="1")
+        assert v["data"]["flow"]["entry"]["handler"] in {"lead_upload", "user_upload"}
 
 
-def test_flow_runs_a_journey_file(repo):
-    with _serve() as addr:
-        status, body = _api(addr, "/api/flow", repo=repo["root"], journey=repo["root"] + "/.flows/push.json")
-    assert status == 200
-    assert [p["kind"] for p in body["story"]] == ["step", "step"]
+def test_flow_runs_a_journey_by_its_file_name(repo, tmp_path):
+    with _serve(tmp_path) as (addr, jobs):
+        status, v = _flow(addr, jobs, repo=repo["root"], journey="push.json")
+    assert status == 200 and [p["kind"] for p in v["data"]["story"]] == ["step", "step"]
 
 
-def test_flow_trust_boundary(repo):
+def test_flow_trust_boundary(repo, tmp_path):
     root, outside = repo["root"], repo["outside"]
-    bad_journey = repo["tmp"] / "outside" / "j.json"
-    bad_journey.write_text("{}")
-    with _serve(allowed=[repo["allowed"]]) as addr:
-        assert _api(addr, "/api/flow", repo=outside, q="x")[0] == 403
-        assert _api(addr, "/api/flow/candidates", repo=root, journeys=outside)[0] == 403
-        assert _api(addr, "/api/flow", repo=root, q="lead_upload", crossrepo=outside)[0] == 403
-        assert _api(addr, "/api/flow", repo=root, journey=str(bad_journey))[0] == 403
-        assert _api(addr, "/api/flow", repo=root, journey=root + "/app/views.py")[0] == 403
-        assert _api(addr, "/api/flow", repo=root, q="lead_upload", crossrepo="-x")[0] == 400
-        assert _api(addr, "/api/flow", repo=root)[0] == 400                      # neither q nor journey
-    with _serve(token="s3cret") as addr:
+    with _serve(tmp_path / "a", allowed=[repo["allowed"]]) as (addr, _):
+        assert _api(addr, "/api/flow", repo=outside, q="x")[0] == 400               # not a repo it may analyze
+        assert _api(addr, "/api/flow/candidates", repo=outside)[0] == 400
+        assert _api(addr, "/api/flow", repo=root, q="lead_upload", others=outside)[0] == 400
+        assert _api(addr, "/api/flow", repo=root, journey=root + "/.flows/push.json")[0] == 400   # a path
+        assert _api(addr, "/api/flow", repo=root, journey="views.py")[0] == 400
+        assert _api(addr, "/api/flow", repo=root, q="lead_upload", others="-x")[0] == 400
+        assert _api(addr, "/api/flow", repo=root)[0] == 400                          # neither q nor journey
+    with _serve(tmp_path / "b", token="s3cret") as (addr, _):
         assert _api(addr, "/api/flow", repo=root, q="lead_upload")[0] == 401
         assert _api(addr, "/api/flow", repo=root, q="lead_upload", token="s3cret")[0] == 200
 

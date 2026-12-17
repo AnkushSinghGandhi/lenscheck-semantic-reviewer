@@ -7,6 +7,7 @@ import subprocess
 import sys
 from http.client import HTTPConnection
 
+from lenscheck.server.jobs import Jobs, Store
 from test_access import ACCESS
 from test_serve_dashboard import HERE, _get, _start, stop  # noqa: F401  (stop is a fixture)
 
@@ -61,7 +62,9 @@ def test_someone_with_no_role_is_turned_away(tmp_path, stop):
 
 
 def test_trace_needs_the_trace_capability(tmp_path, stop):
-    httpd = _srv(tmp_path, stop)
+    jobs = Jobs(Store(str(tmp_path / "results")), {"local": True, "clone_dir": None, "allowed_orgs": [],
+                                                   "timeout": 300, "policy": None, "out": str(tmp_path)})
+    httpd = _srv(tmp_path, stop, jobs=jobs)
     viewer, eng = {"X-Forwarded-Groups": "acme"}, {"X-Forwarded-Groups": "acme:backend"}
     assert _get(httpd, "/api/flow?repo=/nope&q=x", viewer)[0] == 403
     assert _get(httpd, "/api/flow/candidates?repo=/nope", viewer)[0] == 403
@@ -88,8 +91,10 @@ def test_dashboard_mode_serves_only_the_dashboard(tmp_path, stop):
     stop(httpd)
     r = _req(httpd, "GET", "/")
     assert r.status == 302 and r.getheader("Location") == "/dashboard"
-    for p in ("/dashboard", "/flow", "/glossary.js", "/healthz", "/api/dashboard", "/api/config"):
+    for p in ("/dashboard", "/glossary.js", "/healthz", "/api/dashboard", "/api/config"):
         assert _get(httpd, p)[0] == 200, p
+    assert _req(httpd, "GET", "/flow?repo=acme/shop&q=orders/").getheader("Location") == \
+        "/dashboard#flow?repo=acme%2Fshop&q=orders%2F"                       # a catalog link: the Flow view
     for p in ("/app", "/map", "/crossrepo", "/api/review?repo=x", "/api/map?repo=x", "/api/source?repo=x",
               "/api/prs", "/api/demos", "/api/refs?repo=x", "/api/invariants?repo=x", "/api/crossrepo?repos=x"):
         assert _get(httpd, p)[0] == 404, p
@@ -103,10 +108,15 @@ def test_dashboard_mode_redirect_keeps_the_base_path(tmp_path, stop):
     assert r.status == 302 and r.getheader("Location") == "/lc/dashboard"
 
 
-def test_full_serve_is_unchanged(tmp_path, stop):
-    httpd = _start(tmp_path, data=copy.deepcopy(DATA))
+def test_full_serve_sends_the_old_pages_to_the_dashboard(tmp_path, stop):
+    httpd = _start(tmp_path, data=copy.deepcopy(DATA), preload={"pr": "12"})
     stop(httpd)
-    assert _get(httpd, "/")[0] == 200 and _get(httpd, "/map")[0] == 200
+    loc = lambda p: _req(httpd, "GET", p).getheader("Location")  # noqa: E731
+    assert loc("/") == "/dashboard#impact?pr=12"                         # `lenscheck serve --pr 12`
+    assert loc("/?pr=3&token=t") == "/dashboard?token=t#impact?pr=3" and loc("/app") == "/dashboard#impact"
+    assert loc("/map.html?repo=/x&ref=dev") == "/dashboard#map?repo=%2Fx&branch=dev"
+    assert loc("/crossrepo?repos=/x,/y") == "/dashboard#crossrepo?repos=%2Fx%2C%2Fy"
+    assert _get(httpd, "/dashboard")[0] == 200
 
 
 def test_dashboard_serve_refuses_an_open_bind_without_auth(tmp_path):

@@ -14,7 +14,6 @@ from test_jobs import _post, _settle
 from test_serve_dashboard import _get, _start, stop  # noqa: F401
 from test_sync import _git, _remote
 
-JOB = {"X-Lenscheck-View": "job"}
 
 
 @pytest.fixture
@@ -98,22 +97,21 @@ def _local(tmp_path, stop, repo, **extra):
     return httpd, jobs
 
 
-def test_the_dashboard_asks_the_job_api_and_the_old_page_still_gets_its_answer(repo, tmp_path, stop):
+def test_the_dashboard_asks_the_job_api_about_this_machines_repo(repo, tmp_path, stop):
     httpd, jobs = _local(tmp_path, stop, repo)
     cfg = json.loads(_get(httpd, "/api/config")[1])
     assert cfg["mode"] == "local" and cfg["repo"] == repo
-    code, body = _get(httpd, f"/api/map?repo={repo}", JOB)
+    code, body = _get(httpd, f"/api/map?repo={repo}")
     v = json.loads(body)
     assert code == 200 and v["state"] == "running" and v["job"]["kind"] == "map"
     _settle(jobs, v["job"])
-    v = json.loads(_get(httpd, f"/api/map?repo={repo}", JOB)[1])
+    v = json.loads(_get(httpd, f"/api/map?repo={repo}")[1])
     assert v["state"] == "fresh" and v["sha"].startswith("wt-")
-    old = json.loads(_get(httpd, f"/api/map?repo={repo}")[1])     # app.html's direct call, unchanged
-    assert "apps" in old and "state" not in old
-    refs = json.loads(_get(httpd, f"/api/refs?repo={repo}", JOB)[1])
+    assert json.loads(_get(httpd, f"/api/map?repo={repo}")[1])["state"] == "fresh"   # no header needed
+    refs = json.loads(_get(httpd, f"/api/refs?repo={repo}")[1])
     assert refs["current"] == "main" and refs["default"] == "main"
-    assert repo in json.loads(_get(httpd, "/api/repos", JOB)[1])["cloned"]
-    assert _get(httpd, f"/api/map?repo={tmp_path}", JOB)[0] == 400                # not a git repo
+    assert repo in json.loads(_get(httpd, "/api/repos")[1])["cloned"]
+    assert _get(httpd, f"/api/map?repo={tmp_path}")[0] == 400                # not a git repo
 
 
 def test_a_public_demo_server_shows_demos_and_reads_nothing_else(repo, tmp_path, stop):
@@ -124,14 +122,14 @@ def test_a_public_demo_server_shows_demos_and_reads_nothing_else(repo, tmp_path,
     httpd, _ = _local(tmp_path, stop, repo, demo_only=True, demos=serve._load_demos(str(d)), demo_dir=str(d),
                       data={"schema": 1, "repos": []})
     assert json.loads(_get(httpd, "/api/demos")[1])["demos"][0]["id"] == "purge"
-    assert json.loads(_get(httpd, "/api/review?demo=purge", JOB)[1])["title"] == "An open purge"
+    assert json.loads(_get(httpd, "/api/review?demo=purge")[1])["title"] == "An open purge"
     cfg = json.loads(_get(httpd, "/api/config")[1])
     assert cfg["demo_only"] and repo not in json.dumps(cfg)                    # no path of this machine
     assert _get(httpd, "/api/dashboard")[0] == 404                             # the page opens on the examples
     assert _get(httpd, "/diffview.js")[0] == 200
-    assert _get(httpd, f"/api/map?repo={repo}", JOB)[0] == 403 and _get(httpd, f"/api/refs?repo={repo}")[0] == 403
+    assert _get(httpd, f"/api/map?repo={repo}")[0] == 403 and _get(httpd, f"/api/refs?repo={repo}")[0] == 403
     for path in ("/api/invariants/confirm", "/api/jobs"):                       # and takes no writes
-        assert _post(httpd, path, {"repo": repo, "id": "x", "kind": "map"}, JOB)[0] == 403
+        assert _post(httpd, path, {"repo": repo, "id": "x", "kind": "map"})[0] == 403
 
 
 def test_only_this_machine_by_default_and_a_network_bind_needs_a_login(monkeypatch):
@@ -179,7 +177,7 @@ def test_a_local_trace_reads_journeys_from_flows_and_the_picker_suggests_entrypo
                         "others": [], "explain": True, "refresh": True})
     assert asked == {"explain": True, "refresh": True} and out["timeline"] is not None
     httpd, _ = _local(tmp_path, stop, repo)
-    c = json.loads(_get(httpd, f"/api/flow/candidates?repo={repo}", JOB)[1])
+    c = json.loads(_get(httpd, f"/api/flow/candidates?repo={repo}")[1])
     assert [j["file"] for j in c["journeys"]] == ["order.json"]
     assert {"kind": "http", "route": "orders/purge/", "handler": "purge"} in c["entries"]
 
@@ -192,16 +190,16 @@ def test_local_confirm_puts_a_discovered_rule_in_the_rules_file_and_never_breaks
     jobs.store.put(*jobs_mod.target({"kind": "invariants", "repo": jobs_mod.canon(repo)}),
                    {"sha": "x", "data": {"candidates": [cand], "confirmed_ids": []}})
     confirm = {"repo": repo, "id": "auth-before-write"}
-    code, r = _post(httpd, "/api/invariants/confirm", confirm, JOB)
+    code, r = _post(httpd, "/api/invariants/confirm", confirm)
     assert code == 200 and r["confirmed_ids"] == ["auth-before-write"] and r["file"] == str(rules)
     saved, = json.loads(rules.read_text())
     assert saved["confirmed"] and saved["owner"] == "local" and saved["baseline_exceptions"] == ["orders/purge/"]
-    assert _post(httpd, "/api/invariants/confirm", confirm, JOB)[0] == 409             # already confirmed
-    assert _post(httpd, "/api/invariants/confirm", {**confirm, "id": "nope"}, JOB)[0] == 404
-    v = json.loads(_get(httpd, f"/api/invariants?repo={repo}", JOB)[1])
+    assert _post(httpd, "/api/invariants/confirm", confirm)[0] == 409             # already confirmed
+    assert _post(httpd, "/api/invariants/confirm", {**confirm, "id": "nope"})[0] == 404
+    v = json.loads(_get(httpd, f"/api/invariants?repo={repo}")[1])
     assert v["can_confirm"] and v["data"]["confirmed_ids"] == ["auth-before-write"]   # the file counts
     rules.write_text("{broken")
-    assert _post(httpd, "/api/invariants/confirm", confirm, JOB)[0] == 409 and rules.read_text() == "{broken"
+    assert _post(httpd, "/api/invariants/confirm", confirm)[0] == 409 and rules.read_text() == "{broken"
     other, _ = _local(tmp_path / "b", stop, repo, local_owner=True)                     # no --invariants
-    v = json.loads(_get(other, f"/api/invariants?repo={repo}", JOB)[1])
+    v = json.loads(_get(other, f"/api/invariants?repo={repo}")[1])
     assert not v["can_confirm"] and "--invariants" in v["confirm_note"]
