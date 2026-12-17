@@ -1,0 +1,194 @@
+"""The hosted dashboard in a real browser: every view loads with no JS error, Audit refreshes, an Impact report's
+drill-down buttons land on the right view, and a new commit shows as stale until Refresh.
+
+Drives headless Chrome over the DevTools protocol against a dashboard on two local bare repos, with the real
+job runner (child processes). Skipped when Chrome or `websockets` is missing."""
+import asyncio
+import json
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from lenscheck.server import dashboard
+from lenscheck.server import jobs as jobs_mod
+from lenscheck.server import serve
+from test_dashboard import _shop, _write
+from test_sync import _base, _billing, _git, _policy, _remote
+
+websockets = pytest.importorskip("websockets")
+CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+pytestmark = pytest.mark.skipif(not CHROME, reason="no Chrome to drive")
+
+VIEWS = ["overview", "prs", "impact", "audit", "repos", "shared", "pii", "inv", "flow", "map", "crossrepo",
+         "alerts", "settings"]
+INV = [{"id": "auth-before-write", "statement": "Authenticated access before any DB write", "severity": "critical",
+        "baseline_exceptions": [], "confirmed": True}]
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    """Two monitored repos (shop has a `feat` branch adding an open delete), refreshed, served hosted."""
+    remotes, clones, out = tmp_path / "remotes", tmp_path / "clones", tmp_path / "dash"
+    shop, bare = _remote(remotes, "acme/shop", _shop)
+    _remote(remotes, "acme/billing", _billing)
+    _write(shop, ".lenscheck/invariants.json", json.dumps(INV))
+    _git(shop, "add", "-A")
+    _git(shop, "commit", "-qm", "team rules")
+    _git(shop, "push", "-q", str(bare), "main")
+    _git(shop, "checkout", "-q", "-b", "feat")
+    _write(shop, "orders/views.py", "from .models import Order\ndef create(request):\n"
+           "    Order.objects.create(email=request.POST['email'])\n"
+           "def cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n")
+    _write(shop, "urls.py", "from django.urls import path\nfrom orders import views\n"
+           "urlpatterns = [path('orders/', views.create), path('orders/cancel/', views.cancel)]\n")
+    _git(shop, "add", "-A")
+    _git(shop, "commit", "-qm", "cancel orders")
+    _git(shop, "push", "-q", str(bare), "feat")
+    _git(shop, "checkout", "-q", "main")
+    monkeypatch.setenv("LENSCHECK_GIT_BASE", _base(remotes))
+    policy = _policy(tmp_path / "policy.json", ["acme/shop", "acme/billing"])
+    out.mkdir()
+    dashboard.refresh_monitored(policy, str(clones), str(out))
+    cfg = {"repo": "", "invariants": "", "token": "", "allowed": [], "base_path": "", "preload": {}, "demos": {},
+           "demo_dir": "", "dashboard_dir": str(out), "app": "dashboard", "local_owner": True, "policy": policy,
+           "policy_default": False, "policy_http": None, "policy_ttl": 60, "clone_dir": str(clones),
+           "allowed_orgs": ["acme"], "pii_groups": [], "admin_groups": [], "trust_proxy": False}
+    ctx = {"clone_dir": str(clones), "allowed_orgs": ["acme"], "timeout": 300, "policy": policy, "out": str(out)}
+    cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(str(out / "results")), ctx)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(cfg))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "shop": shop, "bare": bare}
+    httpd.shutdown()
+
+
+class Browser:
+    """Just enough of the DevTools protocol: evaluate, wait for a condition, collect uncaught errors."""
+
+    def __init__(self, ws):
+        self.ws, self.n, self.errors = ws, 0, []
+
+    async def call(self, method, **params):
+        self.n += 1
+        i = self.n
+        await self.ws.send(json.dumps({"id": i, "method": method, "params": params}))
+        while True:
+            m = json.loads(await self.ws.recv())
+            if m.get("method") == "Runtime.exceptionThrown":
+                self.errors.append(m["params"]["exceptionDetails"].get("exception", {}).get("description", "?")[:300])
+            if m.get("id") == i:
+                return m.get("result", {})
+
+    async def js(self, expr):
+        r = await self.call("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in r:
+            raise AssertionError(f"{expr!r} threw: {r['exceptionDetails'].get('text')}")
+        return r.get("result", {}).get("value")
+
+    async def wait(self, expr, secs=120):
+        for _ in range(secs * 4):
+            if await self.js(f"!!({expr})"):
+                return
+            await asyncio.sleep(0.25)
+        seen = await self.js("(document.querySelector('main section:not([hidden])')||document.body).innerText.slice(0,800)")
+        raise AssertionError(f"timed out waiting for {expr}; the page shows:\n{seen}\nJS errors: {self.errors}")
+
+    async def go(self, url):
+        await self.call("Page.navigate", url=url)
+        await self.wait("document.readyState==='complete'", 20)
+
+
+@pytest.fixture
+def chrome(tmp_path):
+    port = _free_port()
+    proc = subprocess.Popen([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", f"--remote-debugging-port={port}",
+                             f"--user-data-dir={tmp_path / 'chrome'}", "--window-size=1300,1000", "about:blank"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    page = None
+    for _ in range(80):
+        try:
+            page = next(t for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json")) if t["type"] == "page")
+            break
+        except Exception:
+            time.sleep(0.25)
+    if page is None:
+        proc.kill()
+        pytest.skip("Chrome did not start")
+    yield page["webSocketDebuggerUrl"]
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
+    monkeypatch.setattr(jobs_mod, "FORCE_EVERY", 0)             # this test presses Refresh twice in a minute
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            base = site["url"] + "/dashboard"
+            await b.go(base)
+            await b.wait("document.querySelector('.side .nav-item.hosted:not([hidden])')", 20)
+
+            # every view mounts with no JS error
+            for v in VIEWS:
+                await b.js(f"location.hash='{v}'")
+                await b.wait(f"!document.getElementById('s-{v}').hidden", 10)
+            await asyncio.sleep(1)
+            assert b.errors == [], b.errors
+
+            # the Impact report of feat against main, and its drill-downs
+            await b.js("location.hash='impact?repo=acme/shop&base=main&head=feat'")
+            await b.wait("document.querySelector('#impactRoot .verdict .big')", 180)
+            assert await b.js("!!document.querySelector('#impactRoot .verdict .sev.crit')")      # the verdict's severity
+            links = await b.js("Object.fromEntries([...document.querySelectorAll('#impactRoot .drill a')]"
+                               ".map(a=>[a.innerText,a.getAttribute('href')]))")
+            assert {"Map →", "Trace →", "Shared with →", "Rule →"} <= set(links), links
+            head = await b.js("document.querySelector('#impactRoot .verdict').parentElement.querySelector('.sub').innerText")
+            for label, view, ready in (("Map →", "map", "#mapRoot details.mv-ep[open]"),
+                                       ("Trace →", "flow", "#flowRoot [data-f=title]"),
+                                       ("Shared with →", "crossrepo", "#crossrepoRoot details.mv-app"),
+                                       ("Rule →", "inv", "#invRoot [role=status]")):
+                await b.js(f"location.hash={json.dumps(links[label])}")
+                await b.wait(f"!document.getElementById('s-{view}').hidden", 10)
+                await b.wait(f"document.querySelector('{ready}')", 180)
+            assert "@" not in links["Map →"] and "branch=" in links["Map →"]      # at the reviewed commit
+            assert head and b.errors == [], b.errors
+
+            # Audit: add, see the rows, refresh
+            await b.js("location.hash='audit?targets=acme/shop'")
+            await b.wait("document.querySelector('#auditRoot tbody tr td code')", 180)
+            await b.js("[...document.querySelectorAll('#auditRoot .au-row button')].find(x=>x.innerText==='Refresh').click()")
+            await b.wait("document.querySelector('#auditRoot .au-row .st').innerText.includes('Fresh')", 180)
+
+            # a new commit on main: once fetched the audit is stale, and Refresh brings it up to date
+            _write(site["shop"], "NOTE.md", "a change")
+            _git(site["shop"], "add", "-A")
+            _git(site["shop"], "commit", "-qm", "note")
+            _git(site["shop"], "push", "-q", str(site["bare"]), "main")
+            new = _git(site["shop"], "rev-parse", "HEAD")
+            await b.js("LCJobs.post({kind:'sync',repo:'acme/shop'})")
+            await b.js("location.hash='overview'")
+            await asyncio.sleep(3)
+            await b.js("location.hash='audit?targets=acme/shop'")
+            await b.wait("document.querySelector('#auditRoot .au-row .st').innerText.includes('Newer commit')", 60)
+            await b.js("[...document.querySelectorAll('#auditRoot .au-row button')].find(x=>x.innerText==='Refresh').click()")
+            await b.wait(f"document.querySelector('#auditRoot .au-row').innerText.includes('{new[:7]}')", 180)
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())

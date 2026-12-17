@@ -56,8 +56,13 @@
   }
 
   function refresh(bodies, path, render, onError) {
-    return Promise.all([].concat(bodies).map(post)).then(function () {
-      return show(path, render, onError);
+    return Promise.all([].concat(bodies).map(post)).then(function (res) {
+      // pressed again within the throttle: say so on the first render instead of silently doing nothing
+      var first = res.some(function (d) { return (d.jobs || []).some(function (j) { return j.note === "throttled"; }); });
+      return show(path, function (view) {
+        if (first) { first = false; view = Object.assign({}, view, { throttled: true }); }
+        render(view);
+      }, onError);
     }).catch(function (e) {
       if (onError) onError(e);
     });
@@ -78,6 +83,7 @@
     var parts = ["as of " + when(view.computed_at), short];
     if (view.state === "stale") parts.push("a newer commit exists, press Refresh");
     if (view.error) parts.push("last refresh failed: " + view.error);
+    if (view.throttled) parts.push("refreshed a moment ago: press Refresh again in a minute");
     return parts.filter(Boolean).join(" · ");
   }
 
