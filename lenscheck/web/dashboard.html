@@ -2409,12 +2409,15 @@ function route(){const h=location.hash.slice(1),i=h.indexOf("?");
   return {s:i<0?h:h.slice(0,i),p:Object.fromEntries(new URLSearchParams(i<0?"":h.slice(i+1)))}}
 function hashOf(s,p){const q=new URLSearchParams();for(const k in p||{})if(p[k]!=null&&p[k]!=="")q.set(k,p[k]);
   const qs=q.toString();return "#"+s+(qs?"?"+qs:"")}
-function setParams(s,p){history.replaceState(null,"",location.pathname+location.search+hashOf(s,p))}   // no re-route
+let ROUTED=null;   // the address go() last showed
+function setParams(s,p){   // no re-route; and while a navigation is pending, a late view must not pull the address back
+  if(location.hash!==ROUTED)return;
+  history.replaceState(null,"",location.pathname+location.search+hashOf(s,p));ROUTED=location.hash}
 function invRule(id){   // a rule id → the statement the Invariants table is keyed by
   for(const r of OK_REPOS)for(const f of (r.invariants&&r.invariants.findings)||[])if(f.id===id&&f.stmt)return f.stmt;
   return id;
 }
-function go(s,p){p=p||{};
+function go(s,p){p=p||{};ROUTED=location.hash;
   if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
