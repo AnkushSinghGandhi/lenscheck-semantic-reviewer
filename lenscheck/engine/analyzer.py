@@ -135,6 +135,7 @@ class RepoIndex:
         self.perm_consts: dict[str, list] = {}     # PERMISSION_CONSTANT -> [class names] (unambiguous)
         self.model_tables: dict[str, str] = {}     # Model -> explicit Meta.db_table (SQL table name)
         self.model_managers: dict[str, str] = {}   # Model -> its custom Manager class (from `objects = X()`)
+        self.named_managers: dict[str, set] = {}   # Model -> other names it assigns a manager to (`active = X()`)
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
         self.import_aliases: dict[str, dict] = {}  # file -> {asname: name} from `from x import Name as Alias`
         self.from_imports: dict[str, dict] = {}    # file -> {local name: [(module, name, level)]} from `from m import n`
@@ -252,6 +253,9 @@ class RepoIndex:
                 mgr = _class_manager(child)                   # `objects = OrderManager()` → custom manager
                 if mgr:
                     self.model_managers[child.name] = mgr
+                named = _class_named_managers(child)          # `active = ActiveManager()` → `Topic.active.filter()`
+                if named:
+                    self.named_managers.setdefault(child.name, set()).update(named)
                 self._index_defs(child, path, toplevel=False)  # methods live under the class, not the module
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.funcs.setdefault(child.name, []).append((child, path, toplevel))
@@ -390,6 +394,16 @@ class RepoIndex:
 
     def find_class(self, name: str, near: str = ""):
         return _pick(self.classes.get(name), near)
+
+    def is_manager(self, model: str, attr: str, _seen=()) -> bool:
+        """Is `Model.<attr>` a manager: `objects`, or a name the model or a repo base class assigns one to
+        (`active = ActiveManager()` on an abstract base counts for every subclass)."""
+        if attr == "objects" or attr in self.named_managers.get(model, ()):
+            return True
+        if model in _seen:
+            return False
+        return any(self.is_manager(_base_id(b), attr, _seen + (model,))
+                   for cls, _ in self.classes.get(model, []) for b in cls.bases if _base_id(b))
 
     def find_func(self, name: str, near: str = "", toplevel_only: bool = False):
         """Resolve a function by name. `toplevel_only=True` (the bare-call follow path) drops class
@@ -844,6 +858,21 @@ class FactCollector(ast.NodeVisitor):
             return m, (f.attr if f.attr in (ORM_READ | ORM_WRITE) else "all")
         return None, None
 
+    def _named_manager(self, f):
+        """`Topic.active.filter(...)`: a manager under another name than `objects`, declared on the model or a
+        repo base class. Only a declared manager counts, so a nested class or `_meta` (`Topic.Status.choices`)
+        never reads as a table."""
+        if self.index is None or not isinstance(f, ast.Attribute) \
+                or f.attr not in (ORM_READ | ORM_WRITE | _SAME_MODEL_METHODS):
+            return None, None
+        cur = f.value
+        while isinstance(cur, ast.Call):
+            cur = cur.func.value if isinstance(cur.func, ast.Attribute) else None
+        if not (isinstance(cur, ast.Attribute) and isinstance(cur.value, ast.Name)) or cur.attr == "objects" \
+                or not self.index.is_manager(cur.value.id, cur.attr):
+            return None, None
+        return cur.value.id, (f.attr if f.attr in (ORM_READ | ORM_WRITE) else "all")
+
     def _reverse_manager(self, f):
         """`check.flip_set.order_by(...)` — Django's default reverse-FK manager is `<model name lowercased>_set`.
         Resolve the stem against the repo's class names; no unique match records nothing (never invent a
@@ -912,6 +941,8 @@ class FactCollector(ast.NodeVisitor):
             model, method = self._reverse_manager(f)
         if not model:
             model, method = self._property_manager(f)
+        if not model:
+            model, method = self._named_manager(f)
         if not model and self.index is not None:
             sub, meth = _subscript_objects(f)
             if sub and isinstance(sub.value, ast.Name) and meth in ORM_READ | ORM_WRITE:
@@ -2229,6 +2260,25 @@ def _class_manager(classdef):
     return None
 
 
+# django-taggit / modelcluster: `tags = TaggableManager()` manages a tag table, never the model it sits on
+_TAG_MANAGERS = {"TaggableManager", "ClusterTaggableManager"}
+
+
+def _class_named_managers(classdef):
+    """Names other than `objects` a model assigns a manager to: `active = ActiveManager()`, `objects2 =
+    models.Manager()`, `published = PublishedQuerySet.as_manager()`, `live = Base.from_queryset(LiveQuerySet)()`."""
+    names = set()
+    for s in classdef.body:
+        if not (isinstance(s, ast.Assign) and isinstance(s.value, ast.Call)):
+            continue
+        fn = s.value.func
+        called = _dotted(fn.func if isinstance(fn, ast.Call) else fn)
+        if called.endswith(("Manager", ".as_manager", ".from_queryset")) \
+                and called.split(".")[-1] not in _TAG_MANAGERS:
+            names |= {t.id for t in s.targets if isinstance(t, ast.Name) and t.id != "objects"}
+    return names
+
+
 def _class_ref(node):
     """`Check` / `models.Check` / "Check" / "api.Check" → "Check"; anything else → None."""
     if isinstance(node, ast.Name):
@@ -2584,9 +2634,9 @@ def _view_model(index, cls_name, near, _seen=()):
             elif t.id == "queryset":
                 n = v
                 while isinstance(n, (ast.Call, ast.Attribute)):
-                    if isinstance(n, ast.Attribute) and n.attr == "objects" \
-                            and isinstance(n.value, (ast.Name, ast.Attribute)):
-                        m = _base_id(n.value)                       # `X.objects` / `models.X.objects`
+                    if isinstance(n, ast.Attribute) and isinstance(n.value, (ast.Name, ast.Attribute)) \
+                            and index.is_manager(_base_id(n.value), n.attr):
+                        m = _base_id(n.value)                       # `X.objects` / `models.X.objects` / `X.active`
                         break
                     n = n.func if isinstance(n, ast.Call) else n.value
             elif t.id in ("serializer_class", "form_class") and isinstance(v, (ast.Name, ast.Attribute)):
@@ -3294,6 +3344,14 @@ def _rel(index, path):
 # tells consumers it isn't network-reachable, so auth is n/a — never an "unauthenticated" finding.
 _TASK_DECOS = {"shared_task", "task", "periodic_task", "app_task"}      # celery @shared_task / @app.task
 _SIGNAL_DECOS = {"receiver"}                                           # django @receiver(post_save, …)
+# what Celery itself fires: app hooks (`@app.on_after_finalize.connect`) and celery.signals (`@beat_init.connect`)
+_CELERY_SIGNALS = {"on_configure", "on_after_configure", "on_after_finalize", "on_after_fork",
+                   "beat_init", "beat_embedded_init", "celeryd_init", "celeryd_after_setup", "import_modules",
+                   "worker_init", "worker_before_create_process", "worker_ready", "worker_process_init",
+                   "worker_process_shutdown", "worker_shutting_down", "worker_shutdown", "heartbeat_sent",
+                   "before_task_publish", "after_task_publish", "task_received", "task_prerun", "task_postrun",
+                   "task_success", "task_failure", "task_retry", "task_revoked", "task_rejected", "task_unknown",
+                   "task_internal_error", "setup_logging", "after_setup_logger", "after_setup_task_logger"}
 DJANGO_SIGNALS = {"pre_save", "post_save", "pre_delete", "post_delete", "m2m_changed", "pre_init",
                   "post_init", "pre_migrate", "post_migrate", "request_started", "request_finished",
                   "got_request_exception", "user_logged_in", "user_logged_out", "user_login_failed"}
@@ -3318,6 +3376,16 @@ def _deco_names(node):
         f = d.func if isinstance(d, ast.Call) else d
         names.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
     return names
+
+
+def _celery_hook(node):
+    """`@app.on_after_finalize.connect` → "on_after_finalize", `@beat_init.connect` → "beat_init": the Celery
+    signal that runs the function."""
+    for d in node.decorator_list:
+        parts = _dotted(d.func if isinstance(d, ast.Call) else d).split(".")
+        if len(parts) > 1 and parts[-1] == "connect" and parts[-2] in _CELERY_SIGNALS:
+            return parts[-2]
+    return ""
 
 
 def _receiver_trigger(node):
@@ -3369,8 +3437,8 @@ def _inherited_methods(index, cls_name, _stack=(), near="", resolve=False):
 
 
 def job_entrypoints(index, only=None):
-    """Celery tasks, management-command handle() methods and signal receivers (`@receiver` and
-    `post_save.connect(h, sender=M)`), each analyzed like an endpoint. Best-effort: one bad def never
+    """Celery tasks, management-command handle() methods, signal receivers (`@receiver` and
+    `post_save.connect(h, sender=M)`) and Celery signal handlers, each analyzed like an endpoint. Best-effort: one bad def never
     sinks the run. `methods` carries the trigger (celery / manage.py / post_save:Order)."""
     out, seen = [], {}
 
@@ -3396,6 +3464,10 @@ def job_entrypoints(index, only=None):
                 add("task", f"task:{name}", name, [node], path, "celery")
             elif decos & _SIGNAL_DECOS:
                 add("signal", f"signal:{name}", name, [node], path, _receiver_trigger(node))
+            elif "connect" in decos:                        # a Celery signal: runs when the worker or beat fires it
+                hook = _celery_hook(node)
+                if hook:
+                    add("signal", f"signal:{name}", name, [node], path, f"celery:{hook}")
     for handler, sig, sender in index.signal_connects:
         node, path = index.find_func(handler, toplevel_only=True)
         if node is not None:
