@@ -183,13 +183,14 @@ VIEWER = {"X-Forwarded-Groups": "acme", "X-Forwarded-User": "vi"}
 ENGINEER = {"X-Forwarded-Groups": "acme, acme:backend", "X-Forwarded-User": "ana"}
 
 
-def _hosted(tmp_path, stop, fake=None):
+def _hosted(tmp_path, stop, fake=None, **extra):
     fake = fake or Fake()
     jobs = _jobs(tmp_path, fake)
+    tmp_path.mkdir(parents=True, exist_ok=True)
     f = tmp_path / "policy.json"
     f.write_text(json.dumps(POLICY))
     httpd = _start(tmp_path, app="dashboard", jobs=jobs, clone_dir=str(tmp_path / "repos"),
-                   allowed_orgs=["acme"], policy=f"file:{f}", trust_proxy=True)
+                   allowed_orgs=["acme"], policy=f"file:{f}", trust_proxy=True, **extra)
     stop(httpd)
     return httpd, jobs, fake
 
@@ -272,7 +273,7 @@ def test_the_hosted_app_serves_the_tool_pages_and_nothing_that_writes_files(tmp_
     httpd, _, _ = _hosted(tmp_path, stop)
     for page in ("/map", "/app", "/crossrepo", "/jobs.js", "/dashboard"):
         assert _get(httpd, page)[0] == 200, page
-    assert _post(httpd, "/api/invariants/confirm", {"repo": "acme/shop"}, ENGINEER)[0] == 404
+    assert _post(httpd, "/api/invariants/confirm", {"repo": "acme/shop"}, ENGINEER)[0] == 403   # opens a PR, leads only
     assert json.loads(_get(httpd, "/api/config")[1])["hosted"] is True
 
 

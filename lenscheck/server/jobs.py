@@ -25,7 +25,7 @@ from lenscheck.review.diff import CRIT, HIGH
 from lenscheck.rules import policy as policy_mod
 from lenscheck.server import dashboard as dash
 
-KINDS = ("sync", "map", "audit", "review", "crossrepo", "dashboard")
+KINDS = ("sync", "map", "audit", "review", "crossrepo", "dashboard", "invariants", "blame", "flow")
 RETRY_AFTER = 60        # seconds before a failed analysis is tried again without being asked
 FORCE_EVERY = 60        # seconds between two forced refreshes of one result by one person
 DASHBOARD_EVERY = 300   # seconds between two Overview refreshes, whoever presses it (minutes of CPU each)
@@ -83,6 +83,12 @@ def target(spec):
         return kind, spec["repo"], _hash(*parts, *sorted(spec.get("others") or []))
     if kind == "sync":
         return kind, spec["repo"], "clone"
+    if kind == "invariants":                    # discovery walks the default branch's history
+        return kind, spec["repo"], "default"
+    if kind == "blame":
+        return kind, spec["repo"], _hash(spec["id"], spec.get("route") or "")
+    if kind == "flow":
+        return kind, spec["repo"], _hash(*(str(spec.get(k) or "") for k in ("branch", "q", "journey", "pick")))
     branch = spec.get("branch") or ""
     return kind, spec["repo"], f"{_safe(branch)}-{_hash(branch)}"
 
@@ -265,7 +271,8 @@ def run_job(ctx, spec):
             slug, branch = _repo_branch(item)
             repos.append(f"{_clone(ctx, slug)}@{local_sha(ctx, {'kind': 'audit', 'repo': slug, 'branch': branch})}")
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
-    work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha}
+    work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
+            **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
     return sha, _analyze(ctx, work)
 
 
@@ -446,6 +453,8 @@ class Jobs:
 # ---- reading a request -----------------------------------------------------------------------------------
 
 _REF = re.compile(r"^[\w][\w./+-]{0,199}$")
+_RULE_ID = re.compile(r"^[a-z0-9-]+(:[^,\s]{1,180})?$")      # a rule id, as the settings' accepted entries write it
+_JOURNEY = re.compile(r"^[\w.-]{1,120}\.(ya?ml|json)$")      # a file name in the repo's .lenscheck/journeys
 MAX_TARGETS = 20
 
 
@@ -469,13 +478,41 @@ def job_specs(kind, params, slug_ok):
     reason fit to show the person."""
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
-    if kind == "dashboard":
-        return [{"kind": kind}]
 
     def repo_of(slug):
         if not isinstance(slug, str) or not slug_ok(slug):
             raise ValueError(f"repo {slug!r} is not available here")
         return slug
+
+    if kind == "dashboard":
+        return [{"kind": kind}]
+    if kind == "invariants":
+        return [{"kind": kind, "repo": repo_of(params.get("repo"))}]
+    if kind == "blame":
+        rule, route = params.get("id"), params.get("route") or None
+        if not isinstance(rule, str) or not _RULE_ID.match(rule):
+            raise ValueError("invalid rule id")
+        if route is not None and (not isinstance(route, str) or len(route) > 300 or route.startswith("-")
+                                  or any(ord(ch) < 32 for ch in route)):
+            raise ValueError("invalid route")
+        return [{"kind": kind, "repo": repo_of(params.get("repo")), "id": rule, "route": route}]
+    if kind == "flow":
+        q, journey, pick = params.get("q") or None, params.get("journey") or None, params.get("pick")
+        if bool(q) == bool(journey):
+            raise ValueError("give q (an entrypoint) or journey (a file name), not both")
+        if q is not None and (not isinstance(q, str) or len(q) > 300 or q.startswith("-")
+                              or any(ord(ch) < 32 for ch in q)):
+            raise ValueError("invalid q")
+        if journey is not None and (not isinstance(journey, str) or not _JOURNEY.match(journey)):
+            raise ValueError("invalid journey: a file name in .lenscheck/journeys")
+        if pick not in (None, ""):
+            if not re.fullmatch(r"[1-9][0-9]?", str(pick)):
+                raise ValueError("invalid pick")
+            pick = int(pick)
+        else:
+            pick = None
+        return [{"kind": kind, "repo": repo_of(params.get("repo")), "branch": _ref(params.get("branch"), "branch"),
+                 "q": q, "journey": journey, "pick": pick}]
 
     if kind == "crossrepo":
         items = _items(params.get("repos"))
