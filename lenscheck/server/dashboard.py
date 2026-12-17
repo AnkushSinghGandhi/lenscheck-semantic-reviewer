@@ -309,31 +309,36 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
         url = f"{base_url}{slug}.git"
         entry["path"] = dest
         entry["synced_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if not os.path.isdir(os.path.join(dest, ".git")):
-            r = run(["git", "clone", "-q", "--filter=blob:none", url, dest],
-                    env=env, capture_output=True, text=True)
-            if r.returncode != 0:
-                entry["error"] = "clone failed: " + _err_tail(r)
-        else:
-            f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
-            if f.returncode != 0:
-                entry["error"] = "update failed: " + _err_tail(f)
-            else:
-                rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
-                         env=env, capture_output=True, text=True)
-                if rs.returncode != 0:
-                    rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
-                             env=env, capture_output=True, text=True)
-                if rs.returncode != 0:
-                    entry["error"] = "update failed: " + _err_tail(rs)
-        if os.path.isdir(os.path.join(dest, ".git")):
-            h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
-            entry["commit"] = (h.stdout or "").strip() or None
+        with repo_lock(dest):
+            _sync_one(dest, url, entry, env, run)
         result[slug] = entry
 
     if record:
         _write_json(os.path.join(out, "sync.json"), result)
     return result
+
+
+def _sync_one(dest, url, entry, env, run):
+    """Clone `url` to `dest`, or fetch it and move the working tree to the remote's default branch."""
+    if not os.path.isdir(os.path.join(dest, ".git")):
+        r = run(["git", "clone", "-q", "--filter=blob:none", url, dest], env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            entry["error"] = "clone failed: " + _err_tail(r)
+    else:
+        f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
+        if f.returncode != 0:
+            entry["error"] = "update failed: " + _err_tail(f)
+        else:
+            rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
+                     env=env, capture_output=True, text=True)
+            if rs.returncode != 0:
+                rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
+                         env=env, capture_output=True, text=True)
+            if rs.returncode != 0:
+                entry["error"] = "update failed: " + _err_tail(rs)
+    if os.path.isdir(os.path.join(dest, ".git")):
+        h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
+        entry["commit"] = (h.stdout or "").strip() or None
 
 
 def clone_path(clone_dir, slug):
@@ -409,6 +414,13 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                     jobs.prewarm(jobs.Store(os.path.join(out, "results")), ctx, list(sync_res))
                 except Exception as e:
                     print(f"warning: audit pre-warm failed: {type(e).__name__}: {e}", file=sys.stderr)
+                try:
+                    health = jobs.prune(os.path.join(out, "results"), clone_dir, list(sync_res),
+                                        results_days=int(os.environ.get("LENSCHECK_RESULTS_DAYS", "30")),
+                                        clone_days=int(os.environ.get("LENSCHECK_CLONE_DAYS", "30")))
+                    _write_json(os.path.join(out, "health.json"), health)
+                except Exception as e:
+                    print(f"warning: pruning failed: {type(e).__name__}: {e}", file=sys.stderr)
             if not once:
                 now = datetime.datetime.now(datetime.timezone.utc)
                 tod = now.hour * 3600 + now.minute * 60 + now.second
@@ -791,6 +803,19 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
 
 
 @contextlib.contextmanager
+def repo_lock(dest):
+    """One process at a time changes a managed clone (clone, fetch, reset) or analyzes its working tree: the
+    worker and the server's jobs share clones. `git archive` of a commit only reads objects, which git keeps
+    safe under a concurrent fetch, so exports need no lock. The lock file sits next to the clone."""
+    parent, name = os.path.split(os.path.abspath(dest))
+    os.makedirs(parent, exist_ok=True)
+    with open(os.path.join(parent, f".{name}.lock"), "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
 def refresh_lock(out):
     """One refresh at a time per dashboard folder, across processes (worker, the server's Refresh, the CLI)."""
     os.makedirs(out, exist_ok=True)
@@ -849,8 +874,10 @@ def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=N
             continue
         slug = github_slug(path)
         try:
-            rec, eps, recs = repo_summary(
-                rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {})
+            # a managed clone (synced for this run): no job may move its working tree while it is analyzed
+            with repo_lock(path) if sync else contextlib.nullcontext():
+                rec, eps, recs = repo_summary(
+                    rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {})
         except Exception as e:                       # one bad repo never kills the run
             repos.append({"name": rname, "path": path, "error": f"{type(e).__name__}: {e}"})
             continue
@@ -860,14 +887,15 @@ def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=N
 
     if sync:
         by_path = {}
-        for entry in sync.values():
+        for slug, entry in sync.items():
             if entry.get("path"):
-                by_path[os.path.abspath(entry["path"])] = entry
+                by_path[os.path.abspath(entry["path"])] = (slug, entry)
         for rec in repos:
-            entry = by_path.get(rec["path"])
+            slug, entry = by_path.get(rec["path"], (None, None))
             if entry is not None:
                 rec["sync"] = {"commit": entry.get("commit"), "synced_at": entry.get("synced_at"),
                                "error": entry.get("error")}
+                rec["slug"] = rec.get("slug") or slug     # cloned as this owner/name, whatever its remote looks like
         # every entry with no clone on disk is an error row (e.g. a clone failure) — not an ok repo
         for slug, entry in sync.items():
             p = entry.get("path")

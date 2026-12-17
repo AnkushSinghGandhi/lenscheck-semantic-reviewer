@@ -193,3 +193,4 @@ def test_the_overview_refresh_fetches_the_monitored_repos_and_keeps_the_pr_feed_
     data = json.loads((out / "dashboard.json").read_text())
     assert got["repos"] == 2 and data["name"] == "acme" and data["generated_at"] == got["generated_at"]
     assert not (out / "sync.json").exists()                     # the worker's sync record is its own
+    assert {r["name"]: r["slug"] for r in data["repos"]} == {"shop": "acme/shop", "billing": "acme/billing"}

@@ -271,8 +271,10 @@ def test_refresh_is_a_post_with_the_guards_and_is_throttled(tmp_path, stop):
 
 def test_the_hosted_app_serves_the_tool_pages_and_nothing_that_writes_files(tmp_path, stop):
     httpd, _, _ = _hosted(tmp_path, stop)
-    for page in ("/map", "/app", "/crossrepo", "/jobs.js", "/dashboard"):
+    for page in ("/jobs.js", "/dashboard"):
         assert _get(httpd, page)[0] == 200, page
+    for page in ("/map", "/app", "/crossrepo", "/flow"):             # views of the dashboard now
+        assert _get(httpd, page)[0] == 302, page
     assert _post(httpd, "/api/invariants/confirm", {"repo": "acme/shop"}, ENGINEER)[0] == 403   # opens a PR, leads only
     assert json.loads(_get(httpd, "/api/config")[1])["hosted"] is True
 
