@@ -100,7 +100,6 @@ main{padding:20px;max-width:1200px;margin:auto}
 svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
 svg .elabel{fill:#adbac7;font-size:10.5px}
 .empty{color:var(--mut);padding:48px;text-align:center}
-body.static .live-only{display:none}
 .fact.clk{cursor:pointer}.fact.clk:hover .loc{text-decoration:underline}
 .snippet{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
 .snhead{padding:6px 10px;font:12px ui-monospace,monospace;color:var(--mut);border-bottom:1px solid var(--line)}
@@ -115,10 +114,7 @@ body.static .live-only{display:none}
   <div class="brand"><svg class="lensmark" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#FF5A2B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg> <span class="g">Lenscheck</span></div>
   <small>repo map</small>
   <div class="spacer"></div>
-  <a class="navbtn live-only" href="app" data-g="nav-review">☑ Review</a>
   <button class="navbtn on" data-g="nav-map">🗺 Repo Map</button>
-  <a class="navbtn live-only" href="crossrepo" onclick="this.href='crossrepo'+(REPO?'?repos='+encodeURIComponent(REPO+(REF?'@'+REF:'')):'')" data-g="nav-crossrepo">🔀 Cross-repo</a>
-  <a class="navbtn live-only" href="flow" data-g="nav-flow">🧭 Flow</a>
   <button class="navbtn" onclick="lcGlossaryOpen()" data-g="nav-glossary">📖 Glossary</button>
   <button class="navbtn" id="themeBtn" onclick="toggleTheme()" data-g="nav-theme">☀</button>
   <a class="domain" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" target="_blank" rel="noopener" title="Lenscheck — visit the site">🌐 <b>lenscheck on GitHub</b></a>
@@ -127,11 +123,6 @@ body.static .live-only{display:none}
 </nav>
 <div class="controls">
   <div class="crow">
-    <input id="repo" class="mono live-only" data-g="repo-path" placeholder="/path/to/repo or github url" onchange="loadRefs(this.value.trim(),'')">
-    <input id="ref" class="mono live-only" list="refList" data-g="branch-pick" placeholder="branch: working tree" onchange="load()">
-    <datalist id="refList"></datalist>
-    <button class="primary live-only" onclick="load()">Map</button>
-    <button class="primary live-only" id="refreshBtn" onclick="refreshMap()" hidden title="Fetch the newest commits and recompute in the background">Refresh</button>
     <input id="q" class="mono" data-g="search" placeholder="🔎 search route, handler, table, host…" oninput="render()">
     <a class="seed" href="#" onclick="downloadSeed();return false" data-g="inv-seed">⚖ invariant seed</a>
   </div>
@@ -139,13 +130,11 @@ body.static .live-only{display:none}
   <div class="chips" id="kchips"></div>
 </div>
 <main>
-  <div class="sub" id="summary">Enter a repo and hit <b>Map</b> — every endpoint, grouped by app, worst-first.</div>
-  <div class="sub" id="jobNote" hidden></div>
+  <div class="sub" id="summary">No map in this page: export one with <code>lenscheck map --html</code>, or see it live in the dashboard with <code>lenscheck serve</code>.</div>
   <div class="posture" id="posture"></div>
   <div id="apps"></div>
 </main>
 <script src="glossary.js"></script>
-<script src="jobs.js"></script>
 <script src="graph.js"></script>
 <script>
 const $=s=>document.querySelector(s), esc=s=>(s||"").replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -157,9 +146,7 @@ function toggleTheme(){applyTheme(document.documentElement.getAttribute("data-th
 applyTheme(document.documentElement.getAttribute("data-theme")||"dark");
 const clip=(s,n)=>{s=s||"";return s.length>n?s.slice(0,n-1)+"…":s;};
 const graphZoom=1;
-let DATA=null, filter="all", REPO=null, REF="", HOSTED=false, STOP=null, SHOWN_SHA=null;
-const TOKEN=new URLSearchParams(location.search).get("token")||"";
-const api=p=>"api/"+p+(TOKEN?(p.includes("?")?"&":"?")+"token="+encodeURIComponent(TOKEN):"");
+let DATA=null, filter="all";
 const SEV=["🔴","🟠","🟡","🟢"];
 const FILTERS=[["all","all","map-all"],["🔴","🔴","sev-crit"],["🟠","🟠","sev-high"],["open","open","tag-open"],
   ["write","write","op-write"],["pii","pii","tag-pii"],["external","external","op-external"],
@@ -183,54 +170,8 @@ function downloadSeed(){
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
   a.download="lenscheck-invariants.seed.json"; a.click(); URL.revokeObjectURL(a.href);
 }
-async function boot(){
-  if(window.__MAP_EMBEDDED__){ DATA=window.__MAP_EMBEDDED__; document.body.classList.add("static"); render(); return; }
-  const P=new URLSearchParams(location.search), urlRepo=P.get("repo");
-  let c={}; try{c=await (await fetch(api("config"))).json();}catch(e){}
-  if(c.hosted){                      // hosted dashboard: owner/name repos, saved result first, Refresh in the background
-    HOSTED=true; $("#refreshBtn").hidden=false; $("#repo").placeholder="owner/name";
-  }
-  if(urlRepo){ $("#repo").value=urlRepo; $("#q").value=P.get("q")||""; await loadRefs(urlRepo,P.get("ref")||""); load(); return; }
-  if(c.repo){$("#repo").value=c.repo; await loadRefs(c.repo,""); load();}
-}
-// branch picker (type-to-filter — big repos have 1000+ branches); empty = the working tree on disk
-async function loadRefs(repo,pick){
-  const inp=$("#ref"), dl=$("#refList"); inp.value=pick||""; dl.innerHTML=""; inp.placeholder="branch: working tree";
-  if(!repo)return;
-  try{const d=await (await fetch(api("refs?repo="+encodeURIComponent(repo)))).json();
-    if(d.current)inp.placeholder="branch: working tree ("+d.current+")";
-    if(HOSTED)inp.placeholder=d.cloned===false?"not cloned yet — Map will clone it":"branch: default ("+(d.default||"main")+")";
-    dl.innerHTML=(d.branches||[]).map(b=>`<option value="${esc(b)}">`).join("");
-  }catch(e){}
-}
-async function load(){
-  const repo=$("#repo").value.trim(); if(!repo)return;
-  REPO=repo; REF=$("#ref").value.trim();
-  const P=new URLSearchParams(location.search); P.set("repo",repo); REF?P.set("ref",REF):P.delete("ref");
-  history.replaceState(null,"","?"+P);    // shareable: the URL names the repo + branch on screen
-  $("#summary").textContent="Analyzing "+repo+(REF?" @ "+REF:"")+" …"; $("#apps").innerHTML="";
-  if(HOSTED){ if(STOP)STOP(); SHOWN_SHA=null; STOP=LCJobs.show(mapPath(),onView,onFail); return; }
-  try{
-    const r=await fetch(api("map?repo="+encodeURIComponent(repo)+(REF?"&ref="+encodeURIComponent(REF):"")));
-    DATA=await r.json();
-    if(DATA.error){$("#summary").textContent="Error: "+DATA.error;return;}
-    render();
-  }catch(e){$("#summary").textContent="Failed: "+e;}
-}
-
-// hosted: the server answers with the saved result at once and refreshes it in the background
-const mapPath=()=>"api/map?repo="+encodeURIComponent(REPO)+(REF?"&branch="+encodeURIComponent(REF):"");
-function onFail(e){ $("#summary").textContent="Failed: "+e.message; }
-function onView(v){
-  const note=$("#jobNote"); note.hidden=false; note.textContent=LCJobs.note(v);
-  if(v.data){ if(v.sha!==SHOWN_SHA){ SHOWN_SHA=v.sha; DATA=v.data; render(); } }      // only redraw when the result changed
-  else if(v.state==="failed"){ $("#summary").textContent="Error: "+(v.error||"failed"); }
-  else { $("#summary").textContent="Analyzing "+REPO+(REF?" @ "+REF:"")+" … the first run can take a minute"; }
-}
-function refreshMap(){
-  if(!HOSTED||!REPO)return;
-  if(STOP)STOP();
-  LCJobs.refresh({kind:"map",repo:REPO,branch:REF||null},mapPath(),onView,onFail).then(stop=>{if(typeof stop==="function")STOP=stop;});
+function boot(){       // an exported map (`lenscheck map --html`) carries its data; the live one is the dashboard
+  if(window.__MAP_EMBEDDED__){ DATA=window.__MAP_EMBEDDED__; render(); }
 }
 
 function epMatches(e){
@@ -302,23 +243,12 @@ function drawEp(det){
     `<div class="wtl"><h4 data-g="where">Where to look</h4>${facts||'<div class="fact" style="color:var(--mut)">—</div>'}${unk}</div>`;
 }
 
-/* ---- click a node or fact → show its source (live server only) ---- */
-async function showSource(loc, el){
+/* ---- click a node or fact → where it is; reading its source needs the dashboard (lenscheck serve) ---- */
+function showSource(loc, el){
   const det=el.closest(".detail"); if(!det)return;
   let box=det.querySelector(".snippet");
   if(!box){ box=document.createElement("div"); box.className="snippet"; det.appendChild(box); }
-  const i=loc.lastIndexOf(":"), path=i>0?loc.slice(0,i):loc, line=i>0?(+loc.slice(i+1)||1):1;
-  if(!REPO){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — source view needs the live server</div>`; return; }
-  box.innerHTML=`<div class="snhead">${esc(path)}:${line} · loading…</div>`;
-  try{
-    const at=HOSTED?((DATA&&DATA.sha)||"HEAD"):(REF||"WORKTREE");     // hosted: the exact commit that was analyzed
-    const d=await (await fetch(api(`source?repo=${encodeURIComponent(REPO)}&ref=${encodeURIComponent(at)}&path=${encodeURIComponent(path)}&line=${line}`))).json();
-    if(!d.found){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — not found at HEAD</div>`; return; }
-    const rows=d.lines.map((ln,k)=>{const n=d.start+k;
-      return `<div class="snline${n===d.line?' hl':''}"><span class="snn">${n}</span><span class="snc">${esc(ln)||' '}</span></div>`;}).join("");
-    box.innerHTML=`<div class="snhead">${esc(path)}:${line}</div><div class="sncode">${rows}</div>`;
-    box.scrollIntoView({block:"nearest"});
-  }catch(e){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — ${esc(String(e))}</div>`; }
+  box.innerHTML=`<div class="snhead">${esc(loc)} — open the repo in the dashboard (lenscheck serve) to read the source</div>`;
 }
 
 LCGraph.onNode=showSource;       // a graph node with a source line opens it below

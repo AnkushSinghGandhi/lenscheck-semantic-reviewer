@@ -189,19 +189,10 @@ def test_a_repeated_guard_is_reported_once():
     assert [x["before"] for x in d] == ["a.ok", "b.ok"]
 
 
-def test_both_uis_render_guard_findings():
+def test_both_places_render_guard_findings():
     import os
-    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    app = open(os.path.join(here, "lenscheck", "web", "app.html"), encoding="utf-8").read()
-    assert "DATA.guards" in app and "guard change" in app
-    dash = open(os.path.join(here, "lenscheck", "web", "dashboard.html"), encoding="utf-8").read()
-    assert "p.review.guards" in dash and "Guard changes" in dash
-
-
-def test_serve_viewer_has_search_for_prs_branches_commits():
-    import os
-    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    app = open(os.path.join(here, "lenscheck", "web", "app.html"), encoding="utf-8").read()
-    for s in ('id="prSearch"', 'id="branchSearch"', 'id="commitSearch"',
-              "function renderPRs", "function renderBranches", "function renderCommits", "ALL_COMMITS"):
-        assert s in app, s
+    web = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "lenscheck", "web")
+    impact = open(os.path.join(web, "views", "impact.js"), encoding="utf-8").read()
+    assert "R.guards" in impact and "Guard " in impact                      # the Impact report
+    dash = open(os.path.join(web, "dashboard.html"), encoding="utf-8").read()
+    assert "p.review.guards" in dash and "Guard changes" in dash            # the PR feed
