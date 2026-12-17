@@ -12,15 +12,15 @@
   function drawPicker() {
     const box = S.pick, p = S.p;
     box.textContent = "";
-    const repo = el("input", { class: "inp", list: "auRepos", placeholder: "owner/name", "aria-label": "Repository (owner/name)",
+    const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                autocomplete: "off", value: p.repo || "" });
     const q = el("input", { class: "inp", placeholder: "route, handler, command:x…", "aria-label": "Entrypoint",
                             value: p.q || "", style: "min-width:240px" });
-    const branch = el("input", { class: "inp", placeholder: "default branch", "aria-label": "Branch or commit",
+    const branch = el("input", { class: "inp", placeholder: L.branchHint, "aria-label": "Branch or commit",
                                  value: p.branch || "", style: "width:150px" });
     const go = () => {
       const r = repo.value.trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(r)) { S.status.textContent = "Type the repo as owner/name"; return; }
+      if (!L.repoOk(r)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
       if (!q.value.trim()) { S.status.textContent = "Type an entrypoint: a route, a handler or command:name"; return; }
       S.p = { repo: r, q: q.value.trim(), branch: branch.value.trim() };
       show();
@@ -38,6 +38,7 @@
     drawPicker();
     L.setParams("flow", S.p);
     S.out.textContent = ""; S.shown = null;
+    if (!S.p.repo || !(S.p.q || S.p.journey)) { S.status.textContent = "Pick a repo and an entrypoint to trace."; return; }
     S.status.textContent = "Loading the saved trace…";
     S.stop = LCJobs.show("api/flow?" + query(), onView, e => { if (S) S.status.textContent = "Error: " + e.message; });
   }
@@ -67,7 +68,7 @@
 
   function mount(host, p) {
     unmount();
-    S = { p: { repo: p.repo || "", q: p.q || "", journey: p.journey || "", branch: p.branch || "", pick: p.pick || "" },
+    S = { p: { repo: p.repo || (L.mode === "local" ? L.defaultRepo : ""), q: p.q || "", journey: p.journey || "", branch: p.branch || "", pick: p.pick || "" },
           stop: null, shown: null };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Entrypoint to trace" });

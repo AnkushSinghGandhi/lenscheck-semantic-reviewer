@@ -19,7 +19,7 @@
     return (text || "").split(",").map(x => x.trim()).filter(Boolean).map(x => {
       const [main, base] = x.split(":"), i = main.indexOf("@");
       return { repo: i < 0 ? main : main.slice(0, i), branch: i < 0 ? "" : main.slice(i + 1), base: base || "" };
-    }).filter(t => /^[\w.-]+\/[\w.-]+$/.test(t.repo));
+    }).filter(t => L.repoOk(t.repo));
   }
   function save() {
     try { localStorage.setItem(STORE, JSON.stringify(S.targets)); } catch (e) { /* private mode: the URL still has it */ }
@@ -52,11 +52,11 @@
   /* ---- the page ---- */
   function controls() {
     const box = el("div", { class: "filters", role: "group", "aria-label": "Add a repository" });
-    const add = el("input", { class: "inp", list: "auRepos", placeholder: "owner/name", "aria-label": "Repository (owner/name)",
+    const add = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                               autocomplete: "off" });
     const doAdd = () => {
       const v = add.value.trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { S.err = "Type the repo as owner/name"; draw(); return; }
+      if (!L.repoOk(v)) { S.err = "Type a repo: " + L.repoHint; draw(); return; }
       if (!S.targets.some(t => t.repo === v && !t.branch)) S.targets.push({ repo: v, branch: "", base: "" });
       load();
     };
@@ -79,7 +79,7 @@
       : v.state === "failed" && !v.sha ? String(v.error || "failed") : LCJobs.note(Object.assign({}, v, { data: true }));
     return el("div", { class: "au-row" },
       el("span", { class: "repo mono" }, t.repo),
-      pick("Branch", t.branch, b => { t.branch = b; load(); }, "default branch"),
+      pick("Branch", t.branch, b => { t.branch = b; load(); }, L.branchHint),
       pick("Compare with", t.base, b => { t.base = b; load(); }, "compare with: none"),
       el("span", { class: "st " + (STATE[v.state] || STATE.missing)[0] }, (STATE[v.state] || STATE.missing)[1]),
       hist.length >= 2 ? el("span", { title: "Critical + high over the last " + hist.length + " commits" }, L.spark(hist.map(p => p.crit + p.high))) : null,
@@ -123,7 +123,7 @@
     if (S.err || V.policy_error) host.append(el("p", { class: "note" }, S.err || "Settings unreadable, so no finding is accepted: " + V.policy_error));
     if (V.throttled) host.append(el("p", { class: "note" }, "Refreshed a moment ago: press Refresh again in a minute."));
     if (!S.targets.length) {
-      host.append(el("p", { class: "note" }, "Add a repo above (owner/name). The first audit clones it, which can take a minute."));
+      host.append(el("p", { class: "note" }, "Add a repo above (" + L.repoHint + "). The first audit can take a minute."));
       return;
     }
     if (V.cross && V.cross.state !== "fresh") host.append(el("p", { class: "note" }, "Shared tables: " + LCJobs.note(V.cross)));
@@ -187,6 +187,7 @@
     catch (e) { /* nothing remembered */ }
     S = { host: host, targets: p.targets ? parse(p.targets) : remembered.map(t => ({ repo: t.repo, branch: t.branch || "", base: t.base || "" })),
           cross: p.cross === "1", med: p.med === "1", sev: "all", q: "", onlyNew: false, view: null, refs: {}, stop: null, err: "" };
+    if (!S.targets.length && L.mode === "local" && L.defaultRepo) S.targets = [{ repo: L.defaultRepo, branch: "", base: "" }];
     L.repos();
     load();
   }

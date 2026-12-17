@@ -19,6 +19,9 @@
   }
 
   function request(path, init) {
+    // the job API: a local server still answers its old pages' direct calls on the same paths without this
+    init = Object.assign({}, init || {});
+    init.headers = Object.assign({ "X-Lenscheck-View": "job" }, init.headers || {});
     return fetch(withToken(path), init).then(function (r) {
       return r.json().then(function (body) {
         if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));

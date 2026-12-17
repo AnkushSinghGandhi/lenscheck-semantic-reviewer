@@ -192,3 +192,53 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
             assert b.errors == [], b.errors
 
     asyncio.run(run())
+
+
+@pytest.fixture
+def local_site(tmp_path, monkeypatch):
+    """`lenscheck serve` on a working copy with an uncommitted endpoint, and no dashboard data."""
+    work = tmp_path / "shop"
+    _shop(work)
+    _git(work, "init", "-q", "-b", "main")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-qm", "init")
+    _write(work, "orders/views.py", "from .models import Order\ndef create(request):\n"
+           "    Order.objects.create(email=request.POST['email'])\ndef purge(request):\n    Order.objects.all().delete()\n")
+    _write(work, "urls.py", "from django.urls import path\nfrom orders import views\n"
+           "urlpatterns = [path('orders/', views.create), path('orders/purge/', views.purge)]\n")
+    (tmp_path / "dash").mkdir()
+    cfg = {"repo": str(work), "invariants": "", "token": "", "allowed": [], "base_path": "", "preload": {}, "demos": {},
+           "demo_dir": "", "dashboard_dir": str(tmp_path / "dash"), "app": "full", "local_owner": True, "policy": None,
+           "policy_default": False, "policy_http": None, "policy_ttl": 60, "pii_groups": [], "admin_groups": [],
+           "trust_proxy": False}
+    ctx = {"local": True, "clone_dir": None, "allowed_orgs": [], "timeout": 300, "policy": None, "out": str(tmp_path)}
+    cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(str(tmp_path / "results")), ctx)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(cfg))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "repo": str(work)}
+    httpd.shutdown()
+
+
+def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, chrome):
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(local_site["url"] + "/dashboard")
+            # no dashboard data: the tools, landing on the Impact report of this repo
+            await b.wait("!document.getElementById('s-impact').hidden", 20)
+            await b.wait("document.querySelector('#impactRoot input')", 20)
+            assert await b.js("document.querySelector('#impactRoot input').value") == local_site["repo"]
+            shown = await b.js("[...document.querySelectorAll('.side .nav-item')].filter(n=>!n.hidden).map(n=>n.dataset.s)")
+            assert {"impact", "audit", "map", "crossrepo", "flow", "inv"} <= set(shown) and "overview" not in shown
+            # the repo map of the working tree, with the endpoint not committed yet
+            await b.js("location.hash='map'")
+            await b.wait("[...document.querySelectorAll('#mapRoot details.mv-ep summary code')].some(c=>c.innerText==='orders/purge/')", 180)
+            await b.js("location.hash='flow'")
+            await b.wait("(document.querySelector('#flowRoot [role=status]')||{innerText:''}).innerText.includes('entrypoint')", 20)
+            await b.js("location.hash='inv'")
+            await b.wait("document.querySelector('#invRoot [role=status]')", 20)
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())

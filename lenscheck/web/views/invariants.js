@@ -14,11 +14,11 @@
   function drawPicker() {
     const box = S.pick;
     box.textContent = "";
-    const repo = el("input", { class: "inp", list: "auRepos", placeholder: "owner/name", "aria-label": "Repository (owner/name)",
+    const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                autocomplete: "off", value: S.repo });
     const go = () => {
       const r = repo.value.trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(r)) { S.status.textContent = "Type the repo as owner/name"; return; }
+      if (!L.repoOk(r)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
       S.repo = r; S.rule = ""; show();
     };
     repo.addEventListener("change", go);
@@ -110,7 +110,7 @@
 
   function mount(host, p) {
     unmount();
-    S = { repo: p.repo || "", rule: p.rule || "", stop: null, blames: {}, shown: null, confirm: { ok: false, note: "" } };
+    S = { repo: p.repo || (L.mode === "local" ? L.defaultRepo : ""), rule: p.rule || "", stop: null, blames: {}, shown: null, confirm: { ok: false, note: "" } };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });

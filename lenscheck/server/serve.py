@@ -62,6 +62,7 @@ VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "c
 CACHE = {}       # (repo, merge, base, head, pr, inv) -> review
 INV_CACHE = {}   # (repo, n) -> [candidate dict]  (discovery is expensive; cache per repo)
 MAP_CACHE = {}   # (repo, risky, app) -> whole-repo map
+RECENT = []      # local mode: repos this server analyzed lately, newest first (the dashboard's repo picker)
 
 
 def _discovered(repo, n):
@@ -123,6 +124,10 @@ def _load_demos(demo_dir):
 
 
 def make_handler(cfg):
+    # hosted: the dashboard app; local: `lenscheck serve` with its job runner (main sets it, tests may not)
+    # (no job runner: neither, the pages only show data)
+    cfg.setdefault("mode", ("hosted" if cfg.get("app") == "dashboard" else "local") if cfg.get("jobs") else None)
+
     class Handler(BaseHTTPRequestHandler):
         _NO_SECTION = object()
         _access_cache = {"at": 0.0, "section": _NO_SECTION}
@@ -220,6 +225,27 @@ def make_handler(cfg):
                 return None
             return dash.clone_path(cfg["clone_dir"], slug)
 
+        def _local(self):
+            return cfg.get("mode") == "local"
+
+        def _repo_id_ok(self, rid):
+            """May this server analyze `rid`? Hosted: an allowed owner/name. Local: a git repo on this machine, or a
+            git URL, inside the allowlist when one is set."""
+            if not self._local():
+                return self._slug_ok(rid)
+            if not isinstance(rid, str) or not rid or rid.startswith("-") or not self._repo_ok(rid):
+                return False
+            return is_url(rid) or jobs_mod.local_repo(rid) is not None
+
+        def _repo_path(self, rid):
+            """Where the repo an allowed id names is on disk (None until a job has cloned it)."""
+            if not self._local():
+                return self._clone_of(rid)
+            return jobs_mod.local_repo(rid) if self._repo_id_ok(rid) else None
+
+        def _canon(self):
+            return jobs_mod.canon if self._local() else None
+
         def _hosted_get(self, path, g):
             """The analysis routes of the hosted dashboard. A page gets the last saved result at once; a
             background job refreshes it (see jobs.py). True when the path was one of these."""
@@ -229,11 +255,13 @@ def make_handler(cfg):
 
             def specs_for(kind, params):
                 try:
-                    return jobs_mod.job_specs(kind, params, self._slug_ok)
+                    return jobs_mod.job_specs(kind, params, self._repo_id_ok, self._canon())
                 except ValueError as e:
                     self._json(400, {"error": str(e)})
 
             def view(spec):
+                if self._local() and spec.get("repo"):
+                    RECENT[:] = [spec["repo"]] + [r for r in RECENT if r != spec["repo"]][:19]
                 try:
                     return jobs.view(spec, name)
                 except ValueError as e:                       # a branch or ref this clone does not have
@@ -276,6 +304,9 @@ def make_handler(cfg):
             elif path.startswith("/api/jobs/"):
                 job = jobs.get_job(path[len("/api/jobs/"):])
                 self._json(200 if job else 404, job or {"error": "unknown job"})
+            elif path == "/api/repos" and self._local():   # this server's repo and the ones analyzed lately
+                known = [r for r in [jobs_mod.canon(cfg["repo"]) if cfg.get("repo") else None] + RECENT if r]
+                self._json(200, {"cloned": list(dict.fromkeys(known)), "mode": "local"})
             elif path == "/api/repos":
                 from lenscheck.server import dashboard as dash
                 cloned = sorted(f"{o}/{r}" for o in (os.listdir(cfg["clone_dir"]) if os.path.isdir(cfg["clone_dir"]) else [])
@@ -284,15 +315,16 @@ def make_handler(cfg):
                 self._json(200, {"cloned": cloned, "allowed_orgs": cfg.get("allowed_orgs") or []})
             elif path in ("/api/refs", "/api/prs", "/api/source"):
                 repo = g("repo")
-                if not self._slug_ok(repo):
+                if not self._repo_id_ok(repo):
                     return self._json(403, {"error": "repo not available here"}) or True
-                clone = self._clone_of(repo)
+                clone, local = self._repo_path(repo), self._local()
                 if path == "/api/refs":
                     if not clone:
                         return self._json(200, {"repo": repo, "cloned": False, "branches": [], "commits": []}) or True
-                    self._json(200, {"repo": repo, "cloned": True, "branches": jobs_mod.branches(clone),
+                    self._json(200, {"repo": repo, "cloned": True, "branches": jobs_mod.branches(clone, local),
                                      "commits": diff_pr.list_commits(clone, int(g("n", "50"))),
-                                     "default": jobs_mod.default_branch(clone)})
+                                     "default": jobs_mod.default_branch(clone, local),
+                                     "current": current_branch(clone) if local else None})
                 elif not clone:
                     self._json(404, {"error": "repo not cloned yet — add it first"})
                 elif path == "/api/prs":
@@ -300,8 +332,9 @@ def make_handler(cfg):
                 else:
                     if not g("path"):
                         return self._json(400, {"error": "no path given"}) or True
-                    self._json(200, source_snippet(clone, g("ref") or "HEAD", g("path"), int(g("line", "1")),
-                                                   int(g("ctx", "6"))))
+                    ref = g("ref") or "HEAD"
+                    self._json(200, source_snippet(clone, "WORKTREE" if ref.startswith("wt-") else ref, g("path"),
+                                                   int(g("line", "1")), int(g("ctx", "6"))))
             else:
                 return False
             return True
@@ -313,7 +346,7 @@ def make_handler(cfg):
             from lenscheck.server import dashboard as dash
             one = g("repo") and g("repo") + ("@" + g("branch") if g("branch") else "")
             try:
-                pairs = jobs_mod.audit_targets(g("targets") or one, self._slug_ok)
+                pairs = jobs_mod.audit_targets(g("targets") or one, self._repo_id_ok, self._canon())
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             pol, pol_error = None, None
@@ -347,7 +380,8 @@ def make_handler(cfg):
             cross = None
             if g("cross") == "1" and len(pairs) >= 2:
                 spec = jobs_mod.job_specs("crossrepo", {"repos": [s["repo"] + ("@" + s["branch"] if s["branch"] else "")
-                                                                  for s, _ in pairs]}, self._slug_ok)[0]
+                                                                  for s, _ in pairs]}, self._repo_id_ok,
+                                                 self._canon())[0]
                 cv = view(spec)
                 jobs_mod.mark_shared(rows, cv.get("data"))
                 cross = {k: cv.get(k) for k in ("state", "sha", "computed_at", "error", "job")}
@@ -441,7 +475,7 @@ def make_handler(cfg):
                 body = json.loads(raw or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError("send a JSON object")
-                specs = jobs_mod.job_specs(body.get("kind"), body, self._slug_ok)
+                specs = jobs_mod.job_specs(body.get("kind"), body, self._repo_id_ok, self._canon())
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             name = who["email"] or who["user"] or ""
@@ -459,10 +493,11 @@ def make_handler(cfg):
             background job (saved, then refreshed on demand), like every other analysis here."""
             from lenscheck.repo import flow as flow_mod
             repo = g("repo")
-            if not isinstance(repo, str) or not self._slug_ok(repo):
-                return self._json(400, {"error": "flow needs a repo as owner/name"})
+            if not isinstance(repo, str) or not self._repo_id_ok(repo):
+                return self._json(400, {"error": "flow needs a repo this server may analyze"
+                                                 + ("" if self._local() else " (owner/name)")})
             if path == "/api/flow/candidates":          # the saved journeys; entrypoints come from the catalog
-                clone = self._clone_of(repo)
+                clone = self._repo_path(repo)
                 if not clone:
                     return self._json(404, {"error": "repo not cloned yet — add it first"})
                 js = flow_mod.list_journeys(os.path.join(clone, ".lenscheck", "journeys"))
@@ -470,7 +505,7 @@ def make_handler(cfg):
                                         "journeys": [{**j, "file": os.path.basename(j["file"])} for j in js]})
             try:
                 spec = jobs_mod.job_specs("flow", {k: g(k) for k in ("repo", "branch", "q", "journey", "pick")},
-                                          self._slug_ok)[0]
+                                          self._repo_id_ok, self._canon())[0]
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             who = self._who()
@@ -551,7 +586,7 @@ def make_handler(cfg):
                     return self._json(404, {"error": "not found"})
             try:
                 page = path[:-5] if path.endswith(".html") else path
-                if cfg.get("jobs") and page in OLD_PAGES:
+                if cfg.get("mode") == "hosted" and page in OLD_PAGES:
                     view, keys = OLD_PAGES[page]
                     params = {new: os.path.basename(g(old)) if old == "journey" else g(old)
                               for old, new in keys.items() if g(old)}
@@ -611,7 +646,13 @@ def make_handler(cfg):
                     if any(v.strip().startswith("-") for v in (g(k) or "").split(",")):
                         return self._json(400, {"error": f"invalid {k}"})
 
-                if cfg.get("jobs") and (path in HOSTED_API or path.startswith("/api/jobs/")):
+                # a public demo server (no login, not on this machine) only shows its demos
+                if cfg.get("demo_only") and path.startswith("/api/") and path != "/api/config":
+                    return self._json(403, {"error": "this server only shows demos"})
+                # the job API: hosted always; local for the dashboard (the old local pages still use the direct
+                # endpoints under the same paths until they are retired)
+                jobs_api = cfg.get("mode") == "hosted" or (cfg.get("jobs") and self.headers.get("X-Lenscheck-View") == "job")
+                if jobs_api and (path in HOSTED_API or path.startswith("/api/jobs/")):
                     if "risky" not in self._who()["caps"]:
                         return self._json(403, {"error": "this needs the engineer role — ask an admin"})
                     if self._hosted_get(path, g):
@@ -700,9 +741,9 @@ def make_handler(cfg):
                     return self._json(200, out)
                 if path == "/api/config":
                     out = {"repo": cfg["repo"], "invariants": cfg["invariants"], "locked": bool(cfg["allowed"]),
-                           "has_demos": bool(cfg["demos"]), "hosted": bool(cfg.get("jobs")),
+                           "has_demos": bool(cfg["demos"]), "hosted": bool(cfg.get("jobs")), "mode": cfg.get("mode"),
                            "preload": cfg["preload"]}
-                    if cfg.get("jobs") and "risky" in self._who()["caps"]:   # the Overview's Refresh state
+                    if cfg.get("mode") == "hosted" and "risky" in self._who()["caps"]:   # the Overview's Refresh state
                         out["dashboard_job"] = cfg["jobs"].current({"kind": "dashboard"})
                     return self._json(200, out)
                 if path == "/api/prs":
@@ -747,7 +788,7 @@ def make_handler(cfg):
                 if path in ("/api/flow", "/api/flow/candidates"):
                     if "trace" not in self._who()["caps"]:
                         return self._json(403, {"error": "tracing code needs the engineer role"})
-                    if cfg.get("jobs"):
+                    if jobs_api:
                         return self._flow_hosted(path, g)
                     return self._flow(path, g)
                 if path == "/api/refs":
@@ -846,7 +887,7 @@ def make_handler(cfg):
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
 
-                if path == "/api/invariants/confirm" and cfg.get("jobs"):
+                if path == "/api/invariants/confirm" and cfg.get("mode") == "hosted":
                     return self._confirm_hosted(raw)
                 if path == "/api/invariants/confirm":
                     body = json.loads(raw or b"{}")
@@ -874,7 +915,7 @@ def make_handler(cfg):
                     return self._json(200, {"ok": True, "id": inv_id,
                                             "confirmed_ids": [c["id"] for c in merged
                                                               if c.get("confirmed")]})
-                if path == "/api/jobs" and cfg.get("jobs"):
+                if path == "/api/jobs" and cfg.get("jobs") and not cfg.get("demo_only"):
                     return self._post_jobs(raw)
                 if path == "/api/policy":
                     ctype = self.headers.get("Content-Type") or ""
@@ -1005,6 +1046,14 @@ def _restrict_risky(data):
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
+def bind_rule(host, cfg, insecure=False):
+    """None when this bind is fine; "demo_only" for a public demo server (no login, not this machine): it shows its
+    demos and reads nothing else; "refuse" for any other server reachable from the network with no login."""
+    if host in LOOPBACK or cfg.get("token") or cfg.get("trust_proxy") or insecure:
+        return None
+    return "demo_only" if cfg.get("app") != "dashboard" and cfg.get("demos") else "refuse"
+
+
 def local_owner(host, trust_proxy):
     """Only this machine can reach the server and no SSO proxy speaks for users, so its user owns it."""
     return host in LOOPBACK and not trust_proxy
@@ -1038,7 +1087,7 @@ def main(argv=None, app="full"):
     ap.add_argument("--repo", default=os.environ.get("LENSCHECK_DEFAULT_REPO", ""),
                     help="repo path or URL (default: the git repo of the current directory)")
     ap.add_argument("--invariants", default=os.environ.get("LENSCHECK_INVARIANTS", ""))
-    host_default = os.environ.get("HOST") or ("127.0.0.1" if app == "dashboard" else "0.0.0.0")
+    host_default = os.environ.get("HOST") or "127.0.0.1"         # this machine only, unless asked
     ap.add_argument("--host", default=host_default)
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     # preload a review straight into the UI:
@@ -1081,21 +1130,28 @@ def main(argv=None, app="full"):
     cfg["policy"], cfg["policy_default"] = policy_source(os.environ.get("LENSCHECK_POLICY", ""),
                                                          cfg["dashboard_dir"])
     cfg["local_owner"] = local_owner(args.host, cfg["trust_proxy"])
+    from lenscheck.server import dashboard as dashboard_mod
+    out = cfg["dashboard_dir"] or dashboard_mod.default_out()
+    timeout, workers = int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")), int(os.environ.get("LENSCHECK_JOB_WORKERS", "2"))
+    # the same dashboard either way: hosted analyzes managed clones of owner/name repos, local the repos on this
+    # machine as they are (results under ~/.cache/lenscheck/results)
+    cfg["mode"] = "hosted" if app == "dashboard" else "local"
     if app == "dashboard":
-        from lenscheck.server import dashboard as dashboard_mod
-        out = cfg["dashboard_dir"] or dashboard_mod.default_out()
         cfg["clone_dir"] = os.environ.get("LENSCHECK_CLONE_DIR") or os.path.join(out, "repos")
-        ctx = {"clone_dir": cfg["clone_dir"], "allowed_orgs": cfg["allowed_orgs"],
-               "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")),
+        ctx = {"clone_dir": cfg["clone_dir"], "allowed_orgs": cfg["allowed_orgs"], "timeout": timeout,
                "policy": cfg["policy"], "out": out}
-        cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.join(out, "results")), ctx,
-                                    workers=int(os.environ.get("LENSCHECK_JOB_WORKERS", "2")))
-    if app == "dashboard" and args.host not in ("127.0.0.1", "localhost", "::1") \
-            and not cfg["token"] and not cfg["trust_proxy"] and not args.insecure:
-        print(f"refusing to serve the dashboard on {args.host} with no login: put it behind an SSO "
-              "proxy (LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure",
-              file=sys.stderr)
+        cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.join(out, "results")), ctx, workers=workers)
+    else:
+        ctx = {"local": True, "clone_dir": None, "allowed_orgs": [], "timeout": timeout, "policy": cfg["policy"],
+               "out": out}
+        cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.expanduser("~/.cache/lenscheck/results")), ctx,
+                                    workers=workers)
+    rule = bind_rule(args.host, cfg, args.insecure)
+    if rule == "refuse":
+        print(f"refusing to serve on {args.host} with no login: put it behind an SSO proxy "
+              "(LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure", file=sys.stderr)
         return 2
+    cfg["demo_only"] = rule == "demo_only"
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"

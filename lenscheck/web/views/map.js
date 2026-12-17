@@ -39,14 +39,14 @@
   function drawPicker() {
     const box = S.pick;
     box.textContent = "";
-    const repo = el("input", { class: "inp", list: "auRepos", placeholder: "owner/name", "aria-label": "Repository (owner/name)",
+    const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                autocomplete: "off", value: S.p.repo || "" });
-    const branch = el("input", { class: "inp", list: "mvRefs", placeholder: "default branch", "aria-label": "Branch",
+    const branch = el("input", { class: "inp", list: "mvRefs", placeholder: L.branchHint, "aria-label": "Branch",
                                  autocomplete: "off", value: S.p.branch || "" });
     const refs = el("datalist", { id: "mvRefs" }, ((S.refs && S.refs.branches) || []).map(b => el("option", { value: b })));
     const go = () => {
       const r = repo.value.trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(r)) { S.status.textContent = "Type the repo as owner/name"; return; }
+      if (!L.repoOk(r)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
       const b = r === S.p.repo ? branch.value.trim() : "";
       S.p = { repo: r, branch: b, q: r === S.p.repo ? S.q : "" };
       S.q = S.p.q;
@@ -214,7 +214,7 @@
   /* ---- mount / unmount ---- */
   function mount(host, p) {
     unmount();
-    S = { p: { repo: p.repo || "", branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
+    S = { p: { repo: p.repo || (L.mode === "local" ? L.defaultRepo : ""), branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
           stop: null, data: null, shown: null, refs: null };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository and branch" });

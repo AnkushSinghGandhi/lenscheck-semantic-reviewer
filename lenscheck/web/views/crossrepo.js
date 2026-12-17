@@ -22,17 +22,17 @@
     box.textContent = "";
     S.repos.forEach((item, i) => {
       const [slug, branch] = split(item);
-      const b = el("input", { class: "inp", placeholder: "default branch", "aria-label": "Branch of " + slug, value: branch });
+      const b = el("input", { class: "inp", placeholder: L.branchHint, "aria-label": "Branch of " + slug, value: branch });
       b.addEventListener("change", () => { S.repos[i] = slug + (b.value.trim() ? "@" + b.value.trim() : ""); show(); });
       box.append(el("span", { class: "xr-pick" }, el("span", { class: "mono" }, slug), b,
         el("button", { class: "iconbtn", type: "button", "aria-label": "Remove " + slug,
                        onclick: () => { S.repos.splice(i, 1); show(); } }, "×")));
     });
-    const add = el("input", { class: "inp", list: "auRepos", placeholder: "add owner/name", "aria-label": "Add a repository",
+    const add = el("input", { class: "inp", list: "auRepos", placeholder: "add " + L.repoHint, "aria-label": "Add a repository",
                               autocomplete: "off" });
     const doAdd = () => {
       const v = add.value.trim();
-      if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { S.status.textContent = "Type the repo as owner/name"; return; }
+      if (!L.repoOk(v)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
       if (!S.repos.some(r => split(r)[0] === v)) S.repos.push(v);
       show();
     };

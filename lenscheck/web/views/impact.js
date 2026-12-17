@@ -32,7 +32,7 @@
     return !!p.repo && (m === "pr" ? !!p.pr : m === "merge" ? !!p.merge : m === "commit" ? !!p.commit : !!(p.base && p.head));
   }
   function others() {         // the repos whose reach is checked: chosen, else the other cloned repos
-    if (S.p.others === "none") return [];
+    if (S.p.others === "none" || (L.mode === "local" && !S.p.others)) return [];   // local: only the repos you pick
     if (S.p.others) return S.p.others.split(",").filter(Boolean);
     return (S.repos || []).filter(r => r.toLowerCase() !== (S.p.repo || "").toLowerCase()).slice(0, MAX_OTHERS);
   }
@@ -55,7 +55,7 @@
   function drawPicker() {
     const p = S.p, m = S.mode, box = S.pick;
     box.textContent = "";
-    const repo = el("input", { class: "inp", list: "auRepos", placeholder: "owner/name", "aria-label": "Repository (owner/name)",
+    const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                autocomplete: "off", value: p.repo || "" });
     repo.addEventListener("change", () => {
       const v = repo.value.trim();
@@ -80,10 +80,11 @@
     } else if (m === "branches") {
       const names = branches.map(b => [b, b]);
       const base = (S.draft && S.draft.base) || p.base || refs.default || "";
+      const head = (S.draft && S.draft.head) || p.head || (refs.current !== refs.default && refs.current) || "";   // local: your branch
       box.append(pick("Base", base, names, v => { S.draft = Object.assign({}, S.draft, { base: v }); }),
         el("span", { class: "note" }, "→"),
-        pick("Head", (S.draft && S.draft.head) || p.head || "", names, v => { S.draft = Object.assign({}, S.draft, { head: v }); }));
-      S.draft = Object.assign({ base: base, head: p.head || "" }, S.draft);
+        pick("Head", head, names, v => { S.draft = Object.assign({}, S.draft, { head: v }); }));
+      S.draft = Object.assign({ base: base, head: head }, S.draft);
     } else if (m === "merge") {
       const ms = (S.merges || []).map(x => [x.sha, (x.kind === "pr" ? "#" + x.number + " " : "") + (x.title || x.sha).slice(0, 80)]);
       box.append(pick(S.merges ? "Merge" : "Loading merges", p.merge || "", ms, v => { S.draft = { merge: v }; }));
@@ -293,7 +294,7 @@
   /* ---- mount / unmount ---- */
   function mount(host, p) {
     unmount();
-    S = { host: host, p: Object.assign({}, p), mode: modeOf(p), stop: null, refs: null, merges: null, repos: null,
+    S = { host: host, p: Object.assign({ repo: L.mode === "local" ? L.defaultRepo : "" }, p), mode: modeOf(p), stop: null, refs: null, merges: null, repos: null,
           draft: null, shown: null };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Change to review" });
