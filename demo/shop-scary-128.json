@@ -1,9 +1,9 @@
 {
-  "title": "This PR adds 1 endpoint, 1 new external call to `requests.post -> https://api.tracksy.io/collect` and 3 new PII signals.",
+  "title": "This PR adds 1 endpoint, 1 new DB read from `Customer`, 1 new external call to `requests.post -> https://api.tracksy.io/collect` and 3 new PII signals and weakens auth on 1 endpoint.",
   "base": "main",
   "head": "#128 add customer analytics + export",
   "shortstat": "3 files changed, 22 insertions(+), 5 deletions(-)",
-  "summary": "This PR adds 1 endpoint, 1 new external call to `requests.post -> https://api.tracksy.io/collect` and 3 new PII signals.",
+  "summary": "This PR adds 1 endpoint, 1 new DB read from `Customer`, 1 new external call to `requests.post -> https://api.tracksy.io/collect` and 3 new PII signals and weakens auth on 1 endpoint.",
   "invariants": [],
   "contradictions": [],
   "dependencies": [],

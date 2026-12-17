@@ -473,7 +473,8 @@ def intent_summary(changes, findings):
     invent a change that isn't there or miss one that is."""
     new_eps = sum(1 for c in changes if c["kind"] == "NEW ENDPOINT")
     removed = sum(1 for c in changes if c["kind"] == "REMOVED ENDPOINT")
-    writes, externals, pii = set(), set(), set()
+    writes, reads, externals, pii, jobs, cache = set(), set(), set(), set(), set(), set()
+    auth_changed = auth_weakened = 0
     for c in changes:
         if c["kind"] not in ("NEW ENDPOINT", "CHANGED"):
             continue
@@ -481,9 +482,19 @@ def intent_summary(changes, findings):
         def new(edge):                                    # facts on head not already on base
             cur = items(ep, edge)
             return cur if base is None else cur - items(base, edge)
-        writes |= {t.split(":")[0] for t in new("e3_db_tables") if ":write" in t}
+        tables = new("e3_db_tables")
+        writes |= {t.split(":")[0] for t in tables if ":write" in t}
+        reads |= {t.split(":")[0] for t in tables if ":write" not in t}
         externals |= new("e4_external")
         pii |= new("e6_pii")
+        jobs |= {t.split("->")[-1].strip() for t in new("e5_async")}
+        cache |= new("e7_cache")
+        if base is not None and auth_str(base) != auth_str(ep):        # the same test diff() flags
+            if not is_open(base) and is_open(ep):
+                auth_weakened += 1
+            else:
+                auth_changed += 1
+    reads -= writes                                       # a table read and written is listed as written
     findings = findings or []
     violations = sum(1 for f in findings if f["kind"] == "NEW VIOLATION")
     weakenings = sum(1 for f in findings if f["kind"] == "WEAKENING")
@@ -493,13 +504,23 @@ def intent_summary(changes, findings):
         adds.append(_plural(new_eps, "endpoint"))
     if writes:
         adds.append(_plural(len(writes), "new DB write") + " to " + _names(writes))
+    if reads:
+        adds.append(_plural(len(reads), "new DB read") + " from " + _names(reads))
     if externals:
         adds.append(_plural(len(externals), "new external call") + " to " + _names(externals))
     if pii:
         adds.append(_plural(len(pii), "new PII signal"))
+    if jobs:
+        adds.append(_plural(len(jobs), "new background task") + f" ({_names(jobs)})")
+    if cache:
+        adds.append(_plural(len(cache), "new cache operation"))
     segments = []
     if adds:
         segments.append("adds " + _english_join(adds))
+    if auth_weakened:
+        segments.append("weakens auth on " + _plural(auth_weakened, "endpoint"))
+    if auth_changed:
+        segments.append("changes auth on " + _plural(auth_changed, "endpoint"))
     if removed:
         segments.append("removes " + _plural(removed, "endpoint"))
     if violations:

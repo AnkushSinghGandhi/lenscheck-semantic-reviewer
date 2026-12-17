@@ -1,9 +1,9 @@
 {
-  "title": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 3 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track`, `stripe.create -> ?` and 4 new PII signals and removes 1 endpoint.",
+  "title": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 3 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track`, `stripe.create -> ?`, 4 new PII signals, 1 new background task (`notify_followers`) and 2 new cache operations, weakens auth on 1 endpoint, changes auth on 1 endpoint and removes 1 endpoint.",
   "base": "main",
   "head": "#212 add discovery, ads, billing & growth",
   "shortstat": "3 files changed, 63 insertions(+), 8 deletions(-)",
-  "summary": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 3 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track`, `stripe.create -> ?` and 4 new PII signals and removes 1 endpoint.",
+  "summary": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 3 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track`, `stripe.create -> ?`, 4 new PII signals, 1 new background task (`notify_followers`) and 2 new cache operations, weakens auth on 1 endpoint, changes auth on 1 endpoint and removes 1 endpoint.",
   "invariants": [],
   "contradictions": [],
   "dependencies": [],

@@ -270,6 +270,24 @@ def test_new_reads_are_not_listed_as_writes():
     assert "new DB access: Campaign:read, Group:read" in sub, sub
 
 
+def test_intent_summary_names_every_kind_of_change_the_review_lists():
+    # it must never say "no changes" next to listed changes: auth, new reads, tasks and cache count too
+    from lenscheck.engine.analyzer import Edge
+    head = _view(e2_auth=Edge("✓", ["@login_required"]), e3_db_tables=Edge("✓", ["UserGroups:read"]),
+                 e5_async=Edge("✓", ["threading.Thread -> _safe_send"]), e7_cache=Edge("✓", ["read report"]))
+    s = intent_summary(diff([_view()], [head]), [])
+    assert s == ("This PR adds 1 new DB read from `UserGroups`, 1 new background task (`_safe_send`) and "
+                 "1 new cache operation and changes auth on 1 endpoint."), s
+
+
+def test_intent_summary_says_when_auth_is_weakened_and_lists_a_written_table_once():
+    from lenscheck.engine.analyzer import Edge
+    assert intent_summary(diff([_view()], [_view(e2_auth=Edge("✓", ["AllowAny"]))]), []) == \
+        "This PR weakens auth on 1 endpoint."
+    head = _view(e3_db_tables=Edge("✓", ["Order:read", "Order:write"]))
+    assert intent_summary(diff([_view()], [head]), []) == "This PR adds 1 new DB write to `Order`."
+
+
 def test_pii_is_red_only_when_it_flows_out():
     from lenscheck.engine.analyzer import Edge
     from lenscheck.review.diff import endpoint_risk, CRIT, MED
