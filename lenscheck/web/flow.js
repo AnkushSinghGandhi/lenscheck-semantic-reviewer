@@ -291,7 +291,7 @@ function overviewView(){
       +' · grounded in '+esc(st.refs_kept||0)+' step refs'
       +(st.unverified?' · <span class="warn">⚠ '+esc(st.unverified)+' unverified</span>':'')+'</div>';
   }else{
-    h+='<div class="ov-src" data-g="fl-source">Facts only — run with <code>--explain</code> for a plain-language explanation by Claude</div>';
+    h+='<div class="ov-src" data-g="fl-source">Facts only — Claude can add a plain-language explanation: <code>lenscheck flow --explain</code>, or <i>Explain with Claude</i> in <code>lenscheck serve</code></div>';
   }
   (N.sections||[]).forEach(function(sec,si){
     if(si)h+='<div class="ov-down">↓</div>';

@@ -59,6 +59,7 @@
   select:hover,.inp:hover{border-color:var(--line2)}
   select:focus,.inp:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
   .inp{min-width:0}
+  .ip-pick > .inp[list="auRepos"],.filters > .inp[list="auRepos"]{width:280px}   /* a local path is long: show it whole */
   .inp::placeholder{color:var(--faint)}
   input[type=checkbox],input[type=radio]{accent-color:var(--acc)}
   label.note{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
@@ -489,7 +490,7 @@
     <section class="sec" id="s-repos" hidden aria-labelledby="h-repos">
       <div class="head"><div>
         <h1 id="reposTitle">Repositories</h1>
-        <p>Every monitored unit the engine mapped. Open one in <code>lenscheck serve</code> for its full review.</p>
+        <p>Every monitored unit the engine mapped, worst first. Open a repo for its apps, or its map for every endpoint.</p>
       </div></div>
       <div class="filters" role="group" aria-label="Repository filters">
         <input class="inp" id="repoQ" type="search" placeholder="Search by name" aria-label="Search repositories">
@@ -2396,7 +2397,7 @@ function hostedNav(){
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
     if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
-    $("#ovRefresh").hidden=!on;
+    $("#ovRefresh").hidden=!on||MODE==="local";      // local: re-run `lenscheck dashboard refresh` on your clones
     if(on&&c.dashboard_job)ovJob(c.dashboard_job);
     if(on&&(state.section==="inv"||state.section==="flow"))go(state.section,route().p);   // their hosted parts appear now
     if(on)renderFlow();                                  // Trace → links become in-place traces
