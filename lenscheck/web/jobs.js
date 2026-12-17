@@ -6,6 +6,7 @@
 
      LCJobs.show(path, render)      GET `path`; render(view) now, and again whenever a running job finishes
      LCJobs.refresh(bodies, path, render)   POST /api/jobs for each body, then show(path, render)
+     LCJobs.post(body)              POST one job body; resolves to {jobs: [{job, note}]}
      LCJobs.note(view)              the "as of 14:02 · abc1234 · newer commit available" line
 */
 (function () {
@@ -47,14 +48,17 @@
     return function () { stopped = true; clearTimeout(timer); };
   }
 
+  function post(body) {
+    return request("api/jobs", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+      body: JSON.stringify(body)
+    });
+  }
+
   function refresh(bodies, path, render, onError) {
-    bodies = [].concat(bodies);
-    return Promise.all(bodies.map(function (b) {
-      return request("api/jobs", {
-        method: "POST", headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
-        body: JSON.stringify(b)
-      });
-    })).then(function () { return show(path, render, onError); }).catch(function (e) {
+    return Promise.all([].concat(bodies).map(post)).then(function () {
+      return show(path, render, onError);
+    }).catch(function (e) {
       if (onError) onError(e);
     });
   }
@@ -77,5 +81,6 @@
     return parts.filter(Boolean).join(" · ");
   }
 
-  window.LCJobs = { show: show, refresh: refresh, note: note, when: when, token: TOKEN };
+  window.LCJobs = { show: show, refresh: refresh, post: post, request: request, note: note, when: when,
+                    token: TOKEN, withToken: withToken };
 })();

@@ -50,6 +50,8 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # lenscheck
 # hosted dashboard: the routes that run the engine, all behind the engineer role
 HOSTED_API = {"/api/audit", "/api/map", "/api/review", "/api/crossrepo", "/api/repos", "/api/refs", "/api/prs",
               "/api/source", "/api/invariants", "/api/blame"}
+# the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
+VIEW_FILES = {f"/views/{name}.js" for name in ("impact",)}
 CACHE = {}       # (repo, merge, base, head, pr, inv) -> review
 INV_CACHE = {}   # (repo, n) -> [candidate dict]  (discovery is expensive; cache per repo)
 MAP_CACHE = {}   # (repo, risky, app) -> whole-repo map
@@ -257,10 +259,8 @@ def make_handler(cfg):
                     v["data"] = {**v["data"], "apps": [a for a in v["data"]["apps"] if a["app"] == g("app")]}
                 self._json(200, v)
             elif path == "/api/review":
-                if g("pr"):
-                    return self._json(400, {"error": "reviewing by PR number is not in the hosted dashboard yet "
-                                                     "— pick base and head branches, or a merge"}) or True
-                specs = specs_for("review", {k: g(k) for k in ("repo", "base", "head", "merge", "commit")})
+                specs = specs_for("review", {k: g(k) for k in ("repo", "base", "head", "merge", "commit", "pr",
+                                                               "others")})
                 if specs is None:
                     return True
                 self._json(200, view(specs[0]))
@@ -406,7 +406,7 @@ def make_handler(cfg):
                            "/api/flow/candidates", "/api/policy"}
                 if cfg.get("jobs"):                      # the analysis tools, behind the engineer role below
                     allowed |= {"/app", "/app.html", "/map", "/map.html", "/crossrepo", "/crossrepo.html",
-                                "/jobs.js", *HOSTED_API}
+                                "/jobs.js", *HOSTED_API, *VIEW_FILES}
                 if path not in allowed and not (cfg.get("jobs") and path.startswith("/api/jobs/")):
                     return self._json(404, {"error": "not found"})
             try:
@@ -429,6 +429,9 @@ def make_handler(cfg):
                         return self._send(200, f.read().replace("__FLOW_DATA__", "null"), "text/html; charset=utf-8")
                 if path == "/jobs.js":          # the shared "show the saved result, refresh in the background" helper
                     return self._send(200, open(os.path.join(HERE, "web", "jobs.js"), "rb").read(),
+                                      "application/javascript; charset=utf-8")
+                if path in VIEW_FILES:
+                    return self._send(200, open(os.path.join(HERE, "web", path.lstrip("/")), "rb").read(),
                                       "application/javascript; charset=utf-8")
                 if path == "/glossary.js":      # the shared hover glossary every page loads
                     return self._send(200, open(os.path.join(HERE, "web", "glossary.js"), "rb").read(),
@@ -456,7 +459,7 @@ def make_handler(cfg):
                 # these values end up in a git argv, where a leading "-" is parsed as an OPTION
                 # (`base=--output=/x` → `git diff --output=/x` writes a file). No real ref, sha, path or
                 # URL starts with "-", so refuse them here, at the trust boundary.
-                for k in ("repo", "repos", "base", "head", "merge", "commit", "ref", "pr", "schema",
+                for k in ("repo", "repos", "others", "base", "head", "merge", "commit", "ref", "pr", "schema",
                           "changed", "since", "crossrepo", "journey", "journeys", "follow"):
                     if any(v.strip().startswith("-") for v in (g(k) or "").split(",")):
                         return self._json(400, {"error": f"invalid {k}"})
@@ -544,11 +547,12 @@ def make_handler(cfg):
                         out["resolved"] = policy_mod.resolve(out["policy"], g("repo"), g("base"))
                     return self._json(200, out)
                 if path == "/api/config":
-                    return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
-                                            "locked": bool(cfg["allowed"]),
-                                            "has_demos": bool(cfg["demos"]),
-                                            "hosted": bool(cfg.get("jobs")),
-                                            "preload": cfg["preload"]})
+                    out = {"repo": cfg["repo"], "invariants": cfg["invariants"], "locked": bool(cfg["allowed"]),
+                           "has_demos": bool(cfg["demos"]), "hosted": bool(cfg.get("jobs")),
+                           "preload": cfg["preload"]}
+                    if cfg.get("jobs") and "risky" in self._who()["caps"]:   # the Overview's Refresh state
+                        out["dashboard_job"] = cfg["jobs"].current({"kind": "dashboard"})
+                    return self._json(200, out)
                 if path == "/api/prs":
                     repo = g("repo") or cfg["repo"]
                     if not repo:
@@ -924,7 +928,8 @@ def main(argv=None, app="full"):
         out = cfg["dashboard_dir"] or dashboard_mod.default_out()
         cfg["clone_dir"] = os.environ.get("LENSCHECK_CLONE_DIR") or os.path.join(out, "repos")
         ctx = {"clone_dir": cfg["clone_dir"], "allowed_orgs": cfg["allowed_orgs"],
-               "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900"))}
+               "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")),
+               "policy": cfg["policy"], "out": out}
         cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.join(out, "results")), ctx,
                                     workers=int(os.environ.get("LENSCHECK_JOB_WORKERS", "2")))
     if app == "dashboard" and args.host not in ("127.0.0.1", "localhost", "::1") \

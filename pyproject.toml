@@ -29,4 +29,4 @@ lenscheck = "lenscheck.cli:main"
 [tool.setuptools]
 packages = ["lenscheck", "lenscheck.engine", "lenscheck.review", "lenscheck.rules", "lenscheck.repo",
             "lenscheck.server", "lenscheck.web"]
-package-data = { "lenscheck.web" = ["*.html", "*.js"] }
+package-data = { "lenscheck.web" = ["*.html", "*.js", "views/*.js"] }

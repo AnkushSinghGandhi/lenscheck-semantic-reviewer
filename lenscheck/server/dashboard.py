@@ -10,6 +10,7 @@ trend snapshots. One repo groups by Django app; 2+ repos group by repo.
 """
 import argparse
 import base64
+import contextlib
 import datetime
 import functools
 import glob
@@ -20,7 +21,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from types import SimpleNamespace
+
+try:
+    import fcntl
+except ImportError:          # Windows: no cross-process lock, one refresher at a time is on you
+    fcntl = None
 
 from lenscheck.repo import crossrepo
 from lenscheck.server import digest
@@ -739,9 +746,12 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                                 "blocked": False, "off": True})
                 continue
             acc = policy_mod.accepted_for(pol, slug) if pol else {}
+            extra = {"accepted": acc} if acc else {}
+            if os.environ.get("LENSCHECK_DASHBOARD_URL"):   # the comment links to this PR's Impact report
+                extra["report_url"] = (os.environ["LENSCHECK_DASHBOARD_URL"].split("#")[0]
+                                       + "#impact?" + urllib.parse.urlencode({"repo": slug, "pr": number}))
             try:
-                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv,
-                             **({"accepted": acc} if acc else {}))
+                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv, **extra)
             except Exception as e:
                 print(f"warning: review of {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
                 continue
@@ -780,9 +790,42 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
     return results
 
 
-def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
-            alert_webhook=None, url=None, policy=None, sync=None):
+@contextlib.contextmanager
+def refresh_lock(out):
+    """One refresh at a time per dashboard folder, across processes (worker, the server's Refresh, the CLI)."""
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "refresh.lock"), "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)      # released when the file closes
+        yield
+
+
+def refresh_monitored(policy, clone_dir, out):
+    """Refresh pressed on the Overview: fetch the monitored repos, then rebuild `dashboard.json` with the
+    settings the last refresh used (PR feed size, name), so a refresh from the page never drops what the
+    worker shows. Alerts post to the same webhook the worker uses (env), so none is lost in between."""
+    try:
+        with open(os.path.join(out, "dashboard.json"), encoding="utf-8") as f:
+            prev = json.load(f)
+    except (OSError, ValueError):
+        prev = {}
+    specs, sync_res = monitored_specs(policy, clone_dir, out, record=False)
+    if not specs:
+        raise RuntimeError("no repos in the settings' monitor list — add some in Settings")
+    data = refresh(specs, out, name=prev.get("name"), prs=(prev.get("settings") or {}).get("prs") or 0,
+                   alert_webhook=os.environ.get("LENSCHECK_ALERT_WEBHOOK"),
+                   url=os.environ.get("LENSCHECK_DASHBOARD_URL"), policy=policy, sync=sync_res)
+    return {"repos": len(specs), "generated_at": data["generated_at"]}
+
+
+def refresh(specs, out, **kw):
     """Analyze the specs and write `dashboard.json` (plus today's snapshot / backfill) atomically."""
+    with refresh_lock(out):
+        return _refresh(specs, out, **kw)
+
+
+def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
+             alert_webhook=None, url=None, policy=None, sync=None):
     today = today or datetime.date.today()
     names = [os.path.basename(os.path.abspath(p)) for p in specs]
     seen = set()
