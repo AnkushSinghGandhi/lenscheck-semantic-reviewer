@@ -58,7 +58,7 @@ OLD_PAGES = {"/app": ("impact", {"repo": "repo", "pr": "pr", "base": "base", "he
              "/crossrepo": ("crossrepo", {"repos": "repos"}),
              "/flow": ("flow", {"repo": "repo", "q": "q", "journey": "journey", "pick": "pick", "branch": "branch"})}
 # the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
-VIEW_FILES = {f"/views/{name}.js" for name in ("impact",)}
+VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit")}
 CACHE = {}       # (repo, merge, base, head, pr, inv) -> review
 INV_CACHE = {}   # (repo, n) -> [candidate dict]  (discovery is expensive; cache per repo)
 MAP_CACHE = {}   # (repo, risky, app) -> whole-repo map

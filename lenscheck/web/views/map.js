@@ -1,0 +1,232 @@
+/* The Repo map: every endpoint, task, command and signal of one repo and branch, grouped by app, worst first.
+   Native port of map.html (which stays for local `lenscheck serve` and `map --html`); both draw the endpoint
+   graph with graph.js.
+
+   State lives in the URL: #map?repo=o/n&branch=dev&q=orders/. A `q` that names one endpoint's route opens it.
+   Mounted by dashboard.html, which provides window.LC. */
+(function () {
+  "use strict";
+  const L = window.LC, el = L.el;
+  const SEV = ["🔴", "🟠", "🟡", "🟢"];
+  const KEY = { "🔴": "crit", "🟠": "high", "🟡": "med", "🟢": "low" };
+  const FILTERS = [["all", "All"], ["🔴", "Critical"], ["🟠", "High"], ["open", "Open"], ["write", "Writes"], ["pii", "PII"],
+                   ["external", "External"], ["async", "Async"], ["cache", "Cache"], ["enqueues", "Enqueues a task"]];
+  const KINDS = ["http", "task", "command", "signal"];
+  const KIND_WORD = { http: "HTTP", task: "tasks", command: "commands", signal: "signals" };
+  const KIND_LBL = { http: "HTTP", task: "Tasks", command: "Commands", signal: "Signals" };
+  const RISKY = ["open", "write", "pii"];
+  let S = null;
+
+  const kindOf = e => e.kind || "http";
+  const has = (e, ...t) => t.every(x => e.tags.includes(x));
+
+  function matches(e) {
+    const f = S.filter;
+    if ((f === "🔴" || f === "🟠") && e.sev !== f) return false;
+    if (f === "unauth-write" && !has(e, "open", "write")) return false;
+    if (f === "pii-egress" && !has(e, "pii", "external")) return false;
+    if (["open", "write", "pii", "external", "async", "cache"].includes(f) && !e.tags.includes(f)) return false;
+    if (f === "enqueues" && !(e.enqueues || []).length) return false;
+    if (!S.kinds.has(kindOf(e))) return false;
+    const q = S.q.trim().toLowerCase();
+    if (!q) return true;
+    return [e.route, e.handler, e.auth, e.why || "", e.tags.join(" "), kindOf(e), (e.methods || []).join(" "),
+            (e.enqueues || []).map(x => x.task + " " + x.writes.join(" ")).join(" "),
+            e.graph.nodes.map(n => n.label).join(" ")].join(" ").toLowerCase().includes(q);
+  }
+
+  /* ---- picker ---- */
+  function drawPicker() {
+    const box = S.pick;
+    box.textContent = "";
+    const repo = el("input", { class: "inp", list: "auRepos", placeholder: "owner/name", "aria-label": "Repository (owner/name)",
+                               autocomplete: "off", value: S.p.repo || "" });
+    const branch = el("input", { class: "inp", list: "mvRefs", placeholder: "default branch", "aria-label": "Branch",
+                                 autocomplete: "off", value: S.p.branch || "" });
+    const refs = el("datalist", { id: "mvRefs" }, ((S.refs && S.refs.branches) || []).map(b => el("option", { value: b })));
+    const go = () => {
+      const r = repo.value.trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(r)) { S.status.textContent = "Type the repo as owner/name"; return; }
+      const b = r === S.p.repo ? branch.value.trim() : "";
+      S.p = { repo: r, branch: b, q: r === S.p.repo ? S.q : "" };
+      S.q = S.p.q;
+      if (r !== (S.refs && S.refs.repo)) loadRefs();
+      drawPicker(); show();
+    };
+    repo.addEventListener("change", go);
+    branch.addEventListener("change", go);
+    box.append(repo, branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
+    if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
+      el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
+  }
+  function loadRefs() {
+    const mine = S;
+    if (!S.p.repo) return;
+    L.refsOf(S.p.repo).then(d => { if (S === mine) { S.refs = Object.assign({ repo: S.p.repo }, d); drawPicker(); } });
+  }
+
+  /* ---- loading ---- */
+  const path = () => "api/map?repo=" + encodeURIComponent(S.p.repo) + (S.p.branch ? "&branch=" + encodeURIComponent(S.p.branch) : "");
+  function stop() { if (S && S.stop) { S.stop(); S.stop = null; } }
+  function show() {
+    stop();
+    S.data = null; S.shown = null; S.body.textContent = "";
+    params();
+    if (!S.p.repo) { S.status.textContent = "Pick a repo (or press Map → on a repo row) to see its map."; return; }
+    S.status.textContent = "Loading the saved map…";
+    S.stop = LCJobs.show(path(), onView, e => { if (S) S.status.textContent = "Error: " + e.message; });
+  }
+  function refresh() {
+    if (!S.p.repo) return;
+    stop();
+    const mine = S;
+    LCJobs.refresh({ kind: "map", repo: S.p.repo, branch: S.p.branch || null }, path(), onView,
+      e => { if (S) S.status.textContent = "Error: " + e.message; })
+      .then(s => { if (typeof s !== "function") return; if (S === mine) S.stop = s; else s(); });
+  }
+  function onView(v) {
+    if (!S) return;
+    S.status.textContent = LCJobs.note(v);
+    const key = v.sha + "|" + v.computed_at;
+    if (v.data && key !== S.shown) { S.shown = key; S.data = v.data; draw(); focus(); }
+  }
+  function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, q: S.q }); }
+  function seed() {
+    if (!S.data || !(S.data.seed || []).length) { S.status.textContent = "Map a repo first: this downloads its starter rules."; return; }
+    const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(S.data.seed, null, 2)], { type: "application/json" })),
+                        download: "lenscheck-invariants.seed.json" });
+    a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  /* ---- the map ---- */
+  function draw() {
+    const D = S.data, b = S.body;
+    b.textContent = "";
+    const all = D.apps.flatMap(a => a.endpoints);
+    const apps = D.apps.map(a => Object.assign({}, a, { eps: a.endpoints.filter(matches) })).filter(a => a.eps.length);
+    const shown = apps.reduce((n, a) => n + a.eps.length, 0);
+    const kc = D.kinds || {};
+    const kinds = KINDS.filter(k => kc[k]).map(k => kc[k] + " " + KIND_WORD[k]).join(" · ");
+    b.append(el("p", { class: "note" }, el("b", null, String(D.total)), " entrypoints", kinds ? " (" + kinds + ")" : "",
+      " · ", el("b", null, String(D.apps.length)), " apps", D.ref ? " · on " + D.ref : "",
+      shown !== D.total ? " · showing " + shown : "", " · worst first"));
+    // posture: one glance at the repo's exposure, from every endpoint; click one to filter by it
+    const posture = [["🔴", "critical", all.filter(e => e.sev === "🔴").length, true],
+                     ["🟠", "high", all.filter(e => e.sev === "🟠").length, true],
+                     ["unauth-write", "unauth write", all.filter(e => has(e, "open", "write")).length, true],
+                     ["pii-egress", "PII egress", all.filter(e => has(e, "pii", "external")).length, true],
+                     ["open", "public", all.filter(e => e.tags.includes("open")).length, false],
+                     ["external", "external", all.filter(e => e.tags.includes("external")).length, false]];
+    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Posture" }, posture.map(([k, label, n, risk]) =>
+      el("button", { type: "button", class: "mv-chip" + (risk ? " risk" : ""), "aria-pressed": String(S.filter === k),
+                     onclick: () => setFilter(S.filter === k ? "all" : k) }, el("b", null, String(n)), " " + label))));
+    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Filter" }, FILTERS.map(([k, label]) =>
+      el("button", { type: "button", class: "mv-chip", "aria-pressed": String(S.filter === k), onclick: () => setFilter(k) },
+        KEY[k] ? L.dot(KEY[k]) : null, label))));
+    const q = el("input", { class: "inp", type: "search", placeholder: "Search route, handler, table, host…",
+                            "aria-label": "Search endpoints", value: S.q });
+    q.addEventListener("input", () => { S.q = q.value; params(); drawApps(); });
+    b.append(el("div", { class: "filters" }, q, el("div", { class: "mv-chips", role: "group", "aria-label": "Entrypoint kind" },
+      KINDS.filter(k => kc[k]).map(k => el("button", { type: "button", class: "mv-chip", "aria-pressed": String(S.kinds.has(k)),
+        onclick: () => { if (S.kinds.has(k)) S.kinds.delete(k); else S.kinds.add(k); draw(); } }, KIND_LBL[k] + " " + kc[k])))));
+    S.apps = el("div");
+    b.append(S.apps);
+    drawApps();
+  }
+  function setFilter(k) { S.filter = k; draw(); }
+
+  function drawApps() {
+    const box = S.apps, D = S.data;
+    box.textContent = "";
+    const apps = D.apps.map(a => Object.assign({}, a, { eps: a.endpoints.filter(matches) })).filter(a => a.eps.length);
+    if (!apps.length) { box.append(el("p", { class: "note" }, "No endpoints match.")); return; }
+    apps.forEach(a => {
+      const open = a.worst === "🔴" || a.worst === "🟠" || !!S.q.trim() || S.filter !== "all";
+      box.append(el("details", { class: "mv-app", open: open },
+        el("summary", null, L.dot(KEY[a.worst]), el("b", null, a.app),
+          el("span", { class: "mv-count" }, a.eps.length + (a.eps.length === 1 ? " endpoint" : " endpoints"),
+            SEV.filter(s => a.counts[s]).map(s => el("span", { style: "display:inline-flex;align-items:center;gap:4px;margin-left:10px" },
+              L.dot(KEY[s]), String(a.counts[s]))))),
+        a.eps.map(endpoint)));
+    });
+  }
+
+  function endpoint(e) {
+    const http = kindOf(e) === "http";
+    const d = el("details", { class: "mv-ep" },
+      el("summary", null, el("span", { title: L.SEV[KEY[e.sev]].l, style: "display:inline-flex" }, L.dot(KEY[e.sev])),
+        el("code", null, e.route),
+        el("span", { class: "mv-auth" }, http ? e.auth : "↻ " + (e.methods || []).join(", ")),
+        el("span", { class: "mv-tags" }, e.tags.map(t => el("span", { class: "mv-tag" + (RISKY.includes(t) ? " risk" : "") }, t)))));
+    d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e)); } });
+    d._route = e.route;
+    return d;
+  }
+
+  function detail(e) {
+    const box = el("div", { class: "mv-detail" });
+    if (e.sev === "🔴" || e.sev === "🟠") box.append(el("div", { class: "mv-why" }, L.sevBadge(KEY[e.sev]), " ", e.why || ""));
+    if ((e.enqueues || []).length) box.append(el("h4", null, "Enqueues (async)"), el("div", null, e.enqueues.map(x =>
+      el("div", { class: "mv-fact" }, el("span", { class: "mv-loc" }, "async"), "enqueues ", el("b", null, x.task),
+        x.writes.length ? " → writes " + x.writes.join(", ") : ""))));
+    const graph = el("div", { class: "mv-graph" });
+    graph.innerHTML = LCGraph.draw(e.graph);               // every label is escaped by graph.js
+    box.append(graph);
+    const facts = e.graph.nodes.filter(n => n.loc);
+    box.append(el("h4", null, "Where to look"), el("div", null,     // el() flattens the lists, append() would not
+      facts.length ? facts.map(n => el("button", { type: "button", class: "mv-fact clk", onclick: ev => source(n.loc, ev.currentTarget) },
+        el("span", { class: "mv-loc" }, n.loc), n.label + " ", el("span", { class: "note" }, n.kind || n.type)))
+        : el("div", { class: "mv-fact note" }, "—"),
+      (e.unknowns || []).map(u => el("div", { class: "mv-fact mv-unk" }, "unresolved: " + u)),
+      L.drillBtns({ repo: S.p.repo, branch: S.p.branch, route: e.route }, ["trace"])));
+    return box;
+  }
+
+  /* a fact or graph node: its source, at the exact commit that was analyzed */
+  function source(loc, node) {
+    const det = node.closest(".mv-detail");
+    if (!det) return;
+    let box = det.querySelector(".mv-snippet");
+    if (!box) { box = el("div", { class: "mv-snippet" }); det.append(box); }
+    const i = loc.lastIndexOf(":"), file = i > 0 ? loc.slice(0, i) : loc, line = i > 0 ? (+loc.slice(i + 1) || 1) : 1;
+    box.textContent = "";
+    box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " · loading…"));
+    LCJobs.request("api/source?repo=" + encodeURIComponent(S.p.repo) + "&ref=" + encodeURIComponent(S.data.sha || "HEAD") +
+      "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
+      box.textContent = "";
+      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — not found at " + L.shortSha(S.data.sha))); return; }
+      box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + L.shortSha(S.data.sha)),
+        el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
+          el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));
+      box.scrollIntoView({ block: "nearest" });
+    }).catch(err => { box.textContent = ""; box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — " + err.message)); });
+  }
+
+  /* a drill-down names one route: open it */
+  function focus() {
+    if (!S.q) return;
+    const hit = [...S.apps.querySelectorAll("details.mv-ep")].filter(d => d._route === S.q.trim());
+    if (hit.length !== 1) return;
+    hit[0].open = true;
+    hit[0].scrollIntoView({ block: "center" });
+  }
+
+  /* ---- mount / unmount ---- */
+  function mount(host, p) {
+    unmount();
+    S = { p: { repo: p.repo || "", branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
+          stop: null, data: null, shown: null, refs: null };
+    host.textContent = "";
+    S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository and branch" });
+    S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
+    S.body = el("div");
+    host.append(S.pick, S.status, S.body);
+    LCGraph.onNode = (loc, node) => source(loc, node);
+    L.repos();
+    drawPicker(); loadRefs(); show();
+  }
+  function unmount() { stop(); S = null; }
+
+  window.LCViews = window.LCViews || {};
+  window.LCViews.map = { mount: mount, unmount: unmount };
+})();
