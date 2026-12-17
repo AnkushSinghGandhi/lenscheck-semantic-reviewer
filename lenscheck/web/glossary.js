@@ -36,7 +36,7 @@ const G = window.LC_GLOSSARY = {
   "op-async": {t: "⏱ Async", d: "Hands work to a background job (celery .delay / apply_async, a thread). That job's writes happen later, outside this request."},
   "op-cache": {t: "🗄 Cache", d: "Reads or writes a cache (cache.get / set / delete). A write can serve stale or wrong data if keys collide."},
   "tag-pii": {t: "pii", d: "Touches personal data (email, phone, name, address…). Check who can reach it and where it goes."},
-  "tag-open": {t: "open", d: "Reachable without authentication: AllowAny, an empty permission list, or no auth we could resolve."},
+  "tag-open": {t: "open", d: "Reachable without authentication: AllowAny, an empty permission list, @login_not_required, or no auth we could resolve."},
 
   // ---- repo map ----
   "map-all": {t: "All", d: "Show every entrypoint (clears the chip filter)."},

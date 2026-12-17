@@ -200,7 +200,7 @@ def dependency_findings(repo, base, head):
 
 
 def _open_item(x):
-    return "AllowAny" in x or x.startswith("permission_classes=[]")   # AllowAny or no permission classes
+    return "AllowAny" in x or x.startswith("permission_classes=[]") or x == "@login_not_required"
 
 
 _NOUN = {"task": "celery task", "command": "management command", "signal": "signal receiver"}
@@ -220,6 +220,8 @@ def auth_str(ep):
         return "open (AllowAny)"
     if any(x.startswith("permission_classes=[]") for x in e.items):
         return "open (no permission classes)"
+    if "@login_not_required" in e.items:
+        return "open (@login_not_required)"
     return " ".join(e.items) or "unspecified"
 
 
