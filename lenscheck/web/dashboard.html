@@ -60,6 +60,7 @@
   a.nav-item{text-decoration:none}
   .nav-item .ico{width:20px;text-align:center}
   .nav-item .lbl{flex:1}
+  #mapFrame{width:100%;height:calc(100vh - 230px);min-height:420px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
   .au-targets{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
   .au-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--line);
     border-radius:8px;background:var(--card)}
@@ -256,7 +257,7 @@
     <div class="grp" id="toolsGrp" hidden>Tools</div>
     <button class="nav-item" data-s="audit" id="auditNav" hidden><span class="ico">🔍</span><span class="lbl">Audit</span></button>
     <a class="nav-item tool" data-page="app" hidden><span class="ico">🔎</span><span class="lbl">Review a PR</span></a>
-    <a class="nav-item tool" data-page="map" hidden><span class="ico">🗺</span><span class="lbl">Repo map</span></a>
+    <button class="nav-item" data-s="map" id="mapNav" hidden><span class="ico">🗺</span><span class="lbl">Repo map</span></button>
     <a class="nav-item tool" data-page="crossrepo" hidden><span class="ico">🕸</span><span class="lbl">Cross-repo</span></a>
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><span class="ico">🔔</span><span class="lbl">Digest &amp; alerts</span></button>
@@ -483,6 +484,22 @@
         <input class="inp" id="auQ" type="search" placeholder="Search route, handler, repo or reason" aria-label="Search findings">
       </div>
       <div id="auBody"></div>
+    </section>
+
+    <!-- ================= REPO MAP ================= -->
+    <section class="sec" id="s-map" hidden aria-labelledby="h-map">
+      <div class="head"><div>
+        <h1 id="h-map">Repo map</h1>
+        <p>Every endpoint of a repo and branch, grouped by app, worst first. Shows the last saved map straight away; use Refresh inside it to recompute.</p>
+      </div></div>
+      <div class="filters" role="group" aria-label="Choose a repository and branch">
+        <input class="inp" id="mapRepo" list="auRepos" placeholder="owner/name" aria-label="Repository (owner/name)" autocomplete="off">
+        <select id="mapBranch" aria-label="Branch"><option value="">default branch</option></select>
+        <button class="btn" id="mapShow" type="button">Show</button>
+        <a class="btn" id="mapFull" target="_blank" rel="noopener" hidden>Open full page ↗</a>
+      </div>
+      <p class="note" id="mapEmpty">Pick a repo (or press <b>Map →</b> on a repo card) to see its map here.</p>
+      <iframe id="mapFrame" title="Repo map" hidden></iframe>
     </section>
 
     <!-- ================= DIGEST & ALERTS ================= -->
@@ -965,7 +982,7 @@ function renderOverview(){
   sb.append(el("thead",null,el("tr",null,head.map((h,i)=>el("th",{scope:"col",class:numeric.has(i)?"num":null},h)))));
   const tb=el("tbody");
   ENT.slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
-    const tds=[el("td",null,el("div",{class:"rname"},e.id))];
+    const tds=[el("td",null,el("div",{class:"rname"},e.id),mapBtn(e))];
     [e.crit,e.high,e.med,e.endpoints,e.open,e.pii].forEach(v=>tds.push(el("td",{class:"num"},String(v))));
     if(repoMode){
       tds.push(el("td",{class:"num"},String(e.rules||0)),el("td",{class:"num"},String(e.viol||0)));
@@ -1221,8 +1238,9 @@ function renderRepos(){
         el("span",{class:"chip"},"Open writes: "+e.open),
         el("span",{class:"chip"},"PII: "+e.pii),
         UNIT==="repo"?el("span",{class:"chip"},e.inv?"✓ Invariants bootstrapped":"— No invariants yet"):null),
-      UNIT==="repo"?el("div",{class:"acts"},
-        el("button",{class:"btn",type:"button",onclick:()=>setScope(e.id)},"Open →")):null));
+      UNIT==="repo"||mapBtn(e)?el("div",{class:"acts"},
+        UNIT==="repo"?el("button",{class:"btn",type:"button",onclick:()=>setScope(e.id)},"Open →"):null,
+        mapBtn(e)):null));
   });
   if(UNIT==="repo"||((D.repos||[]).some(r=>r.error))){
     (D.repos||[]).filter(r=>r.error).forEach(r=>{
@@ -2181,6 +2199,7 @@ function renderAudit(){
       el("span",{class:"st "+st[0],text:st[1]}),
       el("span",{class:"when",text:note}),
       el("button",{class:"btn",type:"button",onclick:()=>auRefresh([t])},"Refresh"),
+      el("button",{class:"btn",type:"button",onclick:()=>showMap(t.repo,t.branch)},"Map →"),
       el("button",{class:"btn",type:"button","aria-label":"Remove "+t.repo,onclick:()=>{AU.targets.splice(i,1);auSave();auLoad()}},"Remove")));
   });
   const msg=$("#auMsg");msg.hidden=!AU.err;msg.textContent=AU.err;
@@ -2221,11 +2240,56 @@ $("#auRefreshAll").addEventListener("click",()=>{if(AU.targets.length)auRefresh(
 $("#auQ").addEventListener("input",e=>{AU.q=e.target.value;renderAudit()});
 segWire("auSev",v=>{AU.sev=v;renderAudit()});
 
+/* ---------------- repo map tab (the hosted map page, embedded) ---------------- */
+let HOSTED=false;
+const MP={repo:"",branch:"",loaded:""};
+const mapOn=()=>HOSTED&&can("risky");
+function mapSlug(e){   // a repo row maps that repo; a single repo's app rows map the whole repo
+  const r=UNIT==="repo"?OK_REPOS.find(x=>x.name===e.id):(OK_REPOS.length===1?OK_REPOS[0]:null);
+  return r&&r.slug||"";
+}
+function mapBtn(e){   // "Map →" on a repo's row or card, only where the server can run the map
+  const slug=mapSlug(e);
+  return mapOn()&&slug?el("button",{class:"btn",type:"button","aria-label":"Open the map of "+e.id,onclick:()=>showMap(slug,"")},"Map →"):null;
+}
+function showMap(repo,branch){MP.repo=repo;MP.branch=branch||"";if(location.hash==="#map")renderMap();else location.hash="map"}
+function mapFrameSrc(embed){
+  if(!MP.repo)return "";
+  return "map?repo="+encodeURIComponent(MP.repo)+(MP.branch?"&ref="+encodeURIComponent(MP.branch):"")+(embed?"&embed=1":"")
+    +(TOKEN?"&token="+encodeURIComponent(TOKEN):"");
+}
+function mapBranches(){   // the branch picker follows the repo
+  const sel=$("#mapBranch");
+  const fill=d=>{sel.textContent="";sel.append(el("option",{value:""},"default branch"),
+    ...((d&&d.branches)||[]).map(b=>el("option",{value:b,selected:b===MP.branch},b)))};
+  if(!MP.repo){fill(null);return}
+  if(AU.refs[MP.repo]){fill(AU.refs[MP.repo]);return}
+  fill(null);
+  fetch("api/refs?repo="+encodeURIComponent(MP.repo)+(TOKEN?"&token="+encodeURIComponent(TOKEN):""))
+    .then(r=>r.json()).then(d=>{if(d.cloned){AU.refs[MP.repo]=d;mapBranches()}}).catch(()=>{});
+}
+function renderMap(){
+  $("#mapRepo").value=MP.repo;mapBranches();
+  const src=mapFrameSrc(true),frame=$("#mapFrame");
+  $("#mapEmpty").hidden=!!src;frame.hidden=!src;
+  const full=$("#mapFull");full.hidden=!src;if(src)full.href=mapFrameSrc(false);
+  if(src&&MP.loaded!==src){MP.loaded=src;frame.src=src}      // reload only when the target changed
+}
+$("#mapShow").addEventListener("click",()=>{
+  const v=$("#mapRepo").value.trim();
+  if(!/^[\w.-]+\/[\w.-]+$/.test(v)){$("#mapEmpty").hidden=false;$("#mapEmpty").textContent="Type the repo as owner/name";return}
+  if(v!==MP.repo)MP.branch="";
+  MP.repo=v;renderMap();
+});
+$("#mapBranch").addEventListener("change",e=>{MP.branch=e.target.value;renderMap()});
+
 /* the Tools group only where the server can run analyses and the viewer may use them */
 function hostedNav(){
   fetch("api/config"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")).then(r=>r.json()).then(c=>{
-    const on=!!c.hosted&&can("risky");
-    $("#toolsGrp").hidden=!on;$("#auditNav").hidden=!on;
+    HOSTED=!!c.hosted;
+    const on=mapOn();
+    $("#toolsGrp").hidden=!on;$("#auditNav").hidden=!on;$("#mapNav").hidden=!on;
+    if(on){renderOverview();renderRepos()}               // the "Map →" buttons appear now
     $$("a.tool").forEach(a=>{a.hidden=!on;a.href=a.dataset.page+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")});
   }).catch(()=>{});
 }
@@ -2265,13 +2329,14 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   const tv=$("#"+id+"-tv");tv.hidden=!on;$("#"+id).hidden=on;
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
-const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","audit","alerts","settings"];
+const SECTIONS=["overview","prs","repos","shared","pii","inv","flow","audit","map","alerts","settings"];
 function go(s){if(!SECTIONS.includes(s))s="overview";state.section=s;
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   tip.hide();
   if(s==="overview")requestAnimationFrame(renderOverview);
   if(s==="audit")auInit();else auStop();
+  if(s==="map"){auRepoList();renderMap()}
 }
 $$(".nav-item").forEach(b=>b.addEventListener("click",()=>{if(location.hash!=="#"+b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s);window.scrollTo(0,0)}));
 window.addEventListener("hashchange",()=>go(location.hash.slice(1)));

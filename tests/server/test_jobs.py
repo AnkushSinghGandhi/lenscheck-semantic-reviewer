@@ -312,3 +312,21 @@ def test_a_real_review_and_cross_repo_run_the_same_way(remotes):
     assert sha == _git(shop, "rev-parse", "HEAD")[:12] and "changes" in review
     _, cross = jobs_mod.run_job(ctx, {"kind": "crossrepo", "repos": ["acme/shop@main", "acme/billing"]})
     assert any(t["table"] == "orders" for t in cross["shared_tables"]) and cross["graph"]["nodes"]
+
+
+def test_the_worker_saves_each_default_branch_audit_once_per_commit_and_skips_a_failing_repo(tmp_path):
+    fake = Fake()
+    store = Store(str(tmp_path / "results"))
+    ctx = {"clone_dir": str(tmp_path), "allowed_orgs": [], "timeout": 5}
+
+    def runner(c, spec):
+        if spec["repo"] == "acme/bad":
+            raise RuntimeError("boom")
+        return fake.runner(c, spec)
+
+    warm = lambda: jobs_mod.prewarm(store, ctx, ["acme/bad", "acme/shop"], runner=runner, resolver=fake.resolver)  # noqa: E731
+    assert warm() == ["acme/shop"] and len(fake.calls) == 1       # the bad repo did not stop the good one
+    assert store.get(*target({"kind": "audit", "repo": "acme/shop", "branch": None}))["data"] == fake.data
+    assert warm() == [] and len(fake.calls) == 1                  # same commit: nothing recomputed
+    fake.sha = "d" * 40
+    assert warm() == ["acme/shop"] and len(fake.calls) == 2

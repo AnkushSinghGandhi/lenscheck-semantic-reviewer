@@ -394,6 +394,14 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                             alert_webhook=alert_webhook, url=url, policy=policy, sync=sync_res)
                 except Exception as e:
                     print(f"warning: refresh failed: {type(e).__name__}: {e}", file=sys.stderr)
+                try:
+                    from lenscheck.server import jobs
+                    ctx = {"clone_dir": clone_dir, "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")),
+                           "allowed_orgs": [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",")
+                                            if o.strip()]}
+                    jobs.prewarm(jobs.Store(os.path.join(out, "results")), ctx, list(sync_res))
+                except Exception as e:
+                    print(f"warning: audit pre-warm failed: {type(e).__name__}: {e}", file=sys.stderr)
             if not once:
                 now = datetime.datetime.now(datetime.timezone.utc)
                 tod = now.hour * 3600 + now.minute * 60 + now.second

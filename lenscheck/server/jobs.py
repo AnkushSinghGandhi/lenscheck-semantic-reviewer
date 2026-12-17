@@ -200,6 +200,33 @@ def run_job(ctx, spec):
     return sha, _analyze(ctx, work)
 
 
+def _save(store, spec, sha, data, began):
+    kind, repo, name = target(spec)
+    store.put(kind, repo, name, {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(),
+                                 "took_s": round(time.time() - began, 1), "data": data})
+
+
+def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
+    """Save the audit of each repo's default branch whose commit changed, so a first visit has something to show.
+
+    A failing repo is reported and skipped. Returns the repos it recomputed."""
+    done = []
+    for slug in slugs:
+        spec = {"kind": "audit", "repo": slug, "branch": None}
+        try:
+            sha = resolver(ctx, spec)
+            rec = store.get(*target(spec))
+            if sha is None or (rec and rec["sha"] == sha):
+                continue
+            began = time.time()
+            sha, data = runner(ctx, spec)
+            _save(store, spec, sha, data, began)
+            done.append(slug)
+        except Exception as e:
+            print(f"warning: audit of {slug} failed: {type(e).__name__}: {str(e)[-ERR_LIMIT:]}", file=sys.stderr)
+    return done
+
+
 # ---- the job table ---------------------------------------------------------------------------------------
 
 class Jobs:
@@ -252,9 +279,7 @@ class Jobs:
             began = time.time()
             try:
                 sha, data = self.runner(self.ctx, spec)
-                kind, repo, name = target(spec)
-                self.store.put(kind, repo, name, {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(),
-                                                  "took_s": round(time.time() - began, 1), "data": data})
+                _save(self.store, spec, sha, data, began)
                 with self.lock:
                     job.update(state="done", sha=sha, finished_at=_now())
             except Exception as e:                      # a failed analysis must not kill the server
