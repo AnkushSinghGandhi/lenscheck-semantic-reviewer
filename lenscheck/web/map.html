@@ -194,7 +194,7 @@ async function boot(){
   if(c.hosted){                      // hosted dashboard: owner/name repos, saved result first, Refresh in the background
     HOSTED=true; $("#refreshBtn").hidden=false; $("#repo").placeholder="owner/name";
   }
-  if(urlRepo){ $("#repo").value=urlRepo; await loadRefs(urlRepo,P.get("ref")||""); load(); return; }
+  if(urlRepo){ $("#repo").value=urlRepo; $("#q").value=P.get("q")||""; await loadRefs(urlRepo,P.get("ref")||""); load(); return; }
   if(c.repo){$("#repo").value=c.repo; await loadRefs(c.repo,""); load();}
 }
 // branch picker (type-to-filter — big repos have 1000+ branches); empty = the working tree on disk

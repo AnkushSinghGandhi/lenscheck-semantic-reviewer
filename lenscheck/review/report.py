@@ -444,15 +444,16 @@ def _dest_line(dest, changes, blob):
     return line + (f" · reached by {_routes_text(reach)}" if reach else "")
 
 
-def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
-    """A short triage note for the PR: verdict, at most five things to check, what else changed,
-    and a link to the full report (or the report folded below when there is no link)."""
+_ORDER = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+
+
+def comment_items(changes, meta, changed_lines=None, blob=None):
+    """What the PR comment lists, sorted (broken rules first, then worst first): `(items, alerts)`.
+    The dashboard's Impact report ranks from the same list, so the two never disagree."""
     findings = meta.get("findings") or []
     contradictions = meta.get("contradictions") or []
     guards = meta.get("guards") or []
-    title = meta.get("title") or ""
-    shortstat = meta.get("shortstat") or ""
-    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    order = _ORDER
     alerts = [f for f in findings if f.get("kind") in ("NEW VIOLATION", "WEAKENING")]
     items = []
 
@@ -551,25 +552,46 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     # broken team rules and intent mismatches lead, then the worst changes
     items.sort(key=lambda i: (0 if i["check"] else 1, 0 if i.get("rule") else 1, order.get(i["sev"], 9),
                               -len(i["routes"])))
+    return items, alerts
+
+
+def verdict(items, alerts):
+    """The one-glance answer: `{"sev", "headline", "counts"}`, counts per severity of the items to check.
+    One rule for the PR comment and the dashboard: a broken team rule is 🔴, else the worst item to check."""
     check_items = [i for i in items if i["check"]]
     other_items = [i for i in items if not i["check"]]
-
+    counts = {}
+    for i in check_items:
+        counts[i["sev"]] = counts.get(i["sev"], 0) + 1
     if alerts:
         n = len(alerts)
-        headline = f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
+        sev, headline = CRIT, f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
         if n == 1:
             headline += f": {_md(enforce_mod.plain_rule(alerts[0])[0])}"
     elif check_items:
         n = len(check_items)
-        worst = min((i["sev"] for i in check_items), key=lambda s: order.get(s, 9))
-        headline = f"{worst} {n} thing" + ("s" if n != 1 else "") + " to check"
-        if worst != CRIT:
+        sev = min((i["sev"] for i in check_items), key=lambda s: _ORDER.get(s, 9))
+        headline = f"{sev} {n} thing" + ("s" if n != 1 else "") + " to check"
+        if sev != CRIT:
             headline += " · no security findings"
     elif other_items:
         n = len(other_items)
-        headline = f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
+        sev, headline = LOW, f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
     else:
-        headline = "🟢 No behavior change"
+        sev, headline = LOW, "🟢 No behavior change"
+    return {"sev": sev, "headline": headline, "counts": counts}
+
+
+def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
+    """A short triage note for the PR: verdict, at most five things to check, what else changed,
+    and a link to the full report (or the report folded below when there is no link)."""
+    findings = meta.get("findings") or []
+    title = meta.get("title") or ""
+    shortstat = meta.get("shortstat") or ""
+    items, alerts = comment_items(changes, meta, changed_lines, blob)
+    check_items = [i for i in items if i["check"]]
+    other_items = [i for i in items if not i["check"]]
+    headline = verdict(items, alerts)["headline"]
 
     L = [f"### Lenscheck · {headline}"]
     subline = " · ".join(p for p in [_md(title), _md(shortstat.strip())] if p)

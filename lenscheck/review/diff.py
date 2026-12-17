@@ -777,6 +777,7 @@ def build_review(changes, findings, meta, changed=None):
         return {"sev": c["sev"], "kind": c["kind"], "route": c["route"], "why": c["why"],
                 "detail": c.get("detail", ""), "auth": auth_str(ep), "flow": flow(ep),
                 "blast": c.get("blast", 0), "ops": ops_of(ep),
+                "tables": sorted({t.split(":")[0] for t in items(ep, "e3_db_tables")}),
                 "entry": c.get("entry", "http"), "triggered_by": c.get("triggered_by", []),
                 "investigate": investigate, "unknowns": unknowns(ep), "graph": graph}
     return {"title": meta["title"], "base": meta["base"], "head": meta["head"],
@@ -1114,16 +1115,17 @@ def gate_counts(res):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None, accepted=None):
+               crossrepo=None, runtime=None, accepted=None, report_url=None):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
     GitHub pull request by number; `commit` reviews a single commit (its diff vs its parent).
     `crossrepo` = local paths of other repos to check the change's reach into (see crossrepo_impact).
     `runtime` = a JSON file of runtime observations (lenscheck-contract record output, or route-keyed).
+    `report_url` = where the comment's "Full report" link points (default: LENSCHECK_REPORT_URL).
     """
-    from lenscheck.review.report import (render, render_comment, render_egress_section,
-                                       render_intent_section)   # lazy: report imports this module
+    from lenscheck.review.report import (render, render_comment, render_egress_section,   # lazy: report
+                                       render_intent_section, comment_items, verdict)   # imports this module
     url = repo
     repo = ensure_local(repo, update=not pr)
     title, body, auto = None, "", None                # body: PR description (GitHub PRs only)
@@ -1167,7 +1169,18 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     deps_findings = dependency_findings(repo, b, h)
     egress_groups = shared_external_destinations(head_eps)
     changed_routes = {c["route"] for c in changes}
-    xrepo = crossrepo_impact(repo, h, crossrepo, changed, changed_routes) if crossrepo else None
+    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    ranked = [c["route"] for c in sorted(changes, key=lambda c: order.get(c["sev"], 9))]   # worst change first
+    xrepo = crossrepo_impact(repo, h, crossrepo, changed, ranked) if crossrepo else None
+    if xrepo:
+        # one severity rule: another repo's endpoint is rated as the change that reaches it, never higher;
+        # one reached from a changed file with no change row gets none (context, like the blast radius)
+        sev_of = {}
+        for c in changes:
+            if order.get(c["sev"], 9) < order.get(sev_of.get(c["route"]), 9):
+                sev_of[c["route"]] = c["sev"]
+        for a in xrepo.get("affected") or []:
+            a["sev"] = sev_of.get(a.get("seed"))
     rt = None
     if runtime:
         with open(runtime, encoding="utf-8") as f:
@@ -1187,10 +1200,11 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     blob = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{slug}/blob/{h}/"
             if slug else None)
     comment = render_comment(changes, meta, changed_lines=changed, blob=blob,
-                             report_url=os.environ.get("LENSCHECK_REPORT_URL") or None,
+                             report_url=report_url or os.environ.get("LENSCHECK_REPORT_URL") or None,
                              full_report=report)
     review = build_review(changes, findings, meta, changed)
     review["guards"] = guard_findings
+    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:
@@ -1210,12 +1224,18 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
 def crossrepo_impact(repo, head, others, changed, changed_routes=()):
     """How far the change reaches into OTHER repos: analyze this repo at `head` alongside `others`, then
     walk the cross-repo graph (shared tables, HTTP calls, Celery tasks) from the endpoints declared in
-    the changed files plus the routes the semantic diff flagged. `changed` is {file: lines}."""
+    the changed files plus the routes the semantic diff flagged. `changed` is {file: lines}; `changed_routes`
+    in priority order: when two changes reach the same endpoint at the same depth, the earlier one claims it."""
     from lenscheck.repo import crossrepo
     data = crossrepo.build([f"{repo}@{head}"] + list(others))
     name = os.path.basename(os.path.abspath(repo))
     graph = xrepo_graph.build(data)
-    imp = xrepo_graph.impact(graph, xrepo_graph.seeds(graph, name, set(changed), changed_routes))
+    rank = {}
+    for i, r in enumerate(changed_routes):
+        rank.setdefault(r, i)
+    seed_ids = sorted(xrepo_graph.seeds(graph, name, set(changed), changed_routes),
+                      key=lambda s: rank.get(graph["nodes"][s]["route"], len(rank)))
+    imp = xrepo_graph.impact(graph, seed_ids)
     imp["repos_analyzed"] = data["repos"]
     imp["repo_meta"] = data.get("repo_meta", {})
     return imp

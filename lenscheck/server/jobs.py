@@ -20,12 +20,16 @@ import uuid
 from datetime import datetime, timezone
 
 from lenscheck.repo.map import SEV_ORDER
+from lenscheck.review import diff
 from lenscheck.review.diff import CRIT, HIGH
+from lenscheck.rules import policy as policy_mod
 from lenscheck.server import dashboard as dash
 
-KINDS = ("sync", "map", "audit", "review", "crossrepo")
+KINDS = ("sync", "map", "audit", "review", "crossrepo", "dashboard")
 RETRY_AFTER = 60        # seconds before a failed analysis is tried again without being asked
 FORCE_EVERY = 60        # seconds between two forced refreshes of one result by one person
+DASHBOARD_EVERY = 300   # seconds between two Overview refreshes, whoever presses it (minutes of CPU each)
+PR_REF = "refs/lenscheck/pr/{}"
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
 
@@ -68,10 +72,15 @@ class Store:
 def target(spec):
     """(kind, repo, name): where this analysis's last result is saved."""
     kind = spec["kind"]
+    if kind == "dashboard":
+        return kind, "_dashboard", "overview"
     if kind == "crossrepo":
         return kind, "_cross", _hash(*sorted(spec["repos"]), str(bool(spec.get("writes_only"))))
     if kind == "review":
-        return kind, spec["repo"], _hash(*(str(spec.get(k) or "") for k in ("base", "head", "merge", "commit")))
+        parts = [str(spec.get(k) or "") for k in ("base", "head", "merge", "commit")]
+        if spec.get("pr"):
+            parts.append(f"pr{spec['pr']}")
+        return kind, spec["repo"], _hash(*parts, *sorted(spec.get("others") or []))
     if kind == "sync":
         return kind, spec["repo"], "clone"
     branch = spec.get("branch") or ""
@@ -113,6 +122,10 @@ def _clone(ctx, slug):
 
 
 def _review_shas(path, spec):
+    """The commits a review compares, from the clone. A PR's head is known once a job fetched it (else None)."""
+    if spec.get("pr"):
+        head = rev(path, PR_REF.format(spec["pr"]))
+        return {"pr": head} if head else None
     shas = {}
     for k in ("base", "head", "merge", "commit"):
         if spec.get(k):
@@ -132,6 +145,8 @@ def local_sha(ctx, spec):
 
     Raises ValueError for a branch or ref the clone does not have."""
     kind = spec["kind"]
+    if kind == "dashboard":
+        return None
     if kind == "crossrepo":
         shas = []
         for item in spec["repos"]:
@@ -147,7 +162,17 @@ def local_sha(ctx, spec):
     if kind == "sync":
         return _git(path, "rev-parse", "HEAD") or None
     if kind == "review":
-        return "..".join(s[:12] for s in _review_shas(path, spec).values())
+        shas = _review_shas(path, spec)
+        if shas is None:
+            return None
+        sha = "..".join(s[:12] for s in shas.values())
+        for item in spec.get("others") or []:      # the other repos' commits are part of what it is about
+            slug, branch = _repo_branch(item)
+            other = local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})
+            if other is None:
+                return None
+            sha += "+" + other[:12]
+        return sha
     branch = spec.get("branch") or default_branch(path)
     sha = rev(path, branch)
     if not sha:
@@ -177,14 +202,59 @@ def _analyze(ctx, work):
             return json.load(f)
 
 
+def fetch_pr(ctx, path, slug, n):
+    """Fetch PR #n's head into the clone. Returns (refs, base_from): the base comes from the GitHub API when
+    this server can read the PR, else it is the merge-base with the default branch, and base_from says which."""
+    r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", "origin", f"+pull/{n}/head:{PR_REF.format(n)}"],
+                       env=dash.git_env(ctx.get("token")), capture_output=True, text=True,
+                       timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
+    if r.returncode != 0:
+        raise RuntimeError(f"could not fetch PR #{n}: " + dash._err_tail(r))
+    head = rev(path, PR_REF.format(n))
+    api = ctx.get("github_json") or (None if os.environ.get("LENSCHECK_GIT_BASE") else diff._github_json)
+    if api:
+        try:
+            base = rev(path, api(f"https://api.github.com/repos/{slug}/pulls/{n}")["base"]["sha"])
+            if base:
+                return {"base": base, "head": head}, "the PR's base on GitHub"
+        except Exception:                       # no token, rate limit, private repo: fall back below
+            pass
+    default = default_branch(path)
+    base = _git(path, "merge-base", f"origin/{default}", head) if default else ""
+    if not base:
+        raise RuntimeError(f"PR #{n}: cannot find its base (no GitHub API access and no merge-base)")
+    return {"base": base, "head": head}, f"merge-base with {default} (GitHub API not reachable)"
+
+
+def _accepted(ctx, slug):
+    """This repo's accepted findings from the settings, as entries (the child keys them). Unreadable settings
+    accept nothing, so findings show rather than hide."""
+    if not ctx.get("policy"):
+        return []
+    try:
+        pol, _ = policy_mod.load(ctx["policy"])
+    except Exception:
+        return []
+    return [e for e in (pol or {}).get("accepted") or []
+            if isinstance(e, dict) and str(e.get("repo") or "").lower() == slug.lower()]
+
+
 def run_job(ctx, spec):
     """Fetch what the job needs, then analyze it. Returns (sha, data)."""
     kind = spec["kind"]
+    if kind == "dashboard":
+        if not ctx.get("policy") or not ctx.get("out"):
+            raise RuntimeError("no settings file — set LENSCHECK_POLICY")
+        data = _analyze(ctx, {"kind": kind, "policy": ctx["policy"], "clone_dir": ctx["clone_dir"],
+                              "out": ctx["out"]})
+        return data["generated_at"], data
     if kind == "crossrepo":
         for item in spec["repos"]:
             dash.ensure_repo(ctx["clone_dir"], _repo_branch(item)[0], ctx["allowed_orgs"])
     else:
         path = dash.ensure_repo(ctx["clone_dir"], spec["repo"], ctx["allowed_orgs"])
+    if kind == "review":
+        return _run_review(ctx, spec, path)
     sha = local_sha(ctx, spec)
     if kind == "sync":
         return sha, {"branches": branches(path), "default": default_branch(path)}
@@ -195,9 +265,25 @@ def run_job(ctx, spec):
             repos.append(f"{_clone(ctx, slug)}@{local_sha(ctx, {'kind': 'audit', 'repo': slug, 'branch': branch})}")
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha}
-    if kind == "review":
-        work["refs"] = _review_shas(path, spec)
     return sha, _analyze(ctx, work)
+
+
+def _run_review(ctx, spec, path):
+    """The Impact report: the review plus team rules (the repo's own file at head), accepted findings and the
+    reach into the other repos, all from one job so every section is about the same commits."""
+    for item in spec.get("others") or []:
+        dash.ensure_repo(ctx["clone_dir"], _repo_branch(item)[0], ctx["allowed_orgs"])
+    work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"])}
+    if spec.get("pr"):
+        work["refs"], base_from = fetch_pr(ctx, path, spec["repo"], spec["pr"])
+        work["pr"] = {"number": spec["pr"], "base_from": base_from}
+    else:
+        work["refs"] = _review_shas(path, spec)
+    work["others"] = []
+    for item in spec.get("others") or []:
+        slug, branch = _repo_branch(item)
+        work["others"].append(f"{_clone(ctx, slug)}@{local_sha(ctx, {'kind': 'audit', 'repo': slug, 'branch': branch})}")
+    return local_sha(ctx, spec), _analyze(ctx, work)
 
 
 def _save(store, spec, sha, data, began):
@@ -295,9 +381,9 @@ class Jobs:
             cur = self.by_key.get(key)
             if self._active(cur):
                 return self._view(cur), "running"
-            if force and time.time() - self.forced.get((who, key), 0) < FORCE_EVERY:
+            if force and time.time() - self.forced.get(self._forcer(spec, who, key), 0) < self._every(spec):
                 return self._view(cur), "throttled"
-        sha = None if spec["kind"] == "sync" else self.resolver(self.ctx, spec)
+        sha = None if spec["kind"] in ("sync", "dashboard") else self.resolver(self.ctx, spec)
         if sha and not force:
             rec = self.store.get(*target(spec))
             if rec and rec["sha"] == sha:
@@ -307,8 +393,21 @@ class Jobs:
             if self._active(cur):
                 return self._view(cur), "running"
             if force:
-                self.forced[(who, key)] = time.time()
+                self.forced[self._forcer(spec, who, key)] = time.time()
             return self._view(self._start(spec, key, who)), ""
+
+    @staticmethod
+    def _forcer(spec, who, key):
+        return ("*" if spec["kind"] == "dashboard" else who, key)      # the Overview refresh is throttled for all
+
+    @staticmethod
+    def _every(spec):
+        return DASHBOARD_EVERY if spec["kind"] == "dashboard" else FORCE_EVERY
+
+    def current(self, spec):
+        """The latest job on this result (running or finished), without starting one."""
+        with self.lock:
+            return self._view(self.by_key.get(self._key(spec)))
 
     def view(self, spec, who=""):
         """What a page shows now: the saved result (maybe old) and the state of its refresh.
@@ -369,6 +468,8 @@ def job_specs(kind, params, slug_ok):
     reason fit to show the person."""
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
+    if kind == "dashboard":
+        return [{"kind": kind}]
 
     def repo_of(slug):
         if not isinstance(slug, str) or not slug_ok(slug):
@@ -388,8 +489,23 @@ def job_specs(kind, params, slug_ok):
         spec = {"kind": kind, "repo": repo_of(params.get("repo"))}
         for k in ("base", "head", "merge", "commit"):
             spec[k] = _ref(params.get(k), k)
-        if not (spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
-            raise ValueError("review needs base and head, or a merge, or a commit")
+        pr = params.get("pr")
+        if pr not in (None, ""):
+            if not re.fullmatch(r"[1-9][0-9]{0,8}", str(pr)):
+                raise ValueError("invalid pr")
+            spec["pr"] = int(pr)
+        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
+            raise ValueError("review needs a PR number, base and head, a merge, or a commit")
+        others = []
+        for item in _items(params.get("others")):
+            slug, branch = _repo_branch(item)
+            if slug.lower() == spec["repo"].lower():
+                continue
+            others.append(f"{repo_of(slug)}@{_ref(branch, 'branch')}" if branch else repo_of(slug))
+        if len(others) > MAX_TARGETS:
+            raise ValueError(f"at most {MAX_TARGETS} other repos")
+        if others:
+            spec["others"] = sorted(others)
         return [spec]
     if kind == "audit" and params.get("targets"):
         items = _items(params["targets"])

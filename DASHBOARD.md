@@ -36,10 +36,14 @@ editable and saves to `policy.json` next to the dashboard data. `lenscheck serve
 
 ## What's on the page
 
+The sidebar is grouped by the two questions people ask: **Change: is it safe?** (the Impact report) and
+**Risk now** (Audit). Everything under **Explore** is evidence those two drill into.
+
 | Section | Shows | Comes from |
 |---|---|---|
-| Overview | endpoints, 🔴/🟠 with week-over-week change, open writes, PII count, trend, worst-first, recent PRs | `map` + snapshots |
-| PR feed | recent PRs with Lenscheck's label and whether its gate blocked them | GitHub (`--prs N`) |
+| Overview | endpoints, 🔴/🟠 with week-over-week change, open writes, PII count, trend, worst-first, recent PRs; **Refresh** rebuilds it | `map` + snapshots |
+| PR feed | recent PRs with Lenscheck's label and whether its gate blocked them; **Impact →** opens a PR's Impact report | GitHub (`--prs N`) |
+| Impact report | one change (PR number, two branches, a merge or a commit): verdict, what changed, team rules broken, other repos reached, blast radius | `review`, saved per commit |
 | Repositories / Apps | one card per repo (or per app for a single repo) | `map` |
 | Shared tables | which repos (or apps) write and read the same table | `crossrepo` / `provenance` |
 | PII inventory | every endpoint that handles personal data, and where it leaves | the PII edge |
@@ -47,7 +51,7 @@ editable and saves to `policy.json` next to the dashboard data. `lenscheck serve
 | Flow catalog | every route, task, command and signal; **Trace →** opens `/flow` for it | `flow --catalog` |
 | Audit | the 🔴 and 🟠 endpoints of any repo and branch, or several repos at once | `map`, saved per commit |
 | Repo map | the map of any repo and branch, shown inside the dashboard. **Map →** on a repo row or card opens it | `map`, saved per commit |
-| Tools: Review a PR, Cross-repo | the full review and cross-repo pages, same engine | saved per commit |
+| Cross-repo | the shared-table graph of several repos (its own page for now) | `crossrepo`, saved per commit |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
 | Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
 
@@ -181,17 +185,38 @@ Settings has these editors, all reading and writing the policy file through `GET
 - Saves need `Content-Type: application/json` and an `X-Lenscheck: 1` header, so a cross-site form can't
   post one. Each save prints an audit line (`"audit": "policy_proposed"`) with who and what.
 
-## Audit, review, map and cross-repo from the dashboard
+## Impact report, audit, map and cross-repo from the dashboard
 
 The same server that serves the dashboard also runs the other tools, so a developer needs only the dashboard
-URL. The **Tools** group in the sidebar (shown to engineer, security, lead and admin) has:
+URL. These sections are shown to engineer, security, lead and admin:
 
+- **Impact report** (is this change safe?): pick a repo and a PR number, two branches, a merge or a commit. One
+  background job computes every section, so they all describe the same commits:
+  - the **verdict**: the PR comment's own headline and counts, so the comment and the dashboard never disagree;
+  - **what changed**, worst first; **team rules** broken or weakened (the repo's `.lenscheck/invariants.json` at
+    head, accepted findings shown but not counted) and loosened guards;
+  - **other repos affected**: tick which cloned repos to check (all of them, up to 10, by default). A row there is
+    rated as the change that reaches it, never higher; one reached only from a changed file has no rating;
+  - **blast radius** (context, no rating), **egress and intent**, and what the engine could **not see**.
+  - A PR number is fetched from GitHub (`pull/N/head`). Its base comes from the GitHub API when `GITHUB_TOKEN` can
+    read the PR, else it is the merge-base with the default branch, and the page says which.
 - **Audit**: add repos as `owner/name`, pick a branch for each (or leave it on the default), and get one list of
   every 🔴 critical and 🟠 high endpoint, worst first. It uses the same severity as the PR comment.
 - **Repo map**: a tab that embeds the map page, with a repo and branch picker. **Map →** on an Overview row, a
   repository card or an Audit row opens it for that repo. **Open full page** gives the standalone page.
-- **Review a PR**: compare two branches, two commits, or look at a merge.
 - **Cross-repo**: the shared-table graph of several repos.
+
+Every row of the Impact report and the Audit has **Look closer** buttons: **Map →** (the repo map, searched for
+that route), **Trace →** (the Flow catalog, filtered to it), **Shared with →** (cross-repo, with the other repos)
+and **Rule →** (the Invariants table, filtered to the rule). Each view keeps its state in the address, so any
+view is a link you can share: `#impact?repo=acme/shop&pr=12` (or `&base=main&head=feat`, `&merge=<sha>`,
+`&commit=<sha>`, plus `&others=acme/billing`), `#audit?targets=acme/shop@main,acme/billing`,
+`#map?repo=acme/shop&branch=dev&q=orders/`. With `LENSCHECK_DASHBOARD_URL` set, the server bot's PR comment links
+**Full report** to that PR's Impact report.
+
+**Refresh** on the Overview fetches the monitored repos and rebuilds the dashboard data in the background, with
+the same PR-feed size and name the last refresh used, and posts alerts to the worker's webhook. One runs at a time,
+at most once every 5 minutes whoever presses it, and never at the same time as the worker's own refresh.
 
 Analysis is slow, so the dashboard never makes you wait for it:
 
@@ -213,8 +238,8 @@ paths and URLs are refused, and so are branch names that look like git options.
 ```
 
 Each analysis runs in its own child process, so a slow or stuck one can be killed
-(`LENSCHECK_JOB_TIMEOUT`) and two never share the engine's state. Not in the hosted dashboard yet:
-reviewing by GitHub PR number, the change-impact view of cross-repo, and the invariant "Confirm" button.
+(`LENSCHECK_JOB_TIMEOUT`) and two never share the engine's state. Not in the hosted dashboard yet: the invariant
+"Confirm" button, and native Repo map, Cross-repo and Flow views (they still open their own pages).
 
 ## Running it for a team
 
