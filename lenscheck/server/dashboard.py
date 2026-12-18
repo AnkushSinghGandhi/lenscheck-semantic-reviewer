@@ -10,7 +10,9 @@ trend snapshots. One repo groups by Django app; 2+ repos group by repo.
 """
 import argparse
 import base64
+import contextlib
 import datetime
+import functools
 import glob
 import json
 import os
@@ -19,7 +21,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from types import SimpleNamespace
+
+try:
+    import fcntl
+except ImportError:          # Windows: no cross-process lock, one refresher at a time is on you
+    fcntl = None
 
 from lenscheck.repo import crossrepo
 from lenscheck.server import digest
@@ -246,19 +254,10 @@ def _err_tail(res):
     return lines[-1] if lines else ""
 
 
-def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, run=subprocess.run):
-    """Clone or update every repo in the settings' `monitor` list; one failure never stops the others.
-
-    Returns `{slug: {"path", "commit", "synced_at", "error"}}` in monitor order (deduped ignoring case)."""
-    base_url = base_url or os.environ.get("LENSCHECK_GIT_BASE") or "https://github.com/"
-    if not base_url.endswith("/"):
-        base_url += "/"
-    if allowed_orgs is None:
-        allowed_orgs = [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if o.strip()]
-    allowed = [o.lower() for o in allowed_orgs]
+def git_env(token=None):
+    """The environment for a git call that may reach GitHub: no prompts, and the token in env config only."""
     if token is None:
         token = os.environ.get("GITHUB_TOKEN")
-
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if token:
         # auth through env config: never in argv, a URL, or .git/config. Basic with x-access-token is what
@@ -267,6 +266,22 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
         env["GIT_CONFIG_COUNT"] = "1"
         env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
         env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: basic {basic}"
+    return env
+
+
+def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, run=subprocess.run,
+         record=True):
+    """Clone or update every repo in the settings' `monitor` list; one failure never stops the others.
+
+    Returns `{slug: {"path", "commit", "synced_at", "error"}}` in monitor order (deduped ignoring case).
+    `record=False` skips writing `sync.json` (an on-demand clone must not overwrite the worker's record)."""
+    base_url = base_url or os.environ.get("LENSCHECK_GIT_BASE") or "https://github.com/"
+    if not base_url.endswith("/"):
+        base_url += "/"
+    if allowed_orgs is None:
+        allowed_orgs = [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",") if o.strip()]
+    allowed = [o.lower() for o in allowed_orgs]
+    env = git_env(token)
 
     result, seen = {}, set()
     for slug in monitor:
@@ -294,30 +309,65 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
         url = f"{base_url}{slug}.git"
         entry["path"] = dest
         entry["synced_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if not os.path.isdir(os.path.join(dest, ".git")):
-            r = run(["git", "clone", "-q", "--filter=blob:none", url, dest],
-                    env=env, capture_output=True, text=True)
-            if r.returncode != 0:
-                entry["error"] = "clone failed: " + _err_tail(r)
-        else:
-            f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
-            if f.returncode != 0:
-                entry["error"] = "update failed: " + _err_tail(f)
-            else:
-                rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
-                         env=env, capture_output=True, text=True)
-                if rs.returncode != 0:
-                    rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
-                             env=env, capture_output=True, text=True)
-                if rs.returncode != 0:
-                    entry["error"] = "update failed: " + _err_tail(rs)
-        if os.path.isdir(os.path.join(dest, ".git")):
-            h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
-            entry["commit"] = (h.stdout or "").strip() or None
+        with repo_lock(dest):
+            _sync_one(dest, url, entry, env, run)
         result[slug] = entry
 
-    _write_json(os.path.join(out, "sync.json"), result)
+    if record:
+        _write_json(os.path.join(out, "sync.json"), result)
     return result
+
+
+def _sync_one(dest, url, entry, env, run):
+    """Clone `url` to `dest`, or fetch it and move the working tree to the remote's default branch."""
+    if not os.path.isdir(os.path.join(dest, ".git")):
+        r = run(["git", "clone", "-q", "--filter=blob:none", url, dest], env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            entry["error"] = "clone failed: " + _err_tail(r)
+    else:
+        f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
+        if f.returncode != 0:
+            entry["error"] = "update failed: " + _err_tail(f)
+        else:
+            rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
+                     env=env, capture_output=True, text=True)
+            if rs.returncode != 0:
+                rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
+                         env=env, capture_output=True, text=True)
+            if rs.returncode != 0:
+                entry["error"] = "update failed: " + _err_tail(rs)
+    if os.path.isdir(os.path.join(dest, ".git")):
+        h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
+        entry["commit"] = (h.stdout or "").strip() or None
+
+
+def clone_path(clone_dir, slug):
+    """Where `slug` is (or would be) cloned, or None if the slug is not a plain owner/name."""
+    if not policy_mod._SLUG.match(slug or ""):
+        return None
+    owner, name = slug.split("/", 1)
+    if {owner, name} & {".", ".."}:
+        return None
+    return os.path.join(clone_dir, owner, name)
+
+
+def is_cloned(clone_dir, slug):
+    path = clone_path(clone_dir, slug)
+    return bool(path) and os.path.isdir(os.path.join(path, ".git"))
+
+
+def ensure_repo(clone_dir, slug, allowed_orgs=None, **sync_kw):
+    """Clone `slug` on demand, or fetch it when it is already there; returns its local path.
+
+    Same guards as `sync` (owner/name only, allowed orgs, token in env). Raises RuntimeError with git's
+    own message when it fails. A clone or fetch that hangs is killed after LENSCHECK_GIT_TIMEOUT seconds."""
+    sync_kw.setdefault("run", functools.partial(
+        subprocess.run, timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900"))))
+    res = sync([slug], clone_dir, None, allowed_orgs=allowed_orgs, record=False, **sync_kw)
+    entry = res.get(slug) or next(iter(res.values()))
+    if entry["error"] or not entry["path"]:
+        raise RuntimeError(entry["error"] or "could not clone")
+    return entry["path"]
 
 
 def monitored_specs(policy_src, clone_dir, out, **sync_kw):
@@ -356,6 +406,21 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                             alert_webhook=alert_webhook, url=url, policy=policy, sync=sync_res)
                 except Exception as e:
                     print(f"warning: refresh failed: {type(e).__name__}: {e}", file=sys.stderr)
+                try:
+                    from lenscheck.server import jobs
+                    ctx = {"clone_dir": clone_dir, "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")),
+                           "allowed_orgs": [o.strip() for o in os.environ.get("LENSCHECK_ALLOWED_ORGS", "").split(",")
+                                            if o.strip()]}
+                    jobs.prewarm(jobs.Store(os.path.join(out, "results")), ctx, list(sync_res))
+                except Exception as e:
+                    print(f"warning: audit pre-warm failed: {type(e).__name__}: {e}", file=sys.stderr)
+                try:
+                    health = jobs.prune(os.path.join(out, "results"), clone_dir, list(sync_res),
+                                        results_days=int(os.environ.get("LENSCHECK_RESULTS_DAYS", "30")),
+                                        clone_days=int(os.environ.get("LENSCHECK_CLONE_DAYS", "30")))
+                    _write_json(os.path.join(out, "health.json"), health)
+                except Exception as e:
+                    print(f"warning: pruning failed: {type(e).__name__}: {e}", file=sys.stderr)
             if not once:
                 now = datetime.datetime.now(datetime.timezone.utc)
                 tod = now.hour * 3600 + now.minute * 60 + now.second
@@ -693,9 +758,12 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                                 "blocked": False, "off": True})
                 continue
             acc = policy_mod.accepted_for(pol, slug) if pol else {}
+            extra = {"accepted": acc} if acc else {}
+            if os.environ.get("LENSCHECK_DASHBOARD_URL"):   # the comment links to this PR's Impact report
+                extra["report_url"] = (os.environ["LENSCHECK_DASHBOARD_URL"].split("#")[0]
+                                       + "#impact?" + urllib.parse.urlencode({"repo": slug, "pr": number}))
             try:
-                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv,
-                             **({"accepted": acc} if acc else {}))
+                res = review(f"https://github.com/{slug}", pr=number, invariants_path=inv, **extra)
             except Exception as e:
                 print(f"warning: review of {key} failed: {type(e).__name__}: {e}", file=sys.stderr)
                 continue
@@ -734,9 +802,55 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
     return results
 
 
-def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
-            alert_webhook=None, url=None, policy=None, sync=None):
+@contextlib.contextmanager
+def repo_lock(dest):
+    """One process at a time changes a managed clone (clone, fetch, reset) or analyzes its working tree: the
+    worker and the server's jobs share clones. `git archive` of a commit only reads objects, which git keeps
+    safe under a concurrent fetch, so exports need no lock. The lock file sits next to the clone."""
+    parent, name = os.path.split(os.path.abspath(dest))
+    os.makedirs(parent, exist_ok=True)
+    with open(os.path.join(parent, f".{name}.lock"), "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def refresh_lock(out):
+    """One refresh at a time per dashboard folder, across processes (worker, the server's Refresh, the CLI)."""
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "refresh.lock"), "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)      # released when the file closes
+        yield
+
+
+def refresh_monitored(policy, clone_dir, out):
+    """Refresh pressed on the Overview: fetch the monitored repos, then rebuild `dashboard.json` with the
+    settings the last refresh used (PR feed size, name), so a refresh from the page never drops what the
+    worker shows. Alerts post to the same webhook the worker uses (env), so none is lost in between."""
+    try:
+        with open(os.path.join(out, "dashboard.json"), encoding="utf-8") as f:
+            prev = json.load(f)
+    except (OSError, ValueError):
+        prev = {}
+    specs, sync_res = monitored_specs(policy, clone_dir, out, record=False)
+    if not specs:
+        raise RuntimeError("no repos in the settings' monitor list — add some in Settings")
+    data = refresh(specs, out, name=prev.get("name"), prs=(prev.get("settings") or {}).get("prs") or 0,
+                   alert_webhook=os.environ.get("LENSCHECK_ALERT_WEBHOOK"),
+                   url=os.environ.get("LENSCHECK_DASHBOARD_URL"), policy=policy, sync=sync_res)
+    return {"repos": len(specs), "generated_at": data["generated_at"]}
+
+
+def refresh(specs, out, **kw):
     """Analyze the specs and write `dashboard.json` (plus today's snapshot / backfill) atomically."""
+    with refresh_lock(out):
+        return _refresh(specs, out, **kw)
+
+
+def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=None,
+             alert_webhook=None, url=None, policy=None, sync=None):
     today = today or datetime.date.today()
     names = [os.path.basename(os.path.abspath(p)) for p in specs]
     seen = set()
@@ -760,8 +874,10 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
             continue
         slug = github_slug(path)
         try:
-            rec, eps, recs = repo_summary(
-                rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {})
+            # a managed clone (synced for this run): no job may move its working tree while it is analyzed
+            with repo_lock(path) if sync else contextlib.nullcontext():
+                rec, eps, recs = repo_summary(
+                    rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {})
         except Exception as e:                       # one bad repo never kills the run
             repos.append({"name": rname, "path": path, "error": f"{type(e).__name__}: {e}"})
             continue
@@ -771,14 +887,15 @@ def refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=No
 
     if sync:
         by_path = {}
-        for entry in sync.values():
+        for slug, entry in sync.items():
             if entry.get("path"):
-                by_path[os.path.abspath(entry["path"])] = entry
+                by_path[os.path.abspath(entry["path"])] = (slug, entry)
         for rec in repos:
-            entry = by_path.get(rec["path"])
+            slug, entry = by_path.get(rec["path"], (None, None))
             if entry is not None:
                 rec["sync"] = {"commit": entry.get("commit"), "synced_at": entry.get("synced_at"),
                                "error": entry.get("error")}
+                rec["slug"] = rec.get("slug") or slug     # cloned as this owner/name, whatever its remote looks like
         # every entry with no clone on disk is an error row (e.g. a clone failure) — not an ok repo
         for slug, entry in sync.items():
             p = entry.get("path")

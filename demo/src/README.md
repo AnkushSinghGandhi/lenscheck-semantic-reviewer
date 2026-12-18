@@ -4,11 +4,16 @@ A tiny Django REST app whose PR #128 ("add customer analytics + export") sneaks 
 auth weakened (`IsAuthenticated → AllowAny`), a new public endpoint exposing PII, and a new external
 call to an analytics vendor with PII (email) egress. It reviews to the ideal money-shot.
 
-Reproduce / re-bake:
+Re-bake (the same for `insta-demo.bundle` → `insta-growth-212.json`, labelled `#212 add discovery, ads, billing & growth`):
 
 ```bash
-git clone demo/src/shop-demo.bundle /tmp/shop && cd /tmp/shop
-BASE=$(git rev-list --max-parents=0 HEAD) HEAD=$(git rev-parse HEAD)
-lenscheck review /tmp/shop --base "$BASE" --head "$HEAD" --pr 128 --json shop-scary-128.json
-# then set summary=title and tidy base/head labels (see how demo/shop-scary-128.json was made)
+git clone demo/src/shop-demo.bundle /tmp/shop
+BASE=$(git -C /tmp/shop rev-list --max-parents=0 HEAD) HEAD=$(git -C /tmp/shop rev-parse HEAD)
+lenscheck review /tmp/shop --base "$BASE" --head "$HEAD" --json /tmp/shop.json    # no --pr: that fetches a real PR
+python3 - <<'PY'
+import json
+r = json.load(open("/tmp/shop.json"))
+r.update(title=r["summary"], base="main", head="#128 add customer analytics + export")   # label it as the PR
+json.dump(r, open("demo/shop-scary-128.json", "w"), ensure_ascii=False, indent=2)
+PY
 ```

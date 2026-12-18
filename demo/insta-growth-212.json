@@ -1,20 +1,31 @@
 {
-  "title": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 2 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track` and 4 new PII signals and removes 1 endpoint.",
+  "title": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 3 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track`, `stripe.create -> ?`, 4 new PII signals, 1 new background task (`notify_followers`) and 2 new cache operations, weakens auth on 1 endpoint, changes auth on 1 endpoint and removes 1 endpoint.",
   "base": "main",
   "head": "#212 add discovery, ads, billing & growth",
   "shortstat": "3 files changed, 63 insertions(+), 8 deletions(-)",
-  "summary": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 2 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track` and 4 new PII signals and removes 1 endpoint.",
+  "summary": "This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 3 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track`, `stripe.create -> ?`, 4 new PII signals, 1 new background task (`notify_followers`) and 2 new cache operations, weakens auth on 1 endpoint, changes auth on 1 endpoint and removes 1 endpoint.",
+  "unread": [],
   "invariants": [],
   "contradictions": [],
   "dependencies": [],
-  "egress": [],
+  "egress": [
+    {
+      "dest": "?",
+      "routes": [
+        "billing/subscribe",
+        "media/upload"
+      ],
+      "count": 2,
+      "status": "unresolved"
+    }
+  ],
   "blast_graph": {
     "nodes": [
       {
         "id": "ep:discover/users",
         "label": "discover/users",
         "type": "endpoint",
-        "sev": "\ud83d\udd34",
+        "sev": "🔴",
         "kind": "NEW ENDPOINT"
       },
       {
@@ -27,14 +38,14 @@
         "id": "ep:account/delete",
         "label": "account/delete",
         "type": "endpoint",
-        "sev": "\ud83d\udd34",
+        "sev": "🔴",
         "kind": "NEW ENDPOINT"
       },
       {
         "id": "ep:posts",
         "label": "posts",
         "type": "endpoint",
-        "sev": "\ud83d\udd34",
+        "sev": "🔴",
         "kind": "CHANGED"
       },
       {
@@ -44,13 +55,13 @@
         "shared": 3
       },
       {
-        "id": "ext:https://ads.growthly.io/track",
-        "label": "https://ads.growthly.io/track",
+        "id": "ext:https://moderate.visionapi.io/scan",
+        "label": "https://moderate.visionapi.io/scan",
         "type": "external"
       },
       {
-        "id": "ext:https://moderate.visionapi.io/scan",
-        "label": "https://moderate.visionapi.io/scan",
+        "id": "ext:https://ads.growthly.io/track",
+        "label": "https://ads.growthly.io/track",
         "type": "external"
       },
       {
@@ -62,7 +73,7 @@
         "id": "ep:stories",
         "label": "stories",
         "type": "endpoint",
-        "sev": "\ud83d\udd34",
+        "sev": "🔴",
         "kind": "CHANGED"
       },
       {
@@ -71,10 +82,29 @@
         "type": "table"
       },
       {
+        "id": "ep:health",
+        "label": "health",
+        "type": "endpoint",
+        "sev": "🟠",
+        "kind": "NEW ENDPOINT"
+      },
+      {
+        "id": "ep:billing/subscribe",
+        "label": "billing/subscribe",
+        "type": "endpoint",
+        "sev": "🟡",
+        "kind": "NEW ENDPOINT"
+      },
+      {
+        "id": "ext:?",
+        "label": "?",
+        "type": "external"
+      },
+      {
         "id": "ep:ads/click",
         "label": "ads/click",
         "type": "endpoint",
-        "sev": "\ud83d\udfe1",
+        "sev": "🟡",
         "kind": "NEW ENDPOINT"
       },
       {
@@ -86,46 +116,27 @@
         "id": "ep:notifications",
         "label": "notifications",
         "type": "endpoint",
-        "sev": "\ud83d\udfe1",
+        "sev": "🟡",
         "kind": "REMOVED ENDPOINT"
       },
       {
         "id": "ep:feed",
         "label": "feed",
         "type": "endpoint",
-        "sev": "\ud83d\udfe2",
+        "sev": "🟢",
         "kind": "CHANGED"
       },
       {
         "id": "ep:trending",
         "label": "trending",
         "type": "endpoint",
-        "sev": "\ud83d\udfe2",
+        "sev": "🟢",
         "kind": "CHANGED"
-      },
-      {
-        "id": "ep:health",
-        "label": "health",
-        "type": "endpoint",
-        "sev": "\ud83d\udfe2",
-        "kind": "NEW ENDPOINT"
-      },
-      {
-        "id": "ep:billing/subscribe",
-        "label": "billing/subscribe",
-        "type": "endpoint",
-        "sev": "\ud83d\udfe2",
-        "kind": "NEW ENDPOINT"
       }
     ],
     "edges": [
       {
         "from": "ep:discover/users",
-        "to": "table:User",
-        "kind": "read"
-      },
-      {
-        "from": "ep:account/delete",
         "to": "table:User",
         "kind": "read"
       },
@@ -141,12 +152,12 @@
       },
       {
         "from": "ep:posts",
-        "to": "ext:https://ads.growthly.io/track",
+        "to": "ext:https://moderate.visionapi.io/scan",
         "kind": "calls"
       },
       {
         "from": "ep:posts",
-        "to": "ext:https://moderate.visionapi.io/scan",
+        "to": "ext:https://ads.growthly.io/track",
         "kind": "calls"
       },
       {
@@ -158,6 +169,11 @@
         "from": "ep:stories",
         "to": "table:Story",
         "kind": "read"
+      },
+      {
+        "from": "ep:billing/subscribe",
+        "to": "ext:?",
+        "kind": "calls"
       },
       {
         "from": "ep:ads/click",
@@ -178,16 +194,139 @@
     "endpoints": 10,
     "shared": 2
   },
-  "changed_lines": {},
+  "changed_lines": {
+    "feed/models.py": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36
+    ],
+    "feed/urls.py": [
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "feed/views.py": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      123,
+      124,
+      125,
+      126,
+      127,
+      128,
+      129
+    ]
+  },
   "changes": [
     {
-      "sev": "\ud83d\udd34",
+      "sev": "🔴",
       "kind": "NEW ENDPOINT",
       "route": "discover/users",
       "why": "new endpoint exposes a PII path with open/unspecified auth",
       "detail": "auth: open (AllowAny)",
       "auth": "open (AllowAny)",
-      "flow": "discover/users \u2192 DiscoverUsersView \u2192 {User:read}",
+      "flow": "discover/users → DiscoverUsersView → {User:read}",
       "blast": 2,
       "ops": {
         "read": true,
@@ -196,6 +335,11 @@
         "async": false,
         "cache": false
       },
+      "tables": [
+        "User"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:97",
@@ -215,7 +359,7 @@
         }
       ],
       "unknowns": [
-        "pii ?: email, phone, reads User \u2014 PII source read; downstream egress not proven"
+        "pii ?: email, phone, reads User — PII source read; downstream egress not proven"
       ],
       "graph": {
         "nodes": [
@@ -260,21 +404,26 @@
       }
     },
     {
-      "sev": "\ud83d\udd34",
+      "sev": "🔴",
       "kind": "NEW ENDPOINT",
       "route": "account/delete",
-      "why": "new endpoint exposes a PII path with open/unspecified auth",
+      "why": "new *unauthenticated* endpoint performs DB writes",
       "detail": "auth: open (AllowAny)",
       "auth": "open (AllowAny)",
-      "flow": "account/delete \u2192 AccountDeleteView \u2192 {User:read, User:write}",
+      "flow": "account/delete → AccountDeleteView → {User:write}",
       "blast": 2,
       "ops": {
-        "read": true,
+        "read": false,
         "write": true,
         "external": false,
         "async": false,
         "cache": false
       },
+      "tables": [
+        "User"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:125",
@@ -282,16 +431,10 @@
         },
         {
           "where": "feed/views.py:128",
-          "fact": "reads User"
-        },
-        {
-          "where": "feed/views.py:128",
           "fact": "User:write"
         }
       ],
-      "unknowns": [
-        "pii ?: reads User \u2014 PII source read; downstream egress not proven"
-      ],
+      "unknowns": [],
       "graph": {
         "nodes": [
           {
@@ -306,7 +449,7 @@
             "type": "handler",
             "loc": "feed/views.py:125",
             "auth": "open (AllowAny)",
-            "pii": true,
+            "pii": false,
             "state": "added"
           },
           {
@@ -330,24 +473,18 @@
             "to": "table:User",
             "kind": "write",
             "state": "added"
-          },
-          {
-            "from": "handler:AccountDeleteView",
-            "to": "table:User",
-            "kind": "read",
-            "state": "added"
           }
         ]
       }
     },
     {
-      "sev": "\ud83d\udd34",
+      "sev": "🔴",
       "kind": "CHANGED",
       "route": "posts",
-      "why": "new external call: httpx.post -> https://moderate.visionapi.io/scan, requests.post -> https://ads.growthly.io/track; new async dispatch: celery.delay -> notify_followers; new PII signal: email, email \u2192 requests.post",
+      "why": "new external call: httpx.post -> https://moderate.visionapi.io/scan, requests.post -> https://ads.growthly.io/track; new async dispatch: celery.delay -> notify_followers; new PII signal: email, email → requests.post",
       "detail": "",
       "auth": "permission_classes=['IsAuthenticated']",
-      "flow": "posts \u2192 PostCreateView \u2192 {Post:write} \u2192 ext: httpx.post -> https://moderate.visionapi.io/scan, requests.post -> https://ads.growthly.io/track",
+      "flow": "posts → PostCreateView → {Post:write} → ext: httpx.post -> https://moderate.visionapi.io/scan, requests.post -> https://ads.growthly.io/track",
       "blast": 2,
       "ops": {
         "read": false,
@@ -356,6 +493,11 @@
         "async": true,
         "cache": false
       },
+      "tables": [
+        "Post"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:30",
@@ -375,7 +517,7 @@
         },
         {
           "where": "feed/views.py:39",
-          "fact": "email \u2192 requests.post"
+          "fact": "email → requests.post"
         },
         {
           "where": "feed/views.py:39",
@@ -383,7 +525,7 @@
         }
       ],
       "unknowns": [
-        "async \u26a0: celery.delay -> notify_followers \u2014 pattern-detected; not in a Celery-only view"
+        "async ⚠: celery.delay -> notify_followers — pattern-detected; not in a Celery-only view"
       ],
       "graph": {
         "nodes": [
@@ -470,13 +612,13 @@
       }
     },
     {
-      "sev": "\ud83d\udd34",
+      "sev": "🔴",
       "kind": "CHANGED",
       "route": "stories",
-      "why": "auth WEAKENED: permission_classes=['IsAuthenticated'] \u2192 open (AllowAny)",
+      "why": "auth WEAKENED: permission_classes=['IsAuthenticated'] → open (AllowAny)",
       "detail": "",
       "auth": "open (AllowAny)",
-      "flow": "stories \u2192 StoriesView \u2192 {Story:read}",
+      "flow": "stories → StoriesView → {Story:read}",
       "blast": 0,
       "ops": {
         "read": true,
@@ -485,6 +627,11 @@
         "async": false,
         "cache": false
       },
+      "tables": [
+        "Story"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:74",
@@ -535,13 +682,141 @@
       }
     },
     {
-      "sev": "\ud83d\udfe1",
+      "sev": "🟠",
+      "kind": "NEW ENDPOINT",
+      "route": "health",
+      "why": "new endpoint is open to the public: no login needed",
+      "detail": "auth: open (AllowAny)",
+      "auth": "open (AllowAny)",
+      "flow": "health → HealthView",
+      "blast": 0,
+      "ops": {
+        "read": false,
+        "write": false,
+        "external": false,
+        "async": false,
+        "cache": false
+      },
+      "tables": [],
+      "entry": "http",
+      "triggered_by": [],
+      "investigate": [
+        {
+          "where": "feed/views.py:112",
+          "fact": "handler HealthView (GET)"
+        }
+      ],
+      "unknowns": [],
+      "graph": {
+        "nodes": [
+          {
+            "id": "route:health",
+            "label": "health",
+            "type": "route",
+            "state": "added"
+          },
+          {
+            "id": "handler:HealthView",
+            "label": "HealthView",
+            "type": "handler",
+            "loc": "feed/views.py:112",
+            "auth": "open (AllowAny)",
+            "pii": false,
+            "state": "added"
+          }
+        ],
+        "edges": [
+          {
+            "from": "route:health",
+            "to": "handler:HealthView",
+            "kind": "GET",
+            "state": "added"
+          }
+        ]
+      }
+    },
+    {
+      "sev": "🟡",
+      "kind": "NEW ENDPOINT",
+      "route": "billing/subscribe",
+      "why": "new endpoint with a DB write / external call",
+      "detail": "auth: permission_classes=['IsAuthenticated']",
+      "auth": "permission_classes=['IsAuthenticated']",
+      "flow": "billing/subscribe → SubscribeView → ext: stripe.create -> ?",
+      "blast": 1,
+      "ops": {
+        "read": false,
+        "write": false,
+        "external": true,
+        "async": false,
+        "cache": false
+      },
+      "tables": [],
+      "entry": "http",
+      "triggered_by": [],
+      "investigate": [
+        {
+          "where": "feed/views.py:118",
+          "fact": "handler SubscribeView (POST)"
+        },
+        {
+          "where": "feed/views.py:121",
+          "fact": "stripe.create -> ?"
+        }
+      ],
+      "unknowns": [
+        "external ⚠: stripe.create -> ? — dest unresolved"
+      ],
+      "graph": {
+        "nodes": [
+          {
+            "id": "route:billing/subscribe",
+            "label": "billing/subscribe",
+            "type": "route",
+            "state": "added"
+          },
+          {
+            "id": "handler:SubscribeView",
+            "label": "SubscribeView",
+            "type": "handler",
+            "loc": "feed/views.py:118",
+            "auth": "permission_classes=['IsAuthenticated']",
+            "pii": false,
+            "state": "added"
+          },
+          {
+            "id": "external:?",
+            "label": "?",
+            "type": "external",
+            "loc": "feed/views.py:121",
+            "kind": "calls",
+            "state": "added"
+          }
+        ],
+        "edges": [
+          {
+            "from": "route:billing/subscribe",
+            "to": "handler:SubscribeView",
+            "kind": "POST",
+            "state": "added"
+          },
+          {
+            "from": "handler:SubscribeView",
+            "to": "external:?",
+            "kind": "calls",
+            "state": "added"
+          }
+        ]
+      }
+    },
+    {
+      "sev": "🟡",
       "kind": "NEW ENDPOINT",
       "route": "ads/click",
       "why": "new endpoint with a DB write / external call",
       "detail": "auth: permission_classes=['IsAuthenticated']",
       "auth": "permission_classes=['IsAuthenticated']",
-      "flow": "ads/click \u2192 AdClickView \u2192 {AdImpression:write}",
+      "flow": "ads/click → AdClickView → {AdImpression:write}",
       "blast": 0,
       "ops": {
         "read": false,
@@ -550,6 +825,11 @@
         "async": false,
         "cache": false
       },
+      "tables": [
+        "AdImpression"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:105",
@@ -604,13 +884,13 @@
       }
     },
     {
-      "sev": "\ud83d\udfe1",
+      "sev": "🟡",
       "kind": "REMOVED ENDPOINT",
       "route": "notifications",
       "why": "endpoint no longer routed",
       "detail": "was: NotificationsView",
       "auth": "permission_classes=['IsAuthenticated']",
-      "flow": "notifications \u2192 NotificationsView",
+      "flow": "notifications → NotificationsView",
       "blast": 0,
       "ops": {
         "read": false,
@@ -619,6 +899,9 @@
         "async": false,
         "cache": false
       },
+      "tables": [],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:81",
@@ -655,13 +938,13 @@
       }
     },
     {
-      "sev": "\ud83d\udfe2",
+      "sev": "🟢",
       "kind": "CHANGED",
       "route": "feed",
       "why": "new cache invalidation/write: read get {?}, write set {?}",
       "detail": "",
       "auth": "permission_classes=['IsAuthenticated']",
-      "flow": "feed \u2192 FeedView \u2192 {Post:read} \u2192 cache: read get {?}, write set {?}",
+      "flow": "feed → FeedView → {Post:read} → cache: read get {?}, write set {?}",
       "blast": 2,
       "ops": {
         "read": true,
@@ -670,6 +953,11 @@
         "async": false,
         "cache": true
       },
+      "tables": [
+        "Post"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:17",
@@ -685,7 +973,7 @@
         }
       ],
       "unknowns": [
-        "cache \u26a0: read get {?}, write set {?}"
+        "cache ⚠: read get {?}, write set {?}"
       ],
       "graph": {
         "nodes": [
@@ -758,13 +1046,13 @@
       }
     },
     {
-      "sev": "\ud83d\udfe2",
+      "sev": "🟢",
       "kind": "CHANGED",
       "route": "trending",
-      "why": "auth changed: open (AllowAny) \u2192 permission_classes=['IsAuthenticated']",
+      "why": "auth changed: open (AllowAny) → permission_classes=['IsAuthenticated']",
       "detail": "",
       "auth": "permission_classes=['IsAuthenticated']",
-      "flow": "trending \u2192 TrendingView \u2192 {Post:read}",
+      "flow": "trending → TrendingView → {Post:read}",
       "blast": 2,
       "ops": {
         "read": true,
@@ -773,6 +1061,11 @@
         "async": false,
         "cache": false
       },
+      "tables": [
+        "Post"
+      ],
+      "entry": "http",
+      "triggered_by": [],
       "investigate": [
         {
           "where": "feed/views.py:90",
@@ -821,111 +1114,19 @@
           }
         ]
       }
-    },
-    {
-      "sev": "\ud83d\udfe2",
-      "kind": "NEW ENDPOINT",
-      "route": "health",
-      "why": "new read-only endpoint",
-      "detail": "auth: open (AllowAny)",
-      "auth": "open (AllowAny)",
-      "flow": "health \u2192 HealthView",
-      "blast": 0,
-      "ops": {
-        "read": false,
-        "write": false,
-        "external": false,
-        "async": false,
-        "cache": false
-      },
-      "investigate": [
-        {
-          "where": "feed/views.py:112",
-          "fact": "handler HealthView (GET)"
-        }
-      ],
-      "unknowns": [],
-      "graph": {
-        "nodes": [
-          {
-            "id": "route:health",
-            "label": "health",
-            "type": "route",
-            "state": "added"
-          },
-          {
-            "id": "handler:HealthView",
-            "label": "HealthView",
-            "type": "handler",
-            "loc": "feed/views.py:112",
-            "auth": "open (AllowAny)",
-            "pii": false,
-            "state": "added"
-          }
-        ],
-        "edges": [
-          {
-            "from": "route:health",
-            "to": "handler:HealthView",
-            "kind": "GET",
-            "state": "added"
-          }
-        ]
-      }
-    },
-    {
-      "sev": "\ud83d\udfe2",
-      "kind": "NEW ENDPOINT",
-      "route": "billing/subscribe",
-      "why": "new read-only endpoint",
-      "detail": "auth: permission_classes=['IsAuthenticated']",
-      "auth": "permission_classes=['IsAuthenticated']",
-      "flow": "billing/subscribe \u2192 SubscribeView",
-      "blast": 0,
-      "ops": {
-        "read": false,
-        "write": false,
-        "external": false,
-        "async": false,
-        "cache": false
-      },
-      "investigate": [
-        {
-          "where": "feed/views.py:118",
-          "fact": "handler SubscribeView (POST)"
-        }
-      ],
-      "unknowns": [],
-      "graph": {
-        "nodes": [
-          {
-            "id": "route:billing/subscribe",
-            "label": "billing/subscribe",
-            "type": "route",
-            "state": "added"
-          },
-          {
-            "id": "handler:SubscribeView",
-            "label": "SubscribeView",
-            "type": "handler",
-            "loc": "feed/views.py:118",
-            "auth": "permission_classes=['IsAuthenticated']",
-            "pii": false,
-            "state": "added"
-          }
-        ],
-        "edges": [
-          {
-            "from": "route:billing/subscribe",
-            "to": "handler:SubscribeView",
-            "kind": "POST",
-            "state": "added"
-          }
-        ]
-      }
     }
   ],
-  "markdown": "# Semantic Review \u2014 This PR adds 5 endpoints, 2 new DB writes to `AdImpression`, `User`, 2 new external calls to `httpx.post -> https://moderate.visionapi.io/scan`, `requests.post -> https://ads.growthly.io/track` and 4 new PII signals and removes 1 endpoint.\n\n`HEAD^` \u2192 `HEAD`  |  line diff: \n\n**10 semantic changes** \u2014 \ud83d\udd34 4  \ud83d\udfe1 2  \ud83d\udfe2 4\n\n| | change | route |\n|--|--------|-------|\n| \ud83d\udd34 | NEW ENDPOINT | `discover/users` |\n| \ud83d\udd34 | NEW ENDPOINT | `account/delete` |\n| \ud83d\udd34 | CHANGED | `posts` |\n| \ud83d\udd34 | CHANGED | `stories` |\n| \ud83d\udfe1 | NEW ENDPOINT | `ads/click` |\n| \ud83d\udfe1 | REMOVED ENDPOINT | `notifications` |\n| \ud83d\udfe2 | CHANGED | `feed` |\n| \ud83d\udfe2 | CHANGED | `trending` |\n| \ud83d\udfe2 | NEW ENDPOINT | `health` |\n| \ud83d\udfe2 | NEW ENDPOINT | `billing/subscribe` |\n\n### \ud83d\udd00 Flow (before \u2192 after)\n\n```mermaid\nsequenceDiagram\n    participant Client\n    participant NDiscoverUsersView as DiscoverUsersView\n    Client->>NDiscoverUsersView: \ud83c\udd95 GET discover/users\n    NDiscoverUsersView->>Database: read User\n    participant NAccountDeleteView as AccountDeleteView\n    Client->>NAccountDeleteView: \ud83c\udd95 POST account/delete\n    NAccountDeleteView->>Database: read User\n    NAccountDeleteView->>Database: write User\n    participant NPostCreateView as PostCreateView\n    Client->>NPostCreateView: \ud83d\udd34 POST posts\n    NPostCreateView->>Database: write Post\n    NPostCreateView->>External: https://moderate.visionapi.io/scan\n    NPostCreateView->>External: https://ads.growthly.io/track\n    participant NStoriesView as StoriesView\n    Client->>NStoriesView: \ud83d\udd34 GET stories\n    NStoriesView->>Database: read Story\n    participant NAdClickView as AdClickView\n    Client->>NAdClickView: \ud83c\udd95 POST ads/click\n    NAdClickView->>Database: write AdImpression\n    participant NNotificationsView as NotificationsView\n    Client->>NNotificationsView: \u2796 GET notifications\n    participant NFeedView as FeedView\n    Client->>NFeedView: \ud83d\udfe2 GET feed\n    NFeedView->>Database: read Post\n    participant NTrendingView as TrendingView\n    Client->>NTrendingView: \ud83d\udfe2 GET trending\n    NTrendingView->>Database: read Post\n    participant NHealthView as HealthView\n    Client->>NHealthView: \ud83c\udd95 GET health\n    participant NSubscribeView as SubscribeView\n    Client->>NSubscribeView: \ud83c\udd95 POST billing/subscribe\n```\n\n---\n\n### \ud83d\udd34 NEW ENDPOINT \u2014 `discover/users`\n- **why:** new endpoint exposes a PII path with open/unspecified auth\n- auth: open (AllowAny)\n- **flow:** discover/users \u2192 DiscoverUsersView \u2192 {User:read}\n- **blast radius:** shares data/services with 2 other endpoint(s)\n- **investigate:**\n    - `feed/views.py:97` \u2014 handler `DiscoverUsersView` (GET)\n    - `feed/views.py:102` \u2014 email\n    - `feed/views.py:102` \u2014 phone\n    - `feed/views.py:100` \u2014 reads User\n- **unknown:** pii ?: email, phone, reads User \u2014 PII source read; downstream egress not proven\n\n### \ud83d\udd34 NEW ENDPOINT \u2014 `account/delete`\n- **why:** new endpoint exposes a PII path with open/unspecified auth\n- auth: open (AllowAny)\n- **flow:** account/delete \u2192 AccountDeleteView \u2192 {User:read, User:write}\n- **blast radius:** shares data/services with 2 other endpoint(s)\n- **investigate:**\n    - `feed/views.py:125` \u2014 handler `AccountDeleteView` (POST)\n    - `feed/views.py:128` \u2014 reads User\n    - `feed/views.py:128` \u2014 User:write\n- **unknown:** pii ?: reads User \u2014 PII source read; downstream egress not proven\n\n### \ud83d\udd34 CHANGED \u2014 `posts`\n- **why:** new external call: httpx.post -> https://moderate.visionapi.io/scan, requests.post -> https://ads.growthly.io/track; new async dispatch: celery.delay -> notify_followers; new PII signal: email, email \u2192 requests.post\n- **flow:** posts \u2192 PostCreateView \u2192 {Post:write} \u2192 ext: httpx.post -> https://moderate.visionapi.io/scan, requests.post -> https://ads.growthly.io/track\n- **blast radius:** shares data/services with 2 other endpoint(s)\n- **investigate:**\n    - `feed/views.py:30` \u2014 handler `PostCreateView` (POST)\n    - `feed/views.py:34` \u2014 httpx.post -> https://moderate.visionapi.io/scan\n    - `feed/views.py:39` \u2014 requests.post -> https://ads.growthly.io/track\n    - `feed/views.py:38` \u2014 celery.delay -> notify_followers\n    - `feed/views.py:39` \u2014 email \u2192 requests.post\n    - `feed/views.py:39` \u2014 email\n- **unknown:** async \u26a0: celery.delay -> notify_followers \u2014 pattern-detected; not in a Celery-only view\n\n### \ud83d\udd34 CHANGED \u2014 `stories`\n- **why:** auth WEAKENED: permission_classes=['IsAuthenticated'] \u2192 open (AllowAny)\n- **flow:** stories \u2192 StoriesView \u2192 {Story:read}\n- **investigate:**\n    - `feed/views.py:74` \u2014 handler `StoriesView` (GET)\n\n### \ud83d\udfe1 NEW ENDPOINT \u2014 `ads/click`\n- **why:** new endpoint with a DB write / external call\n- auth: permission_classes=['IsAuthenticated']\n- **flow:** ads/click \u2192 AdClickView \u2192 {AdImpression:write}\n- **investigate:**\n    - `feed/views.py:105` \u2014 handler `AdClickView` (POST)\n    - `feed/views.py:108` \u2014 AdImpression:write\n\n### \ud83d\udfe1 REMOVED ENDPOINT \u2014 `notifications`\n- **why:** endpoint no longer routed\n- was: NotificationsView\n- **flow:** notifications \u2192 NotificationsView\n- **investigate:**\n    - `feed/views.py:81` \u2014 handler `NotificationsView` (GET)\n\n### \ud83d\udfe2 CHANGED \u2014 `feed`\n- **why:** new cache invalidation/write: read get {?}, write set {?}\n- **flow:** feed \u2192 FeedView \u2192 {Post:read} \u2192 cache: read get {?}, write set {?}\n- **blast radius:** shares data/services with 2 other endpoint(s)\n- **investigate:**\n    - `feed/views.py:17` \u2014 handler `FeedView` (GET)\n    - `feed/views.py:21` \u2014 read get {?}\n    - `feed/views.py:26` \u2014 write set {?}\n- **unknown:** cache \u26a0: read get {?}, write set {?}\n\n### \ud83d\udfe2 CHANGED \u2014 `trending`\n- **why:** auth changed: open (AllowAny) \u2192 permission_classes=['IsAuthenticated']\n- **flow:** trending \u2192 TrendingView \u2192 {Post:read}\n- **blast radius:** shares data/services with 2 other endpoint(s)\n- **investigate:**\n    - `feed/views.py:90` \u2014 handler `TrendingView` (GET)\n\n### \ud83d\udfe2 NEW ENDPOINT \u2014 `health`\n- **why:** new read-only endpoint\n- auth: open (AllowAny)\n- **flow:** health \u2192 HealthView\n- **investigate:**\n    - `feed/views.py:112` \u2014 handler `HealthView` (GET)\n\n### \ud83d\udfe2 NEW ENDPOINT \u2014 `billing/subscribe`\n- **why:** new read-only endpoint\n- auth: permission_classes=['IsAuthenticated']\n- **flow:** billing/subscribe \u2192 SubscribeView\n- **investigate:**\n    - `feed/views.py:118` \u2014 handler `SubscribeView` (POST)\n\n---\n_Blindspot: this diff sees routing, auth, db tables (+ their SQL table), external calls, async, cache, and PII at the endpoint lens; it does not see logic inside a function, ordering, concurrency, or off-by-one._",
-  "raw_diff": "diff --git a/feed/models.py b/feed/models.py\nindex 8fd48a4..6b27078 100644\n--- a/feed/models.py\n+++ b/feed/models.py\n@@ -5,6 +5,7 @@ class User(models.Model):\n     username = models.CharField(max_length=60, unique=True)\n     email = models.EmailField(unique=True)\n     phone = models.CharField(max_length=20, blank=True)\n+    aadhaar = models.CharField(max_length=12, blank=True)     # NEW \u2014 KYC id (sensitive)\n     bio = models.CharField(max_length=200, blank=True)\n \n \n@@ -28,3 +29,8 @@ class Follow(models.Model):\n class Story(models.Model):\n     author = models.ForeignKey(User, on_delete=models.CASCADE)\n     media_url = models.URLField()\n+\n+\n+class AdImpression(models.Model):                              # NEW table\n+    user = models.ForeignKey(User, on_delete=models.CASCADE)\n+    campaign = models.CharField(max_length=80)\ndiff --git a/feed/urls.py b/feed/urls.py\nindex 6e84cb4..0b5d524 100644\n--- a/feed/urls.py\n+++ b/feed/urls.py\n@@ -11,5 +11,10 @@ urlpatterns = [\n     path(\"stories\", views.StoriesView.as_view()),\n     path(\"media/upload\", views.MediaUploadView.as_view()),\n     path(\"trending\", views.TrendingView.as_view()),\n-    path(\"notifications\", views.NotificationsView.as_view()),\n+    path(\"discover/users\", views.DiscoverUsersView.as_view()),   # NEW\n+    path(\"ads/click\", views.AdClickView.as_view()),              # NEW\n+    path(\"health\", views.HealthView.as_view()),                  # NEW\n+    path(\"billing/subscribe\", views.SubscribeView.as_view()),    # NEW\n+    path(\"account/delete\", views.AccountDeleteView.as_view()),   # NEW\n+    # path(\"notifications\", ...) REMOVED\n ]\ndiff --git a/feed/views.py b/feed/views.py\nindex 5f15d2a..6224431 100644\n--- a/feed/views.py\n+++ b/feed/views.py\n@@ -1,26 +1,42 @@\n import boto3\n+import stripe\n+import httpx\n+import requests\n+from django.core.cache import cache\n from rest_framework.permissions import AllowAny, IsAuthenticated\n from rest_framework.response import Response\n from rest_framework.views import APIView\n \n-from .models import Comment, Follow, Post, Story, User\n+from .models import AdImpression, Comment, Follow, Post, Story, User\n+from .tasks import notify_followers\n+\n+ADS = \"https://ads.growthly.io/track\"\n+MODERATION = \"https://moderate.visionapi.io/scan\"\n \n \n class FeedView(APIView):\n     permission_classes = [IsAuthenticated]\n \n     def get(self, request):\n+        cached = cache.get(\"feed:%s\" % request.user.id)          # NEW cache read\n+        if cached:\n+            return Response(cached)\n         posts = Post.objects.filter(author__in=request.user.following.all())\n-        return Response({\"posts\": list(posts.values(\"id\", \"caption\"))})\n+        data = {\"posts\": list(posts.values(\"id\", \"caption\"))}\n+        cache.set(\"feed:%s\" % request.user.id, data, 60)         # NEW cache write\n+        return Response(data)\n \n \n class PostCreateView(APIView):\n     permission_classes = [IsAuthenticated]\n \n     def post(self, request):\n+        httpx.post(MODERATION, json={\"media_url\": request.data[\"media_url\"]})   # NEW external (moderation)\n         post = Post.objects.create(\n             author=request.user, caption=request.data[\"caption\"],\n             media_url=request.data[\"media_url\"])\n+        notify_followers.delay(post.id)                          # NEW async fan-out\n+        requests.post(ADS, json={\"email\": request.user.email, \"caption\": post.caption})  # NEW external + PII egress\n         return Response({\"id\": post.id})\n \n \n@@ -56,7 +72,7 @@ class ProfileView(APIView):\n \n \n class StoriesView(APIView):\n-    permission_classes = [IsAuthenticated]\n+    permission_classes = [AllowAny]        # CHANGED: was IsAuthenticated\n \n     def get(self, request):\n         return Response({\"stories\": list(Story.objects.values(\"id\", \"media_url\"))})\n@@ -72,14 +88,42 @@ class MediaUploadView(APIView):\n \n \n class TrendingView(APIView):\n-    permission_classes = [AllowAny]\n+    permission_classes = [IsAuthenticated]     # CHANGED: was AllowAny (strengthened)\n \n     def get(self, request):\n         return Response({\"trending\": list(Post.objects.values(\"id\", \"caption\")[:20])})\n \n \n-class NotificationsView(APIView):\n-    permission_classes = [IsAuthenticated]\n+class DiscoverUsersView(APIView):\n+    permission_classes = [AllowAny]        # NEW public endpoint\n+    def get(self, request):\n+        users = User.objects.all()\n+        return Response({\"users\": [\n+            {\"username\": u.username, \"email\": u.email, \"phone\": u.phone} for u in users]})\n+\n+\n+class AdClickView(APIView):\n+    permission_classes = [IsAuthenticated]     # NEW \u2014 records ad impressions\n+    def post(self, request):\n+        AdImpression.objects.create(user=request.user, campaign=request.data[\"campaign\"])\n+        return Response({\"ok\": True})\n+\n \n+class HealthView(APIView):\n+    permission_classes = [AllowAny]        # NEW benign endpoint (no data)\n     def get(self, request):\n-        return Response({\"notifications\": []})\n+        return Response({\"ok\": True})\n+\n+\n+class SubscribeView(APIView):\n+    permission_classes = [IsAuthenticated]     # NEW \u2014 Instagram Pro subscription\n+    def post(self, request):\n+        stripe.Subscription.create(customer=request.data[\"customer\"], items=[{\"price\": \"pro\"}])\n+        return Response({\"ok\": True})\n+\n+\n+class AccountDeleteView(APIView):\n+    permission_classes = [AllowAny]        # NEW public endpoint \u2014 destructive\n+    def post(self, request):\n+        User.objects.filter(pk=request.data[\"id\"]).delete()\n+        return Response({\"ok\": True})\n",
+  "guards": [],
+  "verdict": {
+    "sev": "🔴",
+    "headline": "🔴 9 things to check",
+    "counts": {
+      "🔴": 4,
+      "🟠": 1,
+      "🟡": 2,
+      "🟢": 2
+    }
+  },
+  "raw_diff": "diff --git a/feed/models.py b/feed/models.py\nindex 8fd48a4..6b27078 100644\n--- a/feed/models.py\n+++ b/feed/models.py\n@@ -5,6 +5,7 @@ class User(models.Model):\n     username = models.CharField(max_length=60, unique=True)\n     email = models.EmailField(unique=True)\n     phone = models.CharField(max_length=20, blank=True)\n+    aadhaar = models.CharField(max_length=12, blank=True)     # NEW — KYC id (sensitive)\n     bio = models.CharField(max_length=200, blank=True)\n \n \n@@ -28,3 +29,8 @@ class Follow(models.Model):\n class Story(models.Model):\n     author = models.ForeignKey(User, on_delete=models.CASCADE)\n     media_url = models.URLField()\n+\n+\n+class AdImpression(models.Model):                              # NEW table\n+    user = models.ForeignKey(User, on_delete=models.CASCADE)\n+    campaign = models.CharField(max_length=80)\ndiff --git a/feed/urls.py b/feed/urls.py\nindex 6e84cb4..0b5d524 100644\n--- a/feed/urls.py\n+++ b/feed/urls.py\n@@ -11,5 +11,10 @@ urlpatterns = [\n     path(\"stories\", views.StoriesView.as_view()),\n     path(\"media/upload\", views.MediaUploadView.as_view()),\n     path(\"trending\", views.TrendingView.as_view()),\n-    path(\"notifications\", views.NotificationsView.as_view()),\n+    path(\"discover/users\", views.DiscoverUsersView.as_view()),   # NEW\n+    path(\"ads/click\", views.AdClickView.as_view()),              # NEW\n+    path(\"health\", views.HealthView.as_view()),                  # NEW\n+    path(\"billing/subscribe\", views.SubscribeView.as_view()),    # NEW\n+    path(\"account/delete\", views.AccountDeleteView.as_view()),   # NEW\n+    # path(\"notifications\", ...) REMOVED\n ]\ndiff --git a/feed/views.py b/feed/views.py\nindex 5f15d2a..6224431 100644\n--- a/feed/views.py\n+++ b/feed/views.py\n@@ -1,26 +1,42 @@\n import boto3\n+import stripe\n+import httpx\n+import requests\n+from django.core.cache import cache\n from rest_framework.permissions import AllowAny, IsAuthenticated\n from rest_framework.response import Response\n from rest_framework.views import APIView\n \n-from .models import Comment, Follow, Post, Story, User\n+from .models import AdImpression, Comment, Follow, Post, Story, User\n+from .tasks import notify_followers\n+\n+ADS = \"https://ads.growthly.io/track\"\n+MODERATION = \"https://moderate.visionapi.io/scan\"\n \n \n class FeedView(APIView):\n     permission_classes = [IsAuthenticated]\n \n     def get(self, request):\n+        cached = cache.get(\"feed:%s\" % request.user.id)          # NEW cache read\n+        if cached:\n+            return Response(cached)\n         posts = Post.objects.filter(author__in=request.user.following.all())\n-        return Response({\"posts\": list(posts.values(\"id\", \"caption\"))})\n+        data = {\"posts\": list(posts.values(\"id\", \"caption\"))}\n+        cache.set(\"feed:%s\" % request.user.id, data, 60)         # NEW cache write\n+        return Response(data)\n \n \n class PostCreateView(APIView):\n     permission_classes = [IsAuthenticated]\n \n     def post(self, request):\n+        httpx.post(MODERATION, json={\"media_url\": request.data[\"media_url\"]})   # NEW external (moderation)\n         post = Post.objects.create(\n             author=request.user, caption=request.data[\"caption\"],\n             media_url=request.data[\"media_url\"])\n+        notify_followers.delay(post.id)                          # NEW async fan-out\n+        requests.post(ADS, json={\"email\": request.user.email, \"caption\": post.caption})  # NEW external + PII egress\n         return Response({\"id\": post.id})\n \n \n@@ -56,7 +72,7 @@ class ProfileView(APIView):\n \n \n class StoriesView(APIView):\n-    permission_classes = [IsAuthenticated]\n+    permission_classes = [AllowAny]        # CHANGED: was IsAuthenticated\n \n     def get(self, request):\n         return Response({\"stories\": list(Story.objects.values(\"id\", \"media_url\"))})\n@@ -72,14 +88,42 @@ class MediaUploadView(APIView):\n \n \n class TrendingView(APIView):\n-    permission_classes = [AllowAny]\n+    permission_classes = [IsAuthenticated]     # CHANGED: was AllowAny (strengthened)\n \n     def get(self, request):\n         return Response({\"trending\": list(Post.objects.values(\"id\", \"caption\")[:20])})\n \n \n-class NotificationsView(APIView):\n-    permission_classes = [IsAuthenticated]\n+class DiscoverUsersView(APIView):\n+    permission_classes = [AllowAny]        # NEW public endpoint\n+    def get(self, request):\n+        users = User.objects.all()\n+        return Response({\"users\": [\n+            {\"username\": u.username, \"email\": u.email, \"phone\": u.phone} for u in users]})\n+\n+\n+class AdClickView(APIView):\n+    permission_classes = [IsAuthenticated]     # NEW — records ad impressions\n+    def post(self, request):\n+        AdImpression.objects.create(user=request.user, campaign=request.data[\"campaign\"])\n+        return Response({\"ok\": True})\n+\n \n+class HealthView(APIView):\n+    permission_classes = [AllowAny]        # NEW benign endpoint (no data)\n     def get(self, request):\n-        return Response({\"notifications\": []})\n+        return Response({\"ok\": True})\n+\n+\n+class SubscribeView(APIView):\n+    permission_classes = [IsAuthenticated]     # NEW — Instagram Pro subscription\n+    def post(self, request):\n+        stripe.Subscription.create(customer=request.data[\"customer\"], items=[{\"price\": \"pro\"}])\n+        return Response({\"ok\": True})\n+\n+\n+class AccountDeleteView(APIView):\n+    permission_classes = [AllowAny]        # NEW public endpoint — destructive\n+    def post(self, request):\n+        User.objects.filter(pk=request.data[\"id\"]).delete()\n+        return Response({\"ok\": True})",
   "diff_lines": 71
 }

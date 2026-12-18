@@ -89,7 +89,7 @@ lenscheck flow ./svc /push --crossrepo ../other --html flow.html --screen s3=sho
   by default.
 - **Steps** — the full step tree per phase, collapsible, with markers, guard lines, `(see sN)` links
   and `✂ not followed` badges. Search filters by text, table or file; click a step for its source
-  snippet (with a `vscode://` link when the repo path is known).
+  snippet.
 
 `--screen [STEP=]PATH` attaches a screenshot (png / jpg / jpeg / gif / webp, ≤ 5 MB) to a step's
 card, or to the first phase when no step is given; it is embedded as a data URI. Bad files are
@@ -156,22 +156,29 @@ lenscheck flow ./cms --journey campaign-creation.yaml --html ~/.cache/lenscheck/
   (`Step k · name`), so the overview gets one band per step and the table timeline runs across steps.
 - `--html DIR/` names the page after the flow (`campaign-creation.html`), which is what the catalog links.
 
-## In the browser — `lenscheck serve` → 🧭 Flow
+## In the browser — the dashboard's Flow view
 
 ```bash
-lenscheck serve --repo ./cms          # then open the Flow tab (http://127.0.0.1:8765/flow)
+lenscheck serve --repo ./cms          # then Flow in the sidebar (http://127.0.0.1:8765/dashboard#flow)
 ```
 
-A form instead of the command line: repo, an entrypoint (suggestions from the repo) **or** a saved journey
-(from `<repo>/.flows`, or any folder you type), optional cross-repo paths, and "Explain with Claude". Several
-matches come back as pick buttons. The result is the same page as `--html` (overview, details, code panel),
-and the URL keeps the query, so a reload or a shared link re-runs it (`/flow?repo=…&journey=…&explain=1`).
+The same trace without the command line: a repo, then an **entrypoint** (suggestions from the repo) or a saved
+**journey** (from the repo's `.lenscheck/journeys` or `.flows`), an optional branch (empty = your working tree,
+uncommitted changes included), and other repos to follow its calls into. On your own machine, **Explain with
+Claude** adds the plain-language overview (minutes the first time, cached after; Refresh asks again). Several
+matches come back as pick buttons. The result is the same page as `--html` (overview, details, code panel). The
+address keeps the query, so a link re-opens it: `#flow?repo=…&q=…` (or `&journey=signup.yaml`), plus
+`&others=a,b`, `&branch=…` and `&explain=1`.
 
-API: `GET /api/flow/candidates?repo=&journeys=` (entrypoints + journeys) and `GET /api/flow?repo=&q=|journey=
-&pick=&crossrepo=a,b&follow=x&explain=1&refresh=1` (409 + `ranked` when ambiguous). Same trust boundary as the
-other endpoints: `LENSCHECK_TOKEN`, and every repo / cross-repo / journey path must pass
-`LENSCHECK_ALLOWED_REPOS`; a journey must be a `.yaml`/`.json` file. An explanation request runs `claude -p`
-on the server (minutes when fresh, cached after).
+Each trace is saved for the commit (or working-tree state) it read and refreshed in the background, like every
+analysis on the dashboard. On the team server (`lenscheck dashboard serve`) a repo is `owner/name`, it never
+takes a server path, and Claude never runs there. The Flow catalog's **Trace →** opens the same view.
+
+API: `GET /api/flow/candidates?repo=` (saved journeys, and entrypoints on a local server) and
+`GET /api/flow?repo=&q=|journey=&pick=&branch=&others=a,b&explain=1` (the saved trace and its job; several matches
+come back as `ambiguous` with a `ranked` list). `POST /api/jobs` with `{"kind": "flow", …, "refresh": "1"}`
+recomputes it. Same trust boundary as every endpoint: `LENSCHECK_TOKEN`, every repo must pass
+`LENSCHECK_ALLOWED_REPOS`, a journey is a file name (never a path), and no value may start with `-`.
 
 ## Accuracy
 
@@ -194,5 +201,5 @@ on the server (minutes when fresh, cached after).
 - **Cold first run builds the fact cache** (the same cache `provenance`/`crossrepo` use); on large
   repos that is roughly a minute, then it is cached.
 - **Cross-repo hops are single-depth** — the links a hop's own endpoint makes are not followed.
-- **HTML/serve output, front-end parsing and any natural-language resolver are later milestones** —
-  the `flow` command itself is static (`--html` is a static export of that same output).
+- **Front-end parsing and a natural-language resolver are later milestones**; the `flow` command itself is
+  static (`--html` is a static export of the same output the dashboard shows).

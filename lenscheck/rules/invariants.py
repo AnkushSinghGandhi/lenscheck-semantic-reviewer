@@ -43,7 +43,7 @@ def ext_dests(ep):
 
 
 def _open_item(x):
-    return "AllowAny" in x or x.startswith("permission_classes=[]")   # AllowAny or no permission classes
+    return "AllowAny" in x or x.startswith("permission_classes=[]") or x == "@login_not_required"
 
 
 def authed(ep):
@@ -59,6 +59,8 @@ def auth_label(ep):
         return "open (AllowAny)"
     if any(x.startswith("permission_classes=[]") for x in e.items):
         return "open (no permission classes)"
+    if "@login_not_required" in e.items:
+        return "open (@login_not_required)"
     return "authenticated"
 
 

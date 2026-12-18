@@ -230,8 +230,8 @@ def test_get_object_or_404_skips_local_model_alias():
 
 def test_constructed_container_is_followed_into_getitem():
     """`return LazyRows(qs)`: a repo container whose reads run when something slices it later (Django's
-    Paginator calls __getitem__). The read sits behind a function-local import, like cnext_cms's
-    CampaignList → _fetch_live_lead_counts."""
+    Paginator calls __getitem__). The read sits behind a function-local import, like a real-world
+    container whose __getitem__ fetches live counts."""
     d = tempfile.mkdtemp()
     with open(os.path.join(d, "models.py"), "w") as f:
         f.write("class Lead:\n    pass\n")

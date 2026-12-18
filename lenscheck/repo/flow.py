@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints
+from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints, parse_source
 from lenscheck.engine.trace import trace, first_doc_line
 
 
@@ -103,9 +103,9 @@ def entry_endpoint(repo, cand, index=None):
     if kind == "http":
         if "routes" not in memo:
             memo["routes"] = parse_endpoints(index)
-        for r, h, urls_file in memo["routes"]:
+        for r, h, urls_file, wraps in memo["routes"]:
             if (r, h) == (route, handler):
-                ep = analyze_handler(handler, index, near=urls_file)
+                ep = analyze_handler(handler, index, near=urls_file, url_decos=wraps)
                 ep.route = route
                 return ep, index
         # decorator routes (Flask/FastAPI): the candidate's loc names its file, so parse just that one
@@ -114,7 +114,7 @@ def entry_endpoint(repo, cand, index=None):
         path = os.path.join(index.root, cand.get("loc", "").rsplit(":", 1)[0])
         try:
             with open(path, encoding="utf-8") as f:
-                tree = ast.parse(f.read())
+                tree = parse_source(f.read())
         except (OSError, SyntaxError, ValueError):
             tree = None
         if tree is not None:
@@ -949,7 +949,7 @@ def write_html(flow, path, screens=(), explain=False, model=None, refresh=False)
     from lenscheck.review import diff as diff_pr
     html = template.replace("__FLOW_DATA__",
                             json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
-    html = diff_pr.inline_glossary(html)
+    html = diff_pr.inline_scripts(html)
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
     return data["narrative_meta"]
@@ -1014,7 +1014,8 @@ def page_data(flow, screens=(), explain=False, model=None, refresh=False):
     if narrative is None:
         narrative = narrate.fallback(flow, phases, step_phase, timeline)
 
-    return {"flow": flow, "story": phases, "step_phase": step_phase,
+    # local paths only served to read the snippets above: a shared page or a server's answer carries none
+    return {"flow": {k: v for k, v in flow.items() if k not in ("repo", "repo_paths")}, "story": phases, "step_phase": step_phase,
             "timeline": timeline, "sources": sources, "narrative": narrative, "narrative_meta": meta}
 
 
@@ -1050,7 +1051,7 @@ def _summarizer(repo):
         if rel not in trees:
             try:
                 with open(os.path.join(repo, rel), encoding="utf-8") as f:
-                    trees[rel] = ast.parse(f.read())
+                    trees[rel] = parse_source(f.read())
             except (OSError, SyntaxError, ValueError):
                 trees[rel] = None
         return trees[rel]
@@ -1154,7 +1155,7 @@ def write_catalog_html(cat, path):
         html = f.read().replace("__CATALOG_DATA__", json.dumps(cat, ensure_ascii=False).replace("</", "<\\/"))
     from lenscheck.review import diff as diff_pr
     with open(path, "w", encoding="utf-8") as f:
-        f.write(diff_pr.inline_glossary(html))
+        f.write(diff_pr.inline_scripts(html))
 
 
 def _html_target(arg, flow):

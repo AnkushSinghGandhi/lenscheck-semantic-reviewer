@@ -293,10 +293,11 @@ def parse_source(src):
     return {"kind": "file", "path": src}
 
 
-def github_http(method, url, body=None):
-    """Minimal GitHub REST call. HTTP statuses are returned; network errors raise."""
+def github_http(method, url, body=None, token=None):
+    """Minimal GitHub REST call. HTTP statuses are returned; network errors raise. The token defaults to the
+    settings one (LENSCHECK_POLICY_TOKEN, else GITHUB_TOKEN)."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "lenscheck"}
-    tok = os.environ.get("LENSCHECK_POLICY_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    tok = token or os.environ.get("LENSCHECK_POLICY_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
     data = None
@@ -413,28 +414,36 @@ def save(src, pol, sha, editor, http=None):
         raise PolicyError("policy: no changes to propose")
 
     title, body = _title_body(cur_pol, pol, editor)
+    return open_file_pr(http, repo, path, ref, text, title, body, file_sha=sha)
 
+
+def open_file_pr(http, repo, path, ref, text, title, body, file_sha=None, branch_prefix=BRANCH_PREFIX,
+                 what="policy"):
+    """Propose `text` as the new `path` of `repo` as a pull request into `ref`: a new branch from `ref`, one
+    commit, one PR, never a push to `ref`. `file_sha` is the file's blob sha on `ref` (None for a new file).
+    Returns {"pr", "url", "branch"}; a failed step raises PolicyError with GitHub's message."""
     status, resp = http("GET", f"{API}repos/{repo}/git/ref/heads/{ref}")
     if not 200 <= status < 300:
-        raise PolicyError(f"policy: GitHub {status} on branch ref: {resp.get('message', '')}")
+        raise PolicyError(f"{what}: GitHub {status} on branch ref: {resp.get('message', '')}")
     base_sha = (resp.get("object") or {}).get("sha")
-    branch = BRANCH_PREFIX + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    branch = branch_prefix + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
     status, resp = http("POST", f"{API}repos/{repo}/git/refs",
                         {"ref": "refs/heads/" + branch, "sha": base_sha})
     if not 200 <= status < 300:
-        raise PolicyError(f"policy: GitHub {status} on create branch: {resp.get('message', '')}")
+        raise PolicyError(f"{what}: GitHub {status} on create branch: {resp.get('message', '')}")
 
-    content = base64.b64encode(text.encode("utf-8")).decode("ascii")
-    status, resp = http("PUT", f"{API}repos/{repo}/contents/{path}",
-                        {"message": title, "content": content, "sha": sha, "branch": branch})
+    put = {"message": title, "content": base64.b64encode(text.encode("utf-8")).decode("ascii"), "branch": branch}
+    if file_sha:
+        put["sha"] = file_sha
+    status, resp = http("PUT", f"{API}repos/{repo}/contents/{path}", put)
     if not 200 <= status < 300:
-        raise PolicyError(f"policy: GitHub {status} on commit: {resp.get('message', '')}")
+        raise PolicyError(f"{what}: GitHub {status} on commit: {resp.get('message', '')}")
 
     status, resp = http("POST", f"{API}repos/{repo}/pulls",
                         {"title": title, "head": branch, "base": ref, "body": body})
     if not 200 <= status < 300:
-        raise PolicyError(f"policy: GitHub {status} on open PR: {resp.get('message', '')}")
+        raise PolicyError(f"{what}: GitHub {status} on open PR: {resp.get('message', '')}")
     return {"pr": resp.get("number"), "url": resp.get("html_url"), "branch": branch}
 
 

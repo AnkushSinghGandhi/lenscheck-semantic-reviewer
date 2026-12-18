@@ -39,6 +39,7 @@
     <a href="features.html" class="active">Features</a>
     <a href="contract.html">Contract</a>
     <a href="compare.html">Compare</a>
+    <a href="tutorial.html">Tutorial</a>
     <a href="docs.html">Docs</a>
     <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
@@ -77,7 +78,7 @@
     <span class="pill"><b>--risky</b> only the ones that matter</span>
     <span class="pill"><b>--app NAME</b> scope to one app</span>
     <span class="pill"><b>--json / --out</b> pipe it anywhere</span>
-    <span class="pill">interactive graph (on-prem web UI)</span>
+    <span class="pill">interactive graph (on-prem dashboard)</span>
   </div>
 </div></section>
 
@@ -141,14 +142,14 @@
 <!-- run it three ways -->
 <section id="surfaces"><div class="wrap">
   <div class="eyebrow">Run it your way</div>
-  <h2>Terminal, a web UI, or on every PR</h2>
+  <h2>Terminal, the dashboard, or on every PR</h2>
   <p class="lead">Same facts, three surfaces — pick whatever fits your workflow.</p>
   <div class="grid g3">
     <div class="card"><div class="ico">⌨️</div><h3>CLI</h3><p><code>lenscheck review</code> — a ranked review right in your terminal or CI logs.</p></div>
-    <div class="card"><div class="ico">🖥️</div><h3>Web UI <span style="color:var(--muted);font-size:11px">· on-prem</span></h3><p><code>lenscheck serve</code> — an interactive flow graph, the repo map, and where-to-look, in your browser (self-hosted build).</p></div>
+    <div class="card"><div class="ico">🖥️</div><h3>Dashboard <span style="color:var(--muted);font-size:11px">· on-prem</span></h3><p><code>lenscheck serve</code> — the Impact report with each change's flow graph, diff and where to look, plus the repo map and flows, on your working copies. The team runs the same page with <code>lenscheck dashboard serve</code>.</p></div>
     <div class="card"><div class="ico">🤖</div><h3>GitHub Action</h3><p>A sticky comment, inline notes, and an optional merge gate on every pull request.</p></div>
   </div>
-  <div class="shot" style="margin-top:22px"><img src="images/readme/review-ui.png" alt="lenscheck serve: invariant alerts, guard changes, the semantic change list and the diff" loading="lazy"></div>
+  <div class="shot" style="margin-top:22px"><img src="images/readme/review-ui.png" alt="The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph" loading="lazy"></div>
 </div></section>
 
 <!-- moat -->
@@ -184,7 +185,7 @@
     <details><summary>Does it run my code?</summary><p>Never. It reads code statically and analyzes clean git snapshots (via <code>git archive</code>) in a temp folder — it doesn't execute anything or touch your working tree. Safe to point at any repo.</p></details>
     <details><summary>Which backend frameworks does it support?</summary><p>Django, Django REST Framework, Flask and FastAPI today — the lens is endpoint-centric (routes, auth, db, effects). On a repo it can't read it simply finds nothing to report, so it never invents false alarms. Express/Node, Spring Boot, Rails and more are on the roadmap.</p></details>
     <details><summary>Do I need GitHub Advanced Security?</summary><p>No. The review, PR comments, labels, gating, and the org roll-up all work without it. GHAS only powers the optional SARIF Security-tab dashboard.</p></details>
-    <details><summary>Is it free?</summary><p>Lenscheck is free and source-available (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a> — use, self-host, and modify; just don't resell it as a hosted service). There is no hosted service, no account and no paid tier: it all runs on your machine or in your CI.</p></details>
+    <details><summary>Is it free?</summary><p>Lenscheck is free and open source (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>: use, self-host, modify and redistribute it). There is no hosted service, no account and no paid tier: it all runs on your machine or in your CI.</p></details>
   </div>
 </div></section>
 
@@ -216,6 +217,7 @@
       </div>
       <div class="f-col"><h4>Docs</h4>
         <a href="docs.html">Documentation</a>
+        <a href="tutorial.html">Tutorial: laptop or team</a>
         <a href="docs.html#r-action">GitHub Action</a>
         <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/blog/lenscheck-complete-guide.md">Full guide</a>
       </div>
@@ -232,7 +234,7 @@
     </div>
   </div>
   <div class="f-bottom">
-    <span>© 2026 Ankush Singh Gandhi · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a></span>
+    <span>© 2026 Ankush Singh Gandhi · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a></span>
     <span>Two tools, one promise: always know what your backend does.</span>
   </div>
 </div></footer>

@@ -200,7 +200,7 @@ def dependency_findings(repo, base, head):
 
 
 def _open_item(x):
-    return "AllowAny" in x or x.startswith("permission_classes=[]")   # AllowAny or no permission classes
+    return "AllowAny" in x or x.startswith("permission_classes=[]") or x == "@login_not_required"
 
 
 _NOUN = {"task": "celery task", "command": "management command", "signal": "signal receiver"}
@@ -220,6 +220,8 @@ def auth_str(ep):
         return "open (AllowAny)"
     if any(x.startswith("permission_classes=[]") for x in e.items):
         return "open (no permission classes)"
+    if "@login_not_required" in e.items:
+        return "open (@login_not_required)"
     return " ".join(e.items) or "unspecified"
 
 
@@ -295,6 +297,16 @@ def ops_of(ep):
             "cache": bool(items(ep, "e7_cache"))}
 
 
+_UNREAD_AUTH = ("login only ", "permission_classes set to an unresolved constant",
+                "the REST_FRAMEWORK settings are built at runtime")
+
+
+def _auth_unread(ep):
+    """Auth is unknown because a default exists that could not be read (login middleware under an `if`, DRF settings
+    built at runtime, an unresolved permission constant): a reason to verify, not a sign the endpoint is public."""
+    return ep.e2_auth.status == "?" and (ep.e2_auth.note or "").startswith(_UNREAD_AUTH)
+
+
 def endpoint_risk(ep):
     """Inherent risk of one endpoint, from its facts — the single source of truth shared by the PR
     diff (rating a *new* endpoint) and the whole-repo map (rating *every* endpoint). Returns
@@ -307,14 +319,19 @@ def endpoint_risk(ep):
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
     money = any(k in route for k in ("payment", "order", "recharge", "invoice", "coupon"))
+    unread = _auth_unread(ep)
+    open_ = is_open(ep) and not unread                 # open, or no auth marker at all (a plain Django view is open)
     if not resolved:
         return MED, "new endpoint — handler not resolved in repo (library/external view)"
-    if pii and is_open(ep):
+    if pii and open_:
         return CRIT, "new endpoint exposes a PII path with open/unspecified auth"
-    if is_open(ep) and writes:
+    if open_ and writes:
         return CRIT, "new *unauthenticated* endpoint performs DB writes"
     if pii and ep.e6_pii.status == "✓":              # ✓ = a field traced to an outside call / log / queue
         return CRIT, "new endpoint sends PII off-platform (outside call / log / queue)"
+    if unread and (pii or writes):
+        return HIGH, "new endpoint " + ("reads PII" if pii else "performs DB writes") + \
+            " and its login default could not be read: verify it needs a login"
     if money:
         return HIGH, "new endpoint on a money/payment path"
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
@@ -372,6 +389,11 @@ def task_enqueues(eps):
     return out
 
 
+# "seen", not "does": a fact can vanish because the code moved where the engine can't follow (a new helper)
+_GONE = {"external": "no longer seen calling", "pii": "no longer seen handling PII",
+         "cache": "no longer seen using the cache", "async": "no longer seen enqueuing"}
+
+
 def diff(base_eps, head_eps):
     pairs, added, removed = pair_endpoints(base_eps, head_eps)
     changes = []
@@ -415,8 +437,9 @@ def diff(base_eps, head_eps):
             elif label == "db":
                 writes = sorted(t for t in new if ":write" in t)
                 reads = sorted(new - set(writes))
-                if writes:
-                    sub.append((CRIT if is_open(h) else MED, f"new DB write: {', '.join(writes)}"))
+                if writes:                              # red on an open endpoint, 🟠 when its login default is unread
+                    sev_w = (HIGH if _auth_unread(h) else CRIT) if is_open(h) else MED
+                    sub.append((sev_w, f"new DB write: {', '.join(writes)}"))
                 if reads:
                     sub.append((MED, f"new DB access: {', '.join(reads)}"))
             elif label == "cache":
@@ -425,6 +448,13 @@ def diff(base_eps, head_eps):
                                  f"{', '.join(sorted(new))}"))
             else:
                 sub.append((MED, f"new async dispatch: {', '.join(sorted(new))}"))
+        for edge, label in EDGES:                    # what is no longer seen: shown, never red, never a "check"
+            gone = items(b, edge) - items(h, edge)
+            if label == "db":
+                w = sorted(t for t in gone if ":write" in t)
+                sub += [(LOW, f"no longer seen {v}: {', '.join(x)}") for v, x in (("writing", w), ("reading", sorted(gone - set(w)))) if x]
+            elif gone:
+                sub.append((LOW, f"{_GONE[label]}: {', '.join(sorted(gone))}"))
         if sub:
             sev = min((s for s, _ in sub), key=lambda x: [CRIT, HIGH, MED, LOW].index(x))
             changes.append(dict(sev=sev, kind="CHANGED", route=route, ep=h, base_ep=b,
@@ -473,7 +503,9 @@ def intent_summary(changes, findings):
     invent a change that isn't there or miss one that is."""
     new_eps = sum(1 for c in changes if c["kind"] == "NEW ENDPOINT")
     removed = sum(1 for c in changes if c["kind"] == "REMOVED ENDPOINT")
-    writes, externals, pii = set(), set(), set()
+    writes, reads, externals, pii, jobs, cache = set(), set(), set(), set(), set(), set()
+    dropped = {e: set() for e, _ in EDGES}                 # facts a changed endpoint no longer has
+    auth_changed = auth_weakened = 0
     for c in changes:
         if c["kind"] not in ("NEW ENDPOINT", "CHANGED"):
             continue
@@ -481,9 +513,22 @@ def intent_summary(changes, findings):
         def new(edge):                                    # facts on head not already on base
             cur = items(ep, edge)
             return cur if base is None else cur - items(base, edge)
-        writes |= {t.split(":")[0] for t in new("e3_db_tables") if ":write" in t}
+        tables = new("e3_db_tables")
+        writes |= {t.split(":")[0] for t in tables if ":write" in t}
+        reads |= {t.split(":")[0] for t in tables if ":write" not in t}
         externals |= new("e4_external")
         pii |= new("e6_pii")
+        jobs |= {t.split("->")[-1].strip() for t in new("e5_async")}
+        cache |= new("e7_cache")
+        if base is not None:
+            for e, _ in EDGES:
+                dropped[e] |= items(base, e) - items(ep, e)
+        if base is not None and auth_str(base) != auth_str(ep):        # the same test diff() flags
+            if not is_open(base) and is_open(ep):
+                auth_weakened += 1
+            else:
+                auth_changed += 1
+    reads -= writes                                       # a table read and written is listed as written
     findings = findings or []
     violations = sum(1 for f in findings if f["kind"] == "NEW VIOLATION")
     weakenings = sum(1 for f in findings if f["kind"] == "WEAKENING")
@@ -493,22 +538,45 @@ def intent_summary(changes, findings):
         adds.append(_plural(new_eps, "endpoint"))
     if writes:
         adds.append(_plural(len(writes), "new DB write") + " to " + _names(writes))
+    if reads:
+        adds.append(_plural(len(reads), "new DB read") + " from " + _names(reads))
     if externals:
         adds.append(_plural(len(externals), "new external call") + " to " + _names(externals))
     if pii:
         adds.append(_plural(len(pii), "new PII signal"))
+    if jobs:
+        adds.append(_plural(len(jobs), "new background task") + f" ({_names(jobs)})")
+    if cache:
+        adds.append(_plural(len(cache), "new cache operation"))
     segments = []
     if adds:
         segments.append("adds " + _english_join(adds))
+    if auth_weakened:
+        segments.append("weakens auth on " + _plural(auth_weakened, "endpoint"))
+    if auth_changed:
+        segments.append("changes auth on " + _plural(auth_changed, "endpoint"))
+    d_writes = {t.split(":")[0] for t in dropped["e3_db_tables"] if ":write" in t}
+    d_reads = {t.split(":")[0] for t in dropped["e3_db_tables"] if ":write" not in t} - d_writes
+    d_jobs = {t.split("->")[-1].strip() for t in dropped["e5_async"]}
+    drops = [p for n, p in (
+        (d_writes, _plural(len(d_writes), "DB write") + " to " + _names(d_writes)),
+        (d_reads, _plural(len(d_reads), "DB read") + " from " + _names(d_reads)),
+        (dropped["e4_external"], _plural(len(dropped["e4_external"]), "external call") + " to " + _names(dropped["e4_external"])),
+        (dropped["e6_pii"], _plural(len(dropped["e6_pii"]), "PII signal")),
+        (d_jobs, _plural(len(d_jobs), "background task") + f" ({_names(d_jobs)})"),
+        (dropped["e7_cache"], _plural(len(dropped["e7_cache"]), "cache operation"))) if n]
     if removed:
         segments.append("removes " + _plural(removed, "endpoint"))
     if violations:
         segments.append("introduces " + _plural(violations, "invariant violation"))
     if weakenings:
         segments.append("weakens " + _plural(weakenings, "invariant"))
+    seen = f" No longer seen: {_english_join(drops)} (removed, or moved where lenscheck can't follow)." if drops else ""
     if not segments:
+        if drops:
+            return "This PR adds no routing, auth, data or external-call change that lenscheck can see." + seen
         return "This PR makes no changes to routing, auth, data, or external calls (internal logic only)."
-    return "This PR " + _english_join(segments) + "."
+    return "This PR " + _english_join(segments) + "." + seen
 
 
 # ---- Intent vs. behavior (feature #4) -------------------------------------------------------
@@ -735,17 +803,17 @@ def build_blast_graph(changes):
         ep, route = c["ep"], c["route"]
         eid = "ep:" + route
         nodes[eid] = {"id": eid, "label": route, "type": "endpoint", "sev": c["sev"], "kind": c["kind"]}
-        for t in items(ep, "e3_db_tables"):
+        for t in sorted(items(ep, "e3_db_tables")):            # sorted: a set's order changes run to run
             name, _, k = t.partition(":")
             rid = resource("table:" + name, name, "table")
             edges.append({"from": eid, "to": rid, "kind": k or "read"})
             users.setdefault(rid, set()).add(route)
-        for x in items(ep, "e4_external"):
+        for x in sorted(items(ep, "e4_external")):
             host = x.split(" -> ", 1)[-1]
             rid = resource("ext:" + host, host, "external")
             edges.append({"from": eid, "to": rid, "kind": "calls"})
             users.setdefault(rid, set()).add(route)
-        for a in items(ep, "e5_async"):
+        for a in sorted(items(ep, "e5_async")):
             tgt = a.split(" -> ", 1)[-1]
             rid = resource("async:" + tgt, tgt, "async")
             edges.append({"from": eid, "to": rid, "kind": "dispatches"})
@@ -777,10 +845,11 @@ def build_review(changes, findings, meta, changed=None):
         return {"sev": c["sev"], "kind": c["kind"], "route": c["route"], "why": c["why"],
                 "detail": c.get("detail", ""), "auth": auth_str(ep), "flow": flow(ep),
                 "blast": c.get("blast", 0), "ops": ops_of(ep),
+                "tables": sorted({t.split(":")[0] for t in items(ep, "e3_db_tables")}),
                 "entry": c.get("entry", "http"), "triggered_by": c.get("triggered_by", []),
                 "investigate": investigate, "unknowns": unknowns(ep), "graph": graph}
     return {"title": meta["title"], "base": meta["base"], "head": meta["head"],
-            "shortstat": meta["shortstat"], "summary": meta.get("summary", ""),
+            "shortstat": meta["shortstat"], "summary": meta.get("summary", ""), "unread": meta.get("unread", []),
             "invariants": findings or [], "contradictions": meta.get("contradictions", []),
             "dependencies": meta.get("dependencies", []), "egress": meta.get("egress", []),
             "blast_graph": build_blast_graph(changes),
@@ -1114,16 +1183,17 @@ def gate_counts(res):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None, accepted=None):
+               crossrepo=None, runtime=None, accepted=None, report_url=None):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
     GitHub pull request by number; `commit` reviews a single commit (its diff vs its parent).
     `crossrepo` = local paths of other repos to check the change's reach into (see crossrepo_impact).
     `runtime` = a JSON file of runtime observations (lenscheck-contract record output, or route-keyed).
+    `report_url` = where the comment's "Full report" link points (default: LENSCHECK_REPORT_URL).
     """
-    from lenscheck.review.report import (render, render_comment, render_egress_section,
-                                       render_intent_section)   # lazy: report imports this module
+    from lenscheck.review.report import (render, render_comment, render_egress_section,   # lazy: report
+                                       render_intent_section, comment_items, verdict)   # imports this module
     url = repo
     repo = ensure_local(repo, update=not pr)
     title, body, auto = None, "", None                # body: PR description (GitHub PRs only)
@@ -1151,6 +1221,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         export(repo, b, tb)
         export(repo, h, th)
         base_index, head_index = RepoIndex(tb), RepoIndex(th)
+        unread = sorted(set(head_index.skipped) & set(changed))      # changed files this Python can't parse
         base_eps = analyze_repo(tb, index=base_index)
         head_eps = analyze_repo(th, index=head_index)
         guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
@@ -1167,7 +1238,18 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     deps_findings = dependency_findings(repo, b, h)
     egress_groups = shared_external_destinations(head_eps)
     changed_routes = {c["route"] for c in changes}
-    xrepo = crossrepo_impact(repo, h, crossrepo, changed, changed_routes) if crossrepo else None
+    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    ranked = [c["route"] for c in sorted(changes, key=lambda c: order.get(c["sev"], 9))]   # worst change first
+    xrepo = crossrepo_impact(repo, h, crossrepo, changed, ranked) if crossrepo else None
+    if xrepo:
+        # one severity rule: another repo's endpoint is rated as the change that reaches it, never higher;
+        # one reached from a changed file with no change row gets none (context, like the blast radius)
+        sev_of = {}
+        for c in changes:
+            if order.get(c["sev"], 9) < order.get(sev_of.get(c["route"]), 9):
+                sev_of[c["route"]] = c["sev"]
+        for a in xrepo.get("affected") or []:
+            a["sev"] = sev_of.get(a.get("seed"))
     rt = None
     if runtime:
         with open(runtime, encoding="utf-8") as f:
@@ -1177,7 +1259,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
-                findings=findings, guards=guard_findings,
+                findings=findings, guards=guard_findings, unread=unread,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
@@ -1187,10 +1269,11 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     blob = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{slug}/blob/{h}/"
             if slug else None)
     comment = render_comment(changes, meta, changed_lines=changed, blob=blob,
-                             report_url=os.environ.get("LENSCHECK_REPORT_URL") or None,
+                             report_url=report_url or os.environ.get("LENSCHECK_REPORT_URL") or None,
                              full_report=report)
     review = build_review(changes, findings, meta, changed)
     review["guards"] = guard_findings
+    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:
@@ -1210,30 +1293,45 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
 def crossrepo_impact(repo, head, others, changed, changed_routes=()):
     """How far the change reaches into OTHER repos: analyze this repo at `head` alongside `others`, then
     walk the cross-repo graph (shared tables, HTTP calls, Celery tasks) from the endpoints declared in
-    the changed files plus the routes the semantic diff flagged. `changed` is {file: lines}."""
+    the changed files plus the routes the semantic diff flagged. `changed` is {file: lines}; `changed_routes`
+    in priority order: when two changes reach the same endpoint at the same depth, the earlier one claims it."""
     from lenscheck.repo import crossrepo
     data = crossrepo.build([f"{repo}@{head}"] + list(others))
     name = os.path.basename(os.path.abspath(repo))
     graph = xrepo_graph.build(data)
-    imp = xrepo_graph.impact(graph, xrepo_graph.seeds(graph, name, set(changed), changed_routes))
+    rank = {}
+    for i, r in enumerate(changed_routes):
+        rank.setdefault(r, i)
+    seed_ids = sorted(xrepo_graph.seeds(graph, name, set(changed), changed_routes),
+                      key=lambda s: rank.get(graph["nodes"][s]["route"], len(rank)))
+    imp = xrepo_graph.impact(graph, seed_ids)
     imp["repos_analyzed"] = data["repos"]
     imp["repo_meta"] = data.get("repo_meta", {})
     return imp
 
 
-def inline_glossary(html):
-    """Swap the page's `<script src="glossary.js">` for the file itself, so an exported .html opened from
-    file:// (no server) keeps its hover explanations."""
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "glossary.js")
-    js = open(src, encoding="utf-8").read().replace("</script", "<\\/script")
-    return html.replace('<script src="glossary.js"></script>', "<script>" + js + "</script>", 1)
+_LOCAL_SCRIPT = re.compile(r'<script src="([A-Za-z0-9_-]+\.js)"></script>')
+
+
+def inline_scripts(html):
+    """Swap each `<script src="x.js">` of a file in web/ (glossary, graph, …) for the file itself, so an
+    exported .html opened from file:// (no server) still has them."""
+    web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+
+    def one(m):
+        try:
+            js = open(os.path.join(web, m.group(1)), encoding="utf-8").read()
+        except OSError:
+            return m.group(0)
+        return "<script>" + js.replace("</script", "<\\/script") + "</script>"
+    return _LOCAL_SCRIPT.sub(one, html)
 
 
 def write_html(review, path):
     tpl = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "viewer.template.html")
     html = open(tpl, encoding="utf-8").read().replace(
         "__REVIEW_DATA__", json.dumps(review, ensure_ascii=False))
-    open(path, "w", encoding="utf-8").write(inline_glossary(html))
+    open(path, "w", encoding="utf-8").write(inline_scripts(html))
 
 
 def main():

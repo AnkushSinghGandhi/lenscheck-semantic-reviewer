@@ -1,8 +1,9 @@
 """The human-readable outputs of `lenscheck review`: the Markdown full report and the short PR comment.
 Pure rendering over the change records `diff.py` builds — no git, no analysis."""
 import re
+import sys
 
-from lenscheck.review.diff import CRIT, HIGH, MED, LOW, _dedupe, _kind, _plural, egress_payload, is_open, items
+from lenscheck.review.diff import CRIT, HIGH, MED, LOW, _dedupe, _kind, _plural, egress_payload, is_open, items, norm
 from lenscheck.rules import enforce as enforce_mod
 from lenscheck.rules.invariants import ext_dests
 
@@ -84,10 +85,12 @@ def _short(s, n=100):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def _anchor(c):
-    """The one file:line a reviewer should open for a change — its first fact, else the handler."""
-    for loc in (c.get("locs") or []):
-        _, _, where = loc.partition(" @ ")
+def _anchor(c, main=""):
+    """The one file:line a reviewer should open for a change: where its main finding happens (a fact named in `main`,
+    its first `sub` line), else its first fact, else the handler."""
+    facts = set(main.split(": ", 1)[1].split(", ")) if ": " in main else set()
+    for fact, _, where in sorted((loc.partition(" @ ") for loc in (c.get("locs") or [])),
+                                 key=lambda p: norm(p[0]) not in facts):
         if where:
             return where
     ep = c.get("ep")
@@ -258,6 +261,8 @@ _PLAIN_NOTE = [
     ("write hidden in manager/service", "some of this happens inside a helper or service; lenscheck followed "
                                         "the calls to find it"),
     ("no permission_classes and no DRF default resolvable", "could not tell whether login is required"),
+    ("the REST_FRAMEWORK settings are built at runtime", "the DRF settings are built at runtime, so the default "
+                                                         "login rule could not be read"),
     ("dest partially resolved", "part of the address is built at runtime"),
     ("dest unresolved", "lenscheck could not work out the address"),
     ("host in settings", "the address comes from settings, not from the code"),
@@ -444,15 +449,16 @@ def _dest_line(dest, changes, blob):
     return line + (f" · reached by {_routes_text(reach)}" if reach else "")
 
 
-def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
-    """A short triage note for the PR: verdict, at most five things to check, what else changed,
-    and a link to the full report (or the report folded below when there is no link)."""
+_ORDER = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+
+
+def comment_items(changes, meta, changed_lines=None, blob=None):
+    """What the PR comment lists, sorted (broken rules first, then worst first): `(items, alerts)`.
+    The dashboard's Impact report ranks from the same list, so the two never disagree."""
     findings = meta.get("findings") or []
     contradictions = meta.get("contradictions") or []
     guards = meta.get("guards") or []
-    title = meta.get("title") or ""
-    shortstat = meta.get("shortstat") or ""
-    order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
+    order = _ORDER
     alerts = [f for f in findings if f.get("kind") in ("NEW VIOLATION", "WEAKENING")]
     items = []
 
@@ -506,16 +512,20 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         if c.get("kind") != "CHANGED":
             continue
         sub = tuple(c.get("sub") or [c.get("why", "")])
-        changed_groups.setdefault((sub, _anchor(c)), []).append(c)
-    for (sub, anchor), group in changed_groups.items():
+        # one item per main finding (the first `sub` line) and where it happens: an endpoint's other new facts (a
+        # form's reads) are in the report, and would otherwise split one cause into many items
+        changed_groups.setdefault((c.get("sev"), sub[0], _anchor(c, sub[0])), []).append(c)
+    for (_, _, anchor), group in changed_groups.items():
         first = group[0]
+        sub = tuple(first.get("sub") or [first.get("why", "")])
         why = first.get("why", "")
         lines = [_human(p) for s in sub for p in _plain_sub(s)]
         label = lines[0]
         if len(group) > 1:
             label += f" on {len(group)} endpoints"
         check = (first.get("sev") in (CRIT, HIGH)
-                 or re.search(r"\b(write|external|pii|auth|async)\b", why.lower()) is not None)
+                 or re.search(r"\b(write|external|pii|auth|async)\b", why.lower()) is not None) \
+            and not all(s.startswith("no longer seen") for s in sub)        # what vanished is listed, not a check
         routes = []
         for c in group:
             ep = c.get("ep")
@@ -551,31 +561,64 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     # broken team rules and intent mismatches lead, then the worst changes
     items.sort(key=lambda i: (0 if i["check"] else 1, 0 if i.get("rule") else 1, order.get(i["sev"], 9),
                               -len(i["routes"])))
+    return items, alerts
+
+
+def verdict(items, alerts):
+    """The one-glance answer: `{"sev", "headline", "counts"}`, counts per severity of the items to check.
+    One rule for the PR comment and the dashboard: a broken team rule is 🔴, else the worst item to check."""
     check_items = [i for i in items if i["check"]]
     other_items = [i for i in items if not i["check"]]
-
+    counts = {}
+    for i in check_items:
+        counts[i["sev"]] = counts.get(i["sev"], 0) + 1
     if alerts:
         n = len(alerts)
-        headline = f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
+        sev, headline = CRIT, f"🔴 Breaks {n} team rule" + ("s" if n != 1 else "")
         if n == 1:
             headline += f": {_md(enforce_mod.plain_rule(alerts[0])[0])}"
     elif check_items:
         n = len(check_items)
-        worst = min((i["sev"] for i in check_items), key=lambda s: order.get(s, 9))
-        headline = f"{worst} {n} thing" + ("s" if n != 1 else "") + " to check"
-        if worst != CRIT:
+        sev = min((i["sev"] for i in check_items), key=lambda s: _ORDER.get(s, 9))
+        headline = f"{sev} {n} thing" + ("s" if n != 1 else "") + " to check"
+        if sev != CRIT:
             headline += " · no security findings"
     elif other_items:
         n = len(other_items)
-        headline = f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
+        sev, headline = LOW, f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
     else:
-        headline = "🟢 No behavior change"
+        sev, headline = LOW, "🟢 No behavior change"
+    return {"sev": sev, "headline": headline, "counts": counts}
+
+
+def _unread_line(files):
+    """Changed files the review could not parse: say so, never let them read as unchanged."""
+    py = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    shown = ", ".join(f"`{_md(f)}`" for f in files[:5]) + (f" +{len(files) - 5} more" if len(files) > 5 else "")
+    return (f"⚠️ **Not read:** {_plural(len(files), 'changed file')} could not be parsed by Python {py} (a syntax "
+            f"error, or syntax newer than this Python), so {'its' if len(files) == 1 else 'their'} changes are not "
+            f"reviewed: {shown}")
+
+
+def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
+    """A short triage note for the PR: verdict, at most five things to check, what else changed,
+    and a link to the full report (or the report folded below when there is no link)."""
+    findings = meta.get("findings") or []
+    title = meta.get("title") or ""
+    shortstat = meta.get("shortstat") or ""
+    items, alerts = comment_items(changes, meta, changed_lines, blob)
+    check_items = [i for i in items if i["check"]]
+    other_items = [i for i in items if not i["check"]]
+    headline = verdict(items, alerts)["headline"]
 
     L = [f"### Lenscheck · {headline}"]
     subline = " · ".join(p for p in [_md(title), _md(shortstat.strip())] if p)
     if subline:
         L.append(subline)
     L.append("")
+    unread = meta.get("unread") or []
+    if unread:
+        L += [_unread_line(unread), ""]
 
     if check_items:
         L.append("**Check these**")
@@ -617,7 +660,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     if findings and not alerts:
         held = sum(1 for f in findings if f.get("kind") == "HELD")
         categories.append("team rules" + (f" ({held} held)" if held else ""))
-    if categories:
+    if categories and not unread:                   # a file it could not read may hold any of them
         L.append("**Nothing new on:** " + " · ".join(categories))
         L.append("")
 
@@ -667,6 +710,8 @@ def _body(changes, meta):
     L = []
     if meta.get("summary"):
         L.append(f"> **{meta['summary']}**\n")
+    if meta.get("unread"):
+        L.append(_unread_line(meta["unread"]) + "\n")
     guards = meta.get("guards") or []
     if guards:
         L.append("## ⚠ Guard changes")

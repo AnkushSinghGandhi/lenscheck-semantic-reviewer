@@ -136,29 +136,16 @@ def test_crossrepo_changed_adds_an_impact_block(tmp_path):
     assert data["repo_meta"]["svcA"]["commit"] and data["repo_meta"]["svcA"]["dirty"] is True
 
 
-def test_serve_crossrepo_returns_the_graph_and_the_impact(tmp_path):
-    import threading
-    from http.client import HTTPConnection
-    from http.server import ThreadingHTTPServer
-    from urllib.parse import quote
-    from lenscheck.server import serve
+def test_the_impact_trail_walks_edges_of_the_graph(tmp_path):
     a, b = _two_services(tmp_path)
     _write(a, "app/tasks.py", "from celery import shared_task\nfrom .models import Order\n"
                               "@shared_task\ndef sync_orders():\n    Order.objects.create(status='x')\n")
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(
-        {"repo": "", "invariants": "", "token": "", "allowed": [], "base_path": "", "preload": {},
-         "demos": {}, "demo_dir": ""}))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        c = HTTPConnection(*httpd.server_address, timeout=60)
-        c.request("GET", f"/api/crossrepo?repos={quote(f'{a},{b}')}&changed={quote(str(a))}")
-        d = json.loads(c.getresponse().read())
-    finally:
-        httpd.shutdown()
-    assert sorted(e["kind"] for e in d["graph"]["edges"]) == ["reads", "writes"]
-    imp = d["impact"]
-    assert [x["repo"] for x in imp["affected"]] == ["svcB"] and imp["changed_files"] == ["app/tasks.py"]
-    edges = {(e["src"], e["kind"], e["dst"]) for e in d["graph"]["edges"]}
+    data = crossrepo.build([str(a), str(b)])
+    graph = xrepo_graph.build(data)
+    imp, _, files = crossrepo.change_impact(data, str(a), None)
+    assert sorted(e["kind"] for e in graph["edges"]) == ["reads", "writes"]
+    assert [x["repo"] for x in imp["affected"]] == ["svcB"] and sorted(files) == ["app/tasks.py"]
+    edges = {(e["src"], e["kind"], e["dst"]) for e in graph["edges"]}
     assert imp["affected"][0]["trail"] and all(tuple(t) in edges for t in imp["affected"][0]["trail"])
 
 
