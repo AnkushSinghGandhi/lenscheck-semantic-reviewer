@@ -151,6 +151,7 @@ class RepoIndex:
         self.named_managers: dict[str, set] = {}   # Model -> other names it assigns a manager to (`active = X()`)
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
         self.far_imports: dict[str, dict] = {}     # file -> {alias: module file} found by dotted suffix (extended walk)
+        self.uses_es = False                       # some file imports an Elasticsearch / OpenSearch client library
         self.py_names: set = set()                 # every directory and module name in the repo
         self._mod_parts: dict = {}                 # last name -> [dotted parts of a repo module or package]
         self._pkg_dirs: set = set()                # dotted parts of every package (a dir with __init__.py)
@@ -231,6 +232,9 @@ class RepoIndex:
                 if sig:
                     self.signal_connects.append(sig)
                     continue
+                if isinstance(node, ast.Import) and any(x.name.split(".")[0] in _ES_LIBS for x in node.names) or \
+                        isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _ES_LIBS:
+                    self.uses_es = True
                 if not isinstance(node, ast.ImportFrom):
                     continue
                 for a in node.names:
@@ -262,7 +266,7 @@ class RepoIndex:
                 self.from_imports[path] = from_imps
         self.global_consts = {n: v for n, v in seen.items() if n not in ambiguous}
         self.perm_consts = {n: v for n, v in pseen.items() if n not in pamb}
-        # `from college_predictor.helpers import sa_cache` when the code lives under cnext_backend/apps/: the one
+        # `from shop.helpers import cache` when the code lives under backend/apps/: the one
         # repo module whose path ends with that dotted name. shortcut: suffix match, not sys.path; ambiguous → none
         for path, local, want in pending:
             hits = [p for parts, p in by_stem.get(want[-1], ()) if parts[-len(want):] == want]
@@ -472,7 +476,7 @@ class RepoIndex:
 
     def is_repo_module(self, module: str) -> bool:
         """Is the dotted `module` this repo's, not a library's? A dotted name must match a repo module or package by
-        all of its path (`college_predictor.helpers` ↔ …/college_predictor/helpers.py). A bare top name (`requests`)
+        all of its path (`shop.helpers` ↔ …/shop/helpers.py). A bare top name (`requests`)
         must be importable at the top: a module or package outside any package, or the top of a dotted import that
         matched. sentry's `slack/requests/` package does not make `requests` a repo module."""
         memo = self.__dict__.setdefault("_repo_mod_memo", {})
@@ -946,6 +950,23 @@ class FactCollector(ast.NodeVisitor):
         m = _anno_model(prop.returns) if prop is not None else None
         return m if m and _is_model(self.index, m) else None
 
+    def _es_call(self, node, f):
+        """The index (or scroll id) of an Elasticsearch / OpenSearch API call recognised by its shape, else None:
+        `.search(index=…)`, `.count(index=…)`, `.scroll(scroll_id=…)`, `.indices.create(index=…)`, `.get(index=…, id=…)`,
+        `.index(index=…, document=…)`. Only in a repo that imports an ES library, never on an ORM chain (a model may
+        have a field named `index`)."""
+        if self.index is None or not self.index.uses_es or _orm_model_method(f, dotted=True)[0] \
+                or self._named_manager(f)[0]:
+            return None
+        kws = {k.arg for k in node.keywords if k.arg}
+        on_indices = isinstance(f.value, ast.Attribute) and f.value.attr == "indices"
+        if not (f.attr in _ES_QUERY and "index" in kws or f.attr in _ES_SCROLL and "scroll_id" in kws
+                or f.attr in _ES_DOC and {"index", "id"} <= kws or on_indices and "index" in kws
+                or f.attr == "index" and "index" in kws and kws & {"document", "body"}):
+            return None
+        v = next(k.value for k in node.keywords if k.arg in ("index", "scroll_id"))
+        return _const_str(v) or ("{" + _dotted(v) + "}" if isinstance(v, (ast.Name, ast.Attribute)) else "?")
+
     def _self_service(self, expr):
         """The repo class behind `self.<attr>` when the class builds it as a service object, else None."""
         if not (isinstance(expr.value, ast.Name) and expr.value.id in ("self", "cls") and self.self_type
@@ -1272,6 +1293,7 @@ class FactCollector(ast.NodeVisitor):
         # libraries exist to talk to external services, and the root is already gated to EXTERNAL_ROOTS
         # (so `Order.objects.create` — root `Order`, not a lib — never matches). `request`-family verbs
         # still lead the label when present, for readability.
+        n_ext = len(self.external)
         if isinstance(f, ast.Attribute):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
@@ -1287,9 +1309,16 @@ class FactCollector(ast.NodeVisitor):
                     c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+            es = self._es_call(node, f) if len(self.external) == n_ext else None
+            if es is not None:
+                self.external.append((f"elasticsearch.{f.attr}", es, fl, ln))
         elif isinstance(f, ast.Name):
             if f.id in _MAIL_FUNCS and (self.index is None or self.index.find_func(f.id)[0] is None):
                 self.external.append((f"mail.{f.id}", "email", fl, ln))
+            elif f.id[:1].islower() and self.index is not None and any(      # `bulk(es, actions)` from elasticsearch.helpers
+                    m.split(".")[0] in _ES_LIBS for (m, _o, _l) in self.index.from_imports.get(
+                        os.path.join(self.index.root, self.file), {}).get(f.id, ())):
+                self.external.append((f"elasticsearch.{f.id}", "?", fl, ln))
             elif f.id == "urlopen" and self.index is not None and any(
                     m.startswith("urllib") for (m, _o, _l) in self.index.from_imports.get(
                         os.path.join(self.index.root, self.file), {}).get("urlopen", ())):
@@ -1349,7 +1378,7 @@ class FactCollector(ast.NodeVisitor):
             self.typed_calls.append((target, f.attr))
             self._note_args(f"{target}.{f.attr}", node)
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
-            # `self.dao.question_list()` where `__init__` set `self.dao = QuestionDao()`: only the extended walk
+            # `self.dao.list_orders()` where `__init__` set `self.dao = OrderDao()`: only the extended walk
             # follows it, so the older walk's budget is spent exactly as before
             if _EXT:
                 target = self._self_service(f.value)
@@ -2320,6 +2349,12 @@ _HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"},
                       "urllib3": {"PoolManager", "HTTPConnectionPool", "HTTPSConnectionPool"},
                       "urllib3.poolmanager": {"PoolManager"},
                       "urllib3.connectionpool": {"HTTPConnectionPool", "HTTPSConnectionPool"}}
+# Elasticsearch / OpenSearch calls, recognised by their shape: the clients hide behind cached factories
+# (`get_es_client()`, `Registry.get_client()`) that no type flows out of
+_ES_LIBS = {"elasticsearch", "elasticsearch7", "elasticsearch8", "elasticsearch_dsl", "opensearchpy", "opensearch_dsl"}
+_ES_QUERY = {"search", "count", "msearch", "delete_by_query", "update_by_query", "search_template", "field_caps"}
+_ES_SCROLL = {"scroll", "clear_scroll"}
+_ES_DOC = {"get", "update", "delete", "exists", "create", "termvectors", "explain"}
 # what a repo-built client sends with; anything else on it (merge_environment_settings, mount) is local work
 _HTTP_VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "request", "send", "urlopen", "stream"}
 
@@ -2842,8 +2877,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
         found = (found or []) + hits
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
-    # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (c360's
-    # APIAuthentication), and one we could not read stays unknown rather than falling to the default.
+    # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (an
+    # `APIAuthentication` that raises), and one we could not read stays unknown rather than falling to the default.
     only_authn = found is not None and not authn_gate and all(
         f.startswith("authentication_classes") and "unresolved" not in f for f in found)
     if (found is not None and not only_authn) or index is None:
@@ -3017,8 +3052,8 @@ def _repo_defs(index, cls_name, mname, near="", _stack=()):
 
 
 def _self_attr_types(index, cls_name, near=""):
-    """{attr: repo class} of the service objects a class keeps on `self`: `self.dao = QuestionDao()` or
-    `self.svc = SERVICE` (a module-level instance) in `__init__`, or a class-level `dao = QuestionDao()`. Repo
+    """{attr: repo class} of the service objects a class keeps on `self`: `self.dao = OrderDao()` or
+    `self.svc = SERVICE` (a module-level instance) in `__init__`, or a class-level `dao = OrderDao()`. Repo
     bases first, nearest wins. Models are left out: calls on them are ORM facts, not services.
     shortcut: classes are found by name (nearest file), like every other class lookup here."""
     memo = index.__dict__.setdefault("_self_attr_memo", {})
