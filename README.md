@@ -11,7 +11,7 @@
   <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/pypi/v/lenscheck-semantic-reviewer?color=7c6cf0" alt="PyPI version"></a>
   <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/badge/python-3.9%2B-3776ab" alt="Python 3.9+"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml"><img src="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Elastic%202.0-blue" alt="License: Elastic 2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">
@@ -522,5 +522,5 @@ tests/                  one folder per package (engine/, review/, rules/, repo/,
 
 ## License
 
-[Elastic License 2.0](LICENSE) — free to use, self-host internally, and modify. You may **not** resell it
-or offer it as a hosted service. There is no paid tier.
+[Apache License 2.0](LICENSE): open source. Use it, change it, self-host it, ship it inside your own product
+or service; keep the license and the [NOTICE](NOTICE). There is no paid tier.

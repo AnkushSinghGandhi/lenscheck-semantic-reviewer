@@ -34,7 +34,7 @@
   "installUrl": "https://pypi.org/project/lenscheck-semantic-reviewer/",
   "softwareVersion": "3.6.0",
   "codeRepository": "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer",
-  "license": "https://spdx.org/licenses/Elastic-2.0.html",
+  "license": "https://spdx.org/licenses/Apache-2.0.html",
   "author": { "@type": "Person", "name": "Ankush Singh Gandhi", "url": "https://warriorwhocodes.com" },
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
@@ -175,7 +175,7 @@
   .sonar .codeblock pre{font-size:12.5px;padding:14px 16px}
   @media(max-width:860px){.sonar{grid-template-columns:1fr}}
 
-  /* ---- free · source-available · stays in your infra ---- */
+  /* ---- free · open source · stays in your infra ---- */
   .promise{display:grid;grid-template-columns:repeat(3,1fr);margin-top:38px;background:var(--well-bg);border:1px solid var(--well-edge);
     box-shadow:var(--well-depth);border-radius:var(--radius);color:var(--well-ink)}
   .promise > div{padding:28px 28px 26px;border-right:1px solid var(--well-line)}
@@ -544,13 +544,13 @@
   </div>
 </div></section>
 
-<!-- ============ FREE · SOURCE-AVAILABLE · YOUR INFRA ============ -->
+<!-- ============ FREE · OPEN SOURCE · YOUR INFRA ============ -->
 <section id="yours"><div class="wrap">
   <div class="eyebrow">Free and private</div>
   <h2>Free. Source on GitHub. Your code never leaves your infra.</h2>
   <div class="promise">
     <div><div class="k">$0</div><h3>Free, every feature</h3><p>No account, no API key, no paid tier, no seat limit. Reviews, rules, the dashboard and the PR bot — <b>all of it</b>, for every repo.</p></div>
-    <div><div class="k">100%</div><h3>Every line is public</h3><p>Read the code before you run it, self-host it, change it. Source-available under the <b>Elastic License 2.0</b> — the one thing you can't do is resell it as a hosted service.</p></div>
+    <div><div class="k">100%</div><h3>Every line is public</h3><p>Read the code before you run it, self-host it, change it, ship it. Open source under the <b>Apache License 2.0</b>.</p></div>
     <div><div class="k">0 bytes</div><h3>Nothing leaves your infra</h3><p>It runs on your laptop or your own CI runner. <b>No Lenscheck server and no LLM provider</b> ever sees your code — there's nothing to upload it to.</p></div>
   </div>
   <p class="fine">The only network calls: the GitHub API for PR data, when you review a PR · PyPI for the names of bumped packages (<code>LENSCHECK_SCAN_DEPS=0</code> turns that off). The one AI feature, <code>lenscheck flow --explain</code>, is opt-in.</p>
@@ -705,7 +705,7 @@
     <details><summary>Does it run my code?</summary><p>Never. It reads clean git snapshots in a temp folder and never executes anything or touches your working tree. Safe to point at any branch.</p></details>
     <details><summary>Do I need GitHub Advanced Security?</summary><p>No. Comments, labels, gating, the dashboard and the org digest all work without it. GHAS only powers the optional SARIF upload to the Security tab — set <code>upload_sarif: 'false'</code> on private repos without it.</p></details>
     <details><summary>What doesn't it see?</summary><p>Logic inside a function (off-by-one, wrong conditions — tests catch those), very dynamic Python (shown as ⚠ or ?), data after it leaves the process, and field-level flow inside objects (marked as potential, never proven).</p></details>
-    <details><summary>Is it free? Is it open source?</summary><p>Free: yes — no account, no API key, no paid tier, every feature. The code is public on GitHub under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a>: read, use, self-host and modify all of it. That makes it <b>source-available</b> rather than OSI open source — the one thing you can't do is resell it or offer it as a hosted service.</p></details>
+    <details><summary>Is it free? Is it open source?</summary><p>Free: yes — no account, no API key, no paid tier, every feature. And open source: the code is on GitHub under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>, an OSI-approved license. Read, use, self-host, modify and redistribute all of it.</p></details>
   </div>
 
   <div class="cta-band">
@@ -753,7 +753,7 @@
     </div>
   </div>
   <div class="f-bottom">
-    <span>© 2026 Ankush Singh Gandhi · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Elastic License 2.0</a></span>
+    <span>© 2026 Ankush Singh Gandhi · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a></span>
     <span>v3.6 · always know what your backend does</span>
   </div>
 </div></footer>

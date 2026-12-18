@@ -953,5 +953,5 @@ promise, two moments: **the reviewer catches it in the PR; the contract stops it
 
 ---
 
-*Lenscheck is source-available (Elastic-2.0). Built by [Ankush Singh Gandhi](https://warriorwhocodes.com). Questions,
+*Lenscheck is open source (Apache-2.0). Built by [Ankush Singh Gandhi](https://warriorwhocodes.com). Questions,
 stars, and sponsorships welcome on [GitHub](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer).*

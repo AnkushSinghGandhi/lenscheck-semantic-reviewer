@@ -128,4 +128,4 @@ for private repos. Every rule is explained in
 
 ## License
 
-Elastic License 2.0 — free to use, self-host, and modify; not to resell or offer as a hosted service.
+Apache License 2.0: open source. Use, change, self-host and redistribute it; keep the license and NOTICE.
