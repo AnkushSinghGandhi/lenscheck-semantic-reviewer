@@ -8,20 +8,21 @@ version = "4.2.2"
 description = "Semantic PR Reviewer for Python Web Applications"
 readme = "PYPI_README.md"
 requires-python = ">=3.9"
-license = { text = "Elastic-2.0" }
+license = { text = "Apache-2.0" }
 authors = [
     { name = "Ankush Singh Gandhi" }
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
-    "License :: Other/Proprietary License",
+    "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
 Repository = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
+Funding = "https://github.com/sponsors/AnkushSinghGandhi"
 
 [project.scripts]
 lenscheck = "lenscheck.cli:main"
