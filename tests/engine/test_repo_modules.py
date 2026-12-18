@@ -1,6 +1,6 @@
 """A library import stays the library's when the repo has a same-named package (sentry has slack/requests/ and a
 django/ dir): `from django.shortcuts import redirect` is Django's, not the repo's `redirect` view. A repo package
-imported by its dotted name from below a source folder (cnext's `college_predictor.…` under backend/apps/, which has
+imported by its dotted name from below a source folder (`shop.…` under backend/apps/, which has
 an __init__.py) stays the repo's."""
 from lenscheck.engine import analyze_repo
 
@@ -21,7 +21,7 @@ def test_library_names_shadowed_by_repo_packages(tmp_path):
     _write(r, "app/pages.py", "from django.shortcuts import redirect\n"
            "def home(request):\n    return redirect('/start/')\n")
     _write(r, "backend/__init__.py")
-    _write(r, "backend/apps/__init__.py")                        # cnext: apps/ is a package and on sys.path
+    _write(r, "backend/apps/__init__.py")                        # apps/ is a package and on sys.path
     _write(r, "backend/apps/shop/__init__.py")
     _write(r, "backend/apps/shop/helpers/__init__.py")
     _write(r, "backend/apps/shop/helpers/cachex.py", "from app.models import Audit\n"

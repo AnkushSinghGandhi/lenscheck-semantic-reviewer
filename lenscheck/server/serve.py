@@ -1005,8 +1005,13 @@ def main(argv=None, app="full"):
         print(f"  preloading: {preload}")
     if cfg["token"]:
         print("  access:       token required (?token=…)")
-    elif args.host == "0.0.0.0":
-        print("  note: bound on 0.0.0.0 with no LENSCHECK_TOKEN — fine locally, set a token if exposed.")
+    elif args.host not in LOOPBACK:            # reachable from the network with no token: say who lets people in
+        if cfg["demo_only"]:
+            print("  access:       public demo: the examples only, no repo is read")
+        elif cfg["trust_proxy"]:
+            print("  access:       login by your SSO proxy (LENSCHECK_TRUST_PROXY)")
+        else:
+            print("  WARNING: --insecure: anyone who can reach this port can use it and read your repos")
     if cfg["allowed"]:
         print(f"  allowlist:    {cfg['allowed']}")
     if cfg["pii_groups"]:

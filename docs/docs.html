@@ -292,7 +292,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           fail_on: crit          # violation | crit | none
@@ -410,7 +410,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with: { github_token: "${{ secrets.GITHUB_TOKEN }}", fail_on: crit }
 
   # 2) the contract — hard gate on structural change (+ feeds the reviewer)

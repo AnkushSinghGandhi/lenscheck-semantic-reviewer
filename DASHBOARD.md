@@ -141,7 +141,7 @@ lenscheck policy check --policy file:lenscheck-policy.json --repo acme/orders --
 ```
 
 ```yaml
-- uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
+- uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
   with:
     fail_on: violation                                   # used only if the rules can't be read
     policy: github:acme/lenscheck-config/lenscheck-policy.json@main

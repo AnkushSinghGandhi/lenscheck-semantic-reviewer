@@ -128,7 +128,7 @@ def _cmd(name, body):
 
 
 def test_service_object_from_a_param_default_and_a_function_alias_is_followed(tmp_path):
-    # c360's delivery: `handler = a if s else b; handler(log)` → run_delivery(log) whose `sink` defaults to a
+    # a real delivery worker: `handler = a if s else b; handler(log)` → run_delivery(log) whose `sink` defaults to a
     # module singleton → sink.finish() writes. Both hops used to drop the write silently.
     eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
         "from .engine import run_delivery, run_unknown\n"
@@ -152,7 +152,7 @@ def test_a_keyword_argument_at_the_call_site_beats_the_param_default(tmp_path):
 
 
 def test_an_unknown_argument_is_not_guessed_when_another_class_fits(tmp_path):
-    # c360: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)`. The sink may be LeadSink or
+    # a real delivery worker: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)`. The sink may be LeadSink or
     # OtherSink (both have finish()), so following the default would be a guess: say so instead. A caller that
     # omits `sink` really gets the default.
     files = {"app/engine.py": ENGINE2, "app/dispatch.py":

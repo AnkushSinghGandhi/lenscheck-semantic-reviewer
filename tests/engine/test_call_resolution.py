@@ -43,7 +43,7 @@ def test_builtins_and_overload_stubs(tmp_path):
 
 
 def test_a_module_imported_by_its_dotted_name_under_a_source_dir(tmp_path):
-    # the cnext layout: code under backend/apps/, imported as `shop.helpers` (apps/ is on sys.path, not the repo root)
+    # a common Django layout: code under backend/apps/, imported as `shop.helpers` (apps/ is on sys.path, not the root)
     r = tmp_path / "svc"
     _write(r, "backend/apps/shop/models.py", "from django.db import models\nclass Audit(models.Model): pass\n")
     _write(r, "backend/apps/shop/helpers/cachex.py", "from shop.models import Audit\n"
