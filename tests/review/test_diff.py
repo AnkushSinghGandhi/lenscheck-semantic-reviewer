@@ -270,6 +270,60 @@ def test_new_reads_are_not_listed_as_writes():
     assert "new DB access: Campaign:read, Group:read" in sub, sub
 
 
+def test_blast_graph_order_is_the_same_every_run():
+    # the facts are sets, whose order changes from one process to the next: the graph must not follow it
+    import os
+    import subprocess
+    import sys
+    code = ("import json, sys; sys.path.insert(0, sys.argv[1])\n"
+            "from lenscheck.engine.analyzer import Edge, Endpoint\n"
+            "from lenscheck.review.diff import build_blast_graph, diff\n"
+            "def view(**edges):\n"
+            "    ep = Endpoint(route='reports/', handler='V', file='a/v.py', line=3, methods=['GET'])\n"
+            "    ep.e1_route_handler, ep.e2_auth = Edge('✓', []), Edge('✓', ['IsAuthenticated'])\n"
+            "    for e in ('e3_db_tables', 'e4_external', 'e5_async', 'e6_pii', 'e7_cache'):\n"
+            "        setattr(ep, e, edges.get(e, Edge('✓', [])))\n"
+            "    return ep\n"
+            "head = view(e3_db_tables=Edge('✓', [f'T{i}:read' for i in range(12)]),\n"
+            "            e4_external=Edge('✓', [f'requests.get -> h{i}' for i in range(6)]))\n"
+            "print(json.dumps(build_blast_graph(diff([view()], [head]))))")
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    runs = {subprocess.run([sys.executable, "-c", code, root], env=dict(os.environ, PYTHONHASHSEED=str(seed)),
+                           capture_output=True, text=True, check=True).stdout for seed in (1, 2, 3)}
+    assert len(runs) == 1
+
+
+def test_what_a_pr_removes_is_shown_low_and_in_the_summary():
+    # before, a PR that only removed a write or an outside call read as "no changes"
+    from lenscheck.engine.analyzer import Edge
+    from lenscheck.review.diff import LOW
+    base = _view(e3_db_tables=Edge("✓", ["ReportLog:write", "Campaign:read"]),
+                 e4_external=Edge("✓", ["requests.post -> hooks.example"]))
+    ch = diff([base], [_view(e3_db_tables=Edge("✓", ["Campaign:read"]))])
+    assert [c["sev"] for c in ch] == [LOW] and ch[0]["sub"] == [
+        "no longer seen writing: ReportLog:write", "no longer seen calling: requests.post -> hooks.example"], ch[0]["sub"]
+    assert intent_summary(ch, []) == (
+        "This PR adds no routing, auth, data or external-call change that lenscheck can see. No longer seen: 1 DB "
+        "write to `ReportLog` and 1 external call to `requests.post -> hooks.example` (removed, or moved where "
+        "lenscheck can't follow).")
+
+
+def test_a_new_write_is_red_only_where_the_endpoint_is_open_or_unmarked():
+    # unknown because the login default could not be read (weblate's `if REQUIRE_LOGIN:`) → verify, not red
+    from lenscheck.engine.analyzer import Edge
+    from lenscheck.review.diff import CRIT, HIGH, MED, endpoint_risk
+    unread = Edge("?", [], note="login only if REQUIRE_LOGIN: settings add LoginRequiredMiddleware under that condition")
+    unmarked = Edge("?", [], note="no permission_classes and no DRF default resolvable")
+    write = dict(e3_db_tables=Edge("✓", ["Order:write"]))
+    sev = lambda auth: diff([_view(e2_auth=auth)], [_view(e2_auth=auth, **write)])[0]["sev"]   # noqa: E731
+    assert (sev(unread), sev(unmarked), sev(Edge("✓", ["AllowAny"])), sev(Edge("✓", ["IsAuthenticated"]))) == \
+        (HIGH, CRIT, CRIT, MED)
+    assert endpoint_risk(_view(e2_auth=unread, **write))[0] == HIGH
+    assert endpoint_risk(_view(e2_auth=unmarked, **write))[0] == CRIT
+    leak = dict(e6_pii=Edge("✓", ["email → requests.post"]))     # PII leaving the app is red whatever the auth
+    assert endpoint_risk(_view(e2_auth=unread, **leak))[0] == CRIT
+
+
 def test_intent_summary_names_every_kind_of_change_the_review_lists():
     # it must never say "no changes" next to listed changes: auth, new reads, tasks and cache count too
     from lenscheck.engine.analyzer import Edge

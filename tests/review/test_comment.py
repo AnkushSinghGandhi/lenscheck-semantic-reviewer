@@ -27,6 +27,17 @@ def _pr631_like():
     return write + read
 
 
+def test_one_cause_with_different_side_facts_is_still_one_item():
+    # each endpoint also gained its own read (a form's queryset): the write is still one thing to check
+    write = [dict(_changed(f"<int:pk>/thing{i}/", ["new DB write: Campaign:write", f"new DB access: Topic{i}:read"],
+                           f"Topic{i}:read @ apps/shop/forms.py:{20 + i}"),
+                  locs=[f"Topic{i}:read @ apps/shop/forms.py:{20 + i}", "Campaign:write @ apps/shop/campaigns/helper.py:191"])
+             for i in range(6)]
+    c = render_comment(write, META, report_url="https://x.test/run/1")
+    assert c.startswith("### Lenscheck · 🟡 1 thing to check"), c[:120]
+    assert "New DB write: Campaign on 6 endpoints" in c and "campaigns/helper.py:191" in c
+
+
 def test_one_cause_on_many_endpoints_is_one_item():
     c = render_comment(_pr631_like(), META, report_url="https://x.test/run/1")
     assert c.startswith("### Lenscheck · 🟡 1 thing to check · no security findings"), c[:120]

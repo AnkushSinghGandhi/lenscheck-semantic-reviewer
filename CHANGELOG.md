@@ -6,6 +6,8 @@
 
 ### Changed — please read before upgrading
 
+- **Lenscheck is open source under the Apache License 2.0** (was the Elastic License 2.0). You may now also offer
+  it as a hosted service or ship it inside your own product; keep the [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - **`lenscheck serve` opens the dashboard** at `http://127.0.0.1:8765/dashboard`: the Impact report, Repo map,
   Flow, Cross-repo, Audit and rule discovery. A repo is a path (or a git URL, cloned once into a cache), an empty
   branch means your working tree with uncommitted changes, and a working copy is never fetched, reset or checked
@@ -24,11 +26,18 @@
 - `/api/config` returns `repo`, `hosted`, `mode` and `demo_only` (plus `dashboard_job` on the team server).
 - **Confirm →** on `lenscheck serve` adds the rule from the saved discovery to the `--invariants` file, written
   in one go; a file that is not valid JSON is left alone.
+- **A PR's verdict tells adding from removing.** What lenscheck no longer sees an endpoint do (a write, an outside
+  call, a PII flow, a task) is listed as a 🟢 low-risk change, not a thing to check, and the summary says "No longer
+  seen: …" (removed, or moved where it can't follow); before, such a PR read as "no changes". A new write on an endpoint whose login default could not be read (login middleware under an `if`,
+  DRF settings built at runtime, an unresolved permission constant) is 🟠 "verify" instead of 🔴; a view with no
+  login check at all stays 🔴.
 - The demo reviews (`demo/*.json`) are re-baked with the current engine, so an example opens with the same verdict
   line as the PR comment.
 
 ### Added
 
+- The dashboard's sidebar says who makes it: lenscheck.dev by Ankush Singh Gandhi, with links to warriorwhocodes.com,
+  the GitHub repo and GitHub Sponsors.
 - **Impact report:** every change opens into its flow graph (before → after), its lines in the diff and where to
   look; filters by severity, kind and text; `&f=<route>` links one change; a ranked blast-radius list; a
   **Files changed** card with a badge per finding; pre-baked examples (`#impact?demo=<id>`); glossary tooltips.
@@ -42,7 +51,24 @@
   `@worker_ready.connect`, …) are entrypoints, with the tasks they enqueue. Django 5.1's
   `LoginRequiredMiddleware`: when settings always add it, a view with no auth marker reads as login and a
   `@login_not_required` one as public; added only under an `if` (`if REQUIRE_LOGIN:`), the view stays unknown and
-  says why.
+  says why. A view wrapped in the URLconf (`path("x/", login_required(view))`) is an endpoint now, and the wrapper
+  counts like a decorator on it (its auth, or `login_not_required`). `sender.add_periodic_task(…, task.s())`
+  enqueues its task. A built Django form runs its `__init__`, so the field querysets and choices it sets are read.
+  SQLAlchemy 2 statements (`sa.select(User).where(…)`, `sa.update(Post)`, inline or in a variable) count once
+  `execute`, `scalars`, `scalar`, `paginate` or `first_or_404` runs them, as do `session.get(Model, pk)` and
+  `session.add(Post())`. A generic view whose `create()`, `update()` or `form_valid()` is your own runs that
+  body: one that neither calls `super()` nor saves (`form.save()`, `serializer.save()`, `perform_create`) no
+  longer reads as writing the view's model (a "validate only" endpoint); a `post()` that only adds to
+  `super().post()` still runs it (when every repo `post()` up the chain calls `super()`; awx's attach/detach
+  `post()` hands it to another repo `post()` that never creates). A bare call goes to the function that runs: `list()`, `set()` or `Exception()`
+  is Python's builtin unless the module defines or imports that name, and a name imported from a library
+  (`from django.shortcuts import redirect`) is the library's: neither follows a same-named function elsewhere in the
+  repo any more. A `typing.overload` stub gives way to the real definition. A module imported by its dotted name
+  from below a source folder (`from college_predictor.helpers import sa_cache`, code under `backend/apps/`) is
+  followed when exactly one repo file ends with that name.
+- **Files a Python can't parse are no longer dropped silently:** `type X = …` aliases (Python 3.12) are blanked so
+  the rest of the file still reads on an older Python, and anything else is listed: a review says which changed files
+  it could not read (and no longer claims "nothing new" for them), and the Repo map names them.
 - [COVERAGE.md](COVERAGE.md#3-open-source-apps-it-is-measured-on) lists the 24 open-source apps Lenscheck's accuracy
   is measured on, with the commit measured.
 
@@ -58,6 +84,12 @@
 - A review's one-line summary counts new reads, background tasks, cache use and auth changes too, so it no
   longer says "no changes to routing, auth, data" next to the changes it lists; the example reviews carry the
   corrected line.
+- **A credential in a URL the code calls is redacted for every query key that ends in a secret word**
+  (`accessKey`, `secretKey`, `refresh_token`, `client_secret`, …): before, only exact names like `key` or `token`
+  were, so such a value could reach a PR comment, a report or the dashboard.
+- The PR comment keeps one finding shared by many endpoints as one item (grouped by its main line and where it
+  happens), even when the endpoints differ in their other facts; a richer analysis no longer inflates "N things to
+  check".
 - A view opened without a repo opens on the one picked in the top bar (or the only one), and the branch field
   names the default branch it reads when left empty.
 - A view that loads late no longer pulls the dashboard back from the page you just opened.

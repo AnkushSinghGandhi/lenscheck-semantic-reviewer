@@ -52,3 +52,21 @@ def test_a_middleware_of_the_same_name_from_elsewhere_is_not_djangos(tmp_path):
     eps = _eps(tmp_path, "MIDDLEWARE = ['myapp.middleware.LoginRequiredMiddleware']\n")
     assert eps["plain/"].e2_auth.status == "?" and "LoginRequiredMiddleware" not in eps["plain/"].e2_auth.note
     assert is_open(eps["public/"])
+
+
+def test_drf_settings_built_at_runtime_leave_drf_views_unread_not_unmarked(tmp_path):
+    eps = _eps(tmp_path, "REST_FRAMEWORK = get_drf_settings(require_login=True)\n")
+    plain = eps["plain/"].e2_auth
+    assert not is_open(eps["api/"])                                   # its own permission_classes still decide
+    assert plain.status == "?" and "REST_FRAMEWORK" not in plain.note   # DRF settings don't govern a plain view
+
+
+def test_a_drf_view_without_permissions_under_runtime_settings_says_why(tmp_path):
+    r = tmp_path / "svc"
+    _write(r, "svc/settings.py", "REST_FRAMEWORK = get_drf_settings(require_login=True)\n")
+    _write(r, "app/views.py", "from rest_framework.views import APIView\nclass Feed(APIView):\n"
+           "    def get(self, request): pass\n")
+    _write(r, "app/urls.py", "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('feed/', views.Feed.as_view())]\n")
+    e = {x.route: x for x in analyze_repo(str(r))}["feed/"].e2_auth
+    assert e.status == "?" and e.note.startswith("the REST_FRAMEWORK settings are built at runtime"), e.note
