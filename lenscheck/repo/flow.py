@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints
+from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints, parse_source
 from lenscheck.engine.trace import trace, first_doc_line
 
 
@@ -103,9 +103,9 @@ def entry_endpoint(repo, cand, index=None):
     if kind == "http":
         if "routes" not in memo:
             memo["routes"] = parse_endpoints(index)
-        for r, h, urls_file in memo["routes"]:
+        for r, h, urls_file, wraps in memo["routes"]:
             if (r, h) == (route, handler):
-                ep = analyze_handler(handler, index, near=urls_file)
+                ep = analyze_handler(handler, index, near=urls_file, url_decos=wraps)
                 ep.route = route
                 return ep, index
         # decorator routes (Flask/FastAPI): the candidate's loc names its file, so parse just that one
@@ -114,7 +114,7 @@ def entry_endpoint(repo, cand, index=None):
         path = os.path.join(index.root, cand.get("loc", "").rsplit(":", 1)[0])
         try:
             with open(path, encoding="utf-8") as f:
-                tree = ast.parse(f.read())
+                tree = parse_source(f.read())
         except (OSError, SyntaxError, ValueError):
             tree = None
         if tree is not None:
@@ -1051,7 +1051,7 @@ def _summarizer(repo):
         if rel not in trees:
             try:
                 with open(os.path.join(repo, rel), encoding="utf-8") as f:
-                    trees[rel] = ast.parse(f.read())
+                    trees[rel] = parse_source(f.read())
             except (OSError, SyntaxError, ValueError):
                 trees[rel] = None
         return trees[rel]

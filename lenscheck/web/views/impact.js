@@ -264,6 +264,10 @@
     const range = R.base && R.head ? R.base + ".." + R.head : "";
     top.append(el("p", { class: "sub" }, [R.title, (R.shortstat || "").trim(), R.title === range ? "" : range]
       .filter(Boolean).join(" · ")));
+    if ((R.unread || []).length)          // changed files this Python could not parse: not reviewed, not "unchanged"
+      top.append(el("div", { class: "callout" }, "Not read: " + R.unread.length + " changed file" +
+        (R.unread.length > 1 ? "s" : "") + " could not be parsed, so " + (R.unread.length > 1 ? "their" : "its") +
+        " changes are not reviewed: ", el("code", null, R.unread.slice(0, 5).join(", "))));
     return top;
   }
 

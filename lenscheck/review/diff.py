@@ -297,6 +297,16 @@ def ops_of(ep):
             "cache": bool(items(ep, "e7_cache"))}
 
 
+_UNREAD_AUTH = ("login only ", "permission_classes set to an unresolved constant",
+                "the REST_FRAMEWORK settings are built at runtime")
+
+
+def _auth_unread(ep):
+    """Auth is unknown because a default exists that could not be read (login middleware under an `if`, DRF settings
+    built at runtime, an unresolved permission constant): a reason to verify, not a sign the endpoint is public."""
+    return ep.e2_auth.status == "?" and (ep.e2_auth.note or "").startswith(_UNREAD_AUTH)
+
+
 def endpoint_risk(ep):
     """Inherent risk of one endpoint, from its facts — the single source of truth shared by the PR
     diff (rating a *new* endpoint) and the whole-repo map (rating *every* endpoint). Returns
@@ -309,14 +319,19 @@ def endpoint_risk(ep):
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
     money = any(k in route for k in ("payment", "order", "recharge", "invoice", "coupon"))
+    unread = _auth_unread(ep)
+    open_ = is_open(ep) and not unread                 # open, or no auth marker at all (a plain Django view is open)
     if not resolved:
         return MED, "new endpoint — handler not resolved in repo (library/external view)"
-    if pii and is_open(ep):
+    if pii and open_:
         return CRIT, "new endpoint exposes a PII path with open/unspecified auth"
-    if is_open(ep) and writes:
+    if open_ and writes:
         return CRIT, "new *unauthenticated* endpoint performs DB writes"
     if pii and ep.e6_pii.status == "✓":              # ✓ = a field traced to an outside call / log / queue
         return CRIT, "new endpoint sends PII off-platform (outside call / log / queue)"
+    if unread and (pii or writes):
+        return HIGH, "new endpoint " + ("reads PII" if pii else "performs DB writes") + \
+            " and its login default could not be read: verify it needs a login"
     if money:
         return HIGH, "new endpoint on a money/payment path"
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
@@ -374,6 +389,11 @@ def task_enqueues(eps):
     return out
 
 
+# "seen", not "does": a fact can vanish because the code moved where the engine can't follow (a new helper)
+_GONE = {"external": "no longer seen calling", "pii": "no longer seen handling PII",
+         "cache": "no longer seen using the cache", "async": "no longer seen enqueuing"}
+
+
 def diff(base_eps, head_eps):
     pairs, added, removed = pair_endpoints(base_eps, head_eps)
     changes = []
@@ -417,8 +437,9 @@ def diff(base_eps, head_eps):
             elif label == "db":
                 writes = sorted(t for t in new if ":write" in t)
                 reads = sorted(new - set(writes))
-                if writes:
-                    sub.append((CRIT if is_open(h) else MED, f"new DB write: {', '.join(writes)}"))
+                if writes:                              # red on an open endpoint, 🟠 when its login default is unread
+                    sev_w = (HIGH if _auth_unread(h) else CRIT) if is_open(h) else MED
+                    sub.append((sev_w, f"new DB write: {', '.join(writes)}"))
                 if reads:
                     sub.append((MED, f"new DB access: {', '.join(reads)}"))
             elif label == "cache":
@@ -427,6 +448,13 @@ def diff(base_eps, head_eps):
                                  f"{', '.join(sorted(new))}"))
             else:
                 sub.append((MED, f"new async dispatch: {', '.join(sorted(new))}"))
+        for edge, label in EDGES:                    # what is no longer seen: shown, never red, never a "check"
+            gone = items(b, edge) - items(h, edge)
+            if label == "db":
+                w = sorted(t for t in gone if ":write" in t)
+                sub += [(LOW, f"no longer seen {v}: {', '.join(x)}") for v, x in (("writing", w), ("reading", sorted(gone - set(w)))) if x]
+            elif gone:
+                sub.append((LOW, f"{_GONE[label]}: {', '.join(sorted(gone))}"))
         if sub:
             sev = min((s for s, _ in sub), key=lambda x: [CRIT, HIGH, MED, LOW].index(x))
             changes.append(dict(sev=sev, kind="CHANGED", route=route, ep=h, base_ep=b,
@@ -476,6 +504,7 @@ def intent_summary(changes, findings):
     new_eps = sum(1 for c in changes if c["kind"] == "NEW ENDPOINT")
     removed = sum(1 for c in changes if c["kind"] == "REMOVED ENDPOINT")
     writes, reads, externals, pii, jobs, cache = set(), set(), set(), set(), set(), set()
+    dropped = {e: set() for e, _ in EDGES}                 # facts a changed endpoint no longer has
     auth_changed = auth_weakened = 0
     for c in changes:
         if c["kind"] not in ("NEW ENDPOINT", "CHANGED"):
@@ -491,6 +520,9 @@ def intent_summary(changes, findings):
         pii |= new("e6_pii")
         jobs |= {t.split("->")[-1].strip() for t in new("e5_async")}
         cache |= new("e7_cache")
+        if base is not None:
+            for e, _ in EDGES:
+                dropped[e] |= items(base, e) - items(ep, e)
         if base is not None and auth_str(base) != auth_str(ep):        # the same test diff() flags
             if not is_open(base) and is_open(ep):
                 auth_weakened += 1
@@ -523,15 +555,28 @@ def intent_summary(changes, findings):
         segments.append("weakens auth on " + _plural(auth_weakened, "endpoint"))
     if auth_changed:
         segments.append("changes auth on " + _plural(auth_changed, "endpoint"))
+    d_writes = {t.split(":")[0] for t in dropped["e3_db_tables"] if ":write" in t}
+    d_reads = {t.split(":")[0] for t in dropped["e3_db_tables"] if ":write" not in t} - d_writes
+    d_jobs = {t.split("->")[-1].strip() for t in dropped["e5_async"]}
+    drops = [p for n, p in (
+        (d_writes, _plural(len(d_writes), "DB write") + " to " + _names(d_writes)),
+        (d_reads, _plural(len(d_reads), "DB read") + " from " + _names(d_reads)),
+        (dropped["e4_external"], _plural(len(dropped["e4_external"]), "external call") + " to " + _names(dropped["e4_external"])),
+        (dropped["e6_pii"], _plural(len(dropped["e6_pii"]), "PII signal")),
+        (d_jobs, _plural(len(d_jobs), "background task") + f" ({_names(d_jobs)})"),
+        (dropped["e7_cache"], _plural(len(dropped["e7_cache"]), "cache operation"))) if n]
     if removed:
         segments.append("removes " + _plural(removed, "endpoint"))
     if violations:
         segments.append("introduces " + _plural(violations, "invariant violation"))
     if weakenings:
         segments.append("weakens " + _plural(weakenings, "invariant"))
+    seen = f" No longer seen: {_english_join(drops)} (removed, or moved where lenscheck can't follow)." if drops else ""
     if not segments:
+        if drops:
+            return "This PR adds no routing, auth, data or external-call change that lenscheck can see." + seen
         return "This PR makes no changes to routing, auth, data, or external calls (internal logic only)."
-    return "This PR " + _english_join(segments) + "."
+    return "This PR " + _english_join(segments) + "." + seen
 
 
 # ---- Intent vs. behavior (feature #4) -------------------------------------------------------
@@ -758,17 +803,17 @@ def build_blast_graph(changes):
         ep, route = c["ep"], c["route"]
         eid = "ep:" + route
         nodes[eid] = {"id": eid, "label": route, "type": "endpoint", "sev": c["sev"], "kind": c["kind"]}
-        for t in items(ep, "e3_db_tables"):
+        for t in sorted(items(ep, "e3_db_tables")):            # sorted: a set's order changes run to run
             name, _, k = t.partition(":")
             rid = resource("table:" + name, name, "table")
             edges.append({"from": eid, "to": rid, "kind": k or "read"})
             users.setdefault(rid, set()).add(route)
-        for x in items(ep, "e4_external"):
+        for x in sorted(items(ep, "e4_external")):
             host = x.split(" -> ", 1)[-1]
             rid = resource("ext:" + host, host, "external")
             edges.append({"from": eid, "to": rid, "kind": "calls"})
             users.setdefault(rid, set()).add(route)
-        for a in items(ep, "e5_async"):
+        for a in sorted(items(ep, "e5_async")):
             tgt = a.split(" -> ", 1)[-1]
             rid = resource("async:" + tgt, tgt, "async")
             edges.append({"from": eid, "to": rid, "kind": "dispatches"})
@@ -804,7 +849,7 @@ def build_review(changes, findings, meta, changed=None):
                 "entry": c.get("entry", "http"), "triggered_by": c.get("triggered_by", []),
                 "investigate": investigate, "unknowns": unknowns(ep), "graph": graph}
     return {"title": meta["title"], "base": meta["base"], "head": meta["head"],
-            "shortstat": meta["shortstat"], "summary": meta.get("summary", ""),
+            "shortstat": meta["shortstat"], "summary": meta.get("summary", ""), "unread": meta.get("unread", []),
             "invariants": findings or [], "contradictions": meta.get("contradictions", []),
             "dependencies": meta.get("dependencies", []), "egress": meta.get("egress", []),
             "blast_graph": build_blast_graph(changes),
@@ -1176,6 +1221,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         export(repo, b, tb)
         export(repo, h, th)
         base_index, head_index = RepoIndex(tb), RepoIndex(th)
+        unread = sorted(set(head_index.skipped) & set(changed))      # changed files this Python can't parse
         base_eps = analyze_repo(tb, index=base_index)
         head_eps = analyze_repo(th, index=head_index)
         guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
@@ -1213,7 +1259,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
-                findings=findings, guards=guard_findings,
+                findings=findings, guards=guard_findings, unread=unread,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),

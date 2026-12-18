@@ -111,6 +111,9 @@
     b.append(el("p", { class: "note" }, el("b", null, String(D.total)), " entrypoints", kinds ? " (" + kinds + ")" : "",
       " · ", el("b", null, String(D.apps.length)), " apps", D.ref ? " · on " + D.ref : "",
       shown !== D.total ? " · showing " + shown : "", " · worst first"));
+    if ((D.unread || []).length)          // files this Python could not parse: their endpoints are missing here
+      b.append(el("div", { class: "callout" }, D.unread.length + " file" + (D.unread.length > 1 ? "s" : "") +
+        " could not be parsed, so their endpoints are not on this map: ", el("code", null, D.unread.slice(0, 5).join(", "))));
     // posture: one glance at the repo's exposure, from every endpoint; click one to filter by it
     const posture = [["🔴", "critical", all.filter(e => e.sev === "🔴").length, true],
                      ["🟠", "high", all.filter(e => e.sev === "🟠").length, true],

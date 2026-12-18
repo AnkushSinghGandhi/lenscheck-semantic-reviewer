@@ -42,7 +42,7 @@ def discover(index):
     out = []
     for path in index._iter_py():
         try:
-            tree = ast.parse(open(path, encoding="utf-8").read())
+            tree = A.parse_source(open(path, encoding="utf-8").read())
         except Exception:
             continue
         prefixes = _prefix_map(tree)
@@ -129,7 +129,7 @@ def _router_auth(index):
             src = open(path, encoding="utf-8").read()
             if "include_router(" not in src and "APIRouter(" not in src:
                 continue
-            tree = ast.parse(src)
+            tree = A.parse_source(src)
         except Exception:
             continue
         for n in ast.walk(tree):
@@ -209,7 +209,7 @@ def _resource_endpoints(index):
             src = open(path, encoding="utf-8").read()
             if "add_resource(" not in src and "add_org_resource(" not in src:
                 continue
-            tree = ast.parse(src)
+            tree = A.parse_source(src)
         except Exception:
             continue
         consts = index.consts_for(path)
@@ -336,7 +336,7 @@ def _dep_aliases(index):
             if "Annotated" not in src:
                 continue
             try:
-                tree = ast.parse(src)
+                tree = A.parse_source(src)
             except Exception:           # a file newer than this Python parses: fall back to the plain pattern
                 for a, d in re.findall(r"^(\w+)\s*=\s*Annotated\[[^\n]*?Depends\((\w+)", src, re.M):
                     m.setdefault(a, d)

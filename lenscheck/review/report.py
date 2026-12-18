@@ -1,8 +1,9 @@
 """The human-readable outputs of `lenscheck review`: the Markdown full report and the short PR comment.
 Pure rendering over the change records `diff.py` builds — no git, no analysis."""
 import re
+import sys
 
-from lenscheck.review.diff import CRIT, HIGH, MED, LOW, _dedupe, _kind, _plural, egress_payload, is_open, items
+from lenscheck.review.diff import CRIT, HIGH, MED, LOW, _dedupe, _kind, _plural, egress_payload, is_open, items, norm
 from lenscheck.rules import enforce as enforce_mod
 from lenscheck.rules.invariants import ext_dests
 
@@ -84,10 +85,12 @@ def _short(s, n=100):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def _anchor(c):
-    """The one file:line a reviewer should open for a change — its first fact, else the handler."""
-    for loc in (c.get("locs") or []):
-        _, _, where = loc.partition(" @ ")
+def _anchor(c, main=""):
+    """The one file:line a reviewer should open for a change: where its main finding happens (a fact named in `main`,
+    its first `sub` line), else its first fact, else the handler."""
+    facts = set(main.split(": ", 1)[1].split(", ")) if ": " in main else set()
+    for fact, _, where in sorted((loc.partition(" @ ") for loc in (c.get("locs") or [])),
+                                 key=lambda p: norm(p[0]) not in facts):
         if where:
             return where
     ep = c.get("ep")
@@ -258,6 +261,8 @@ _PLAIN_NOTE = [
     ("write hidden in manager/service", "some of this happens inside a helper or service; lenscheck followed "
                                         "the calls to find it"),
     ("no permission_classes and no DRF default resolvable", "could not tell whether login is required"),
+    ("the REST_FRAMEWORK settings are built at runtime", "the DRF settings are built at runtime, so the default "
+                                                         "login rule could not be read"),
     ("dest partially resolved", "part of the address is built at runtime"),
     ("dest unresolved", "lenscheck could not work out the address"),
     ("host in settings", "the address comes from settings, not from the code"),
@@ -507,16 +512,20 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
         if c.get("kind") != "CHANGED":
             continue
         sub = tuple(c.get("sub") or [c.get("why", "")])
-        changed_groups.setdefault((sub, _anchor(c)), []).append(c)
-    for (sub, anchor), group in changed_groups.items():
+        # one item per main finding (the first `sub` line) and where it happens: an endpoint's other new facts (a
+        # form's reads) are in the report, and would otherwise split one cause into many items
+        changed_groups.setdefault((c.get("sev"), sub[0], _anchor(c, sub[0])), []).append(c)
+    for (_, _, anchor), group in changed_groups.items():
         first = group[0]
+        sub = tuple(first.get("sub") or [first.get("why", "")])
         why = first.get("why", "")
         lines = [_human(p) for s in sub for p in _plain_sub(s)]
         label = lines[0]
         if len(group) > 1:
             label += f" on {len(group)} endpoints"
         check = (first.get("sev") in (CRIT, HIGH)
-                 or re.search(r"\b(write|external|pii|auth|async)\b", why.lower()) is not None)
+                 or re.search(r"\b(write|external|pii|auth|async)\b", why.lower()) is not None) \
+            and not all(s.startswith("no longer seen") for s in sub)        # what vanished is listed, not a check
         routes = []
         for c in group:
             ep = c.get("ep")
@@ -582,6 +591,15 @@ def verdict(items, alerts):
     return {"sev": sev, "headline": headline, "counts": counts}
 
 
+def _unread_line(files):
+    """Changed files the review could not parse: say so, never let them read as unchanged."""
+    py = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    shown = ", ".join(f"`{_md(f)}`" for f in files[:5]) + (f" +{len(files) - 5} more" if len(files) > 5 else "")
+    return (f"⚠️ **Not read:** {_plural(len(files), 'changed file')} could not be parsed by Python {py} (a syntax "
+            f"error, or syntax newer than this Python), so {'its' if len(files) == 1 else 'their'} changes are not "
+            f"reviewed: {shown}")
+
+
 def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
     """A short triage note for the PR: verdict, at most five things to check, what else changed,
     and a link to the full report (or the report folded below when there is no link)."""
@@ -598,6 +616,9 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     if subline:
         L.append(subline)
     L.append("")
+    unread = meta.get("unread") or []
+    if unread:
+        L += [_unread_line(unread), ""]
 
     if check_items:
         L.append("**Check these**")
@@ -639,7 +660,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     if findings and not alerts:
         held = sum(1 for f in findings if f.get("kind") == "HELD")
         categories.append("team rules" + (f" ({held} held)" if held else ""))
-    if categories:
+    if categories and not unread:                   # a file it could not read may hold any of them
         L.append("**Nothing new on:** " + " · ".join(categories))
         L.append("")
 
@@ -689,6 +710,8 @@ def _body(changes, meta):
     L = []
     if meta.get("summary"):
         L.append(f"> **{meta['summary']}**\n")
+    if meta.get("unread"):
+        L.append(_unread_line(meta["unread"]) + "\n")
     guards = meta.get("guards") or []
     if guards:
         L.append("## ⚠ Guard changes")

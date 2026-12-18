@@ -64,6 +64,7 @@ def test_celery_signals_are_entrypoints_with_what_they_enqueue(repo):
     assert warm.kind == sched.kind == "signal"
     assert warm.methods == ["celery:on_after_finalize"] and sched.methods == ["celery:on_after_configure"]
     assert any("process" in x for x in warm.e5_async.items), warm.e5_async.items
+    assert any("process" in x for x in sched.e5_async.items), sched.e5_async.items     # beat runs it every 60s
     kick = eps["signal:kick"]
     assert kick.methods == ["celery:beat_init"] and any("process" in x for x in kick.e5_async.items)
 
@@ -141,4 +142,4 @@ def test_review_flags_a_new_task_and_who_triggers_it(repo):
     ch = next(c for c in diff(base, head) if c["route"] == "task:process")
     assert ch["kind"] == "NEW ENDPOINT" and ch["entry"] == "task" and ch["sev"] != CRIT
     assert "celery task" in ch["why"] and "triggered by" in ch["why"]
-    assert all(f"`{t}`" in ch["why"] for t in ("upload/", "signal:warm_up", "signal:kick")), ch["why"]
+    assert set(ch["triggered_by"]) == {"upload/", "signal:warm_up", "signal:kick", "signal:schedule"}, ch["triggered_by"]

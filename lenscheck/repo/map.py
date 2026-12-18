@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 from lenscheck.rules import invariants as inv_mod
-from lenscheck.engine.analyzer import analyze_repo
+from lenscheck.engine.analyzer import RepoIndex, analyze_repo
 from lenscheck.review.diff import (endpoint_risk, auth_str, items, ops_of, is_open, unknowns, build_graph,
                      task_enqueues, inline_scripts, CRIT, HIGH, MED, LOW)
 from lenscheck.gitutil import ensure_local, export
@@ -145,7 +145,8 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None):
         out.update(repo=repo, ref=ref)
         return out
     apps_index = resolve_apps(local)
-    eps = analyze_repo(local) if eps is None else eps
+    index = RepoIndex(local) if eps is None else None
+    eps = analyze_repo(local, index=index) if eps is None else eps
     enqueues = task_enqueues(eps)       # the blast radius doesn't stop at the async boundary
     buckets = {}
     for ep in eps:
@@ -170,7 +171,8 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None):
     for ep in eps:
         kinds[ep.kind] = kinds.get(ep.kind, 0) + 1
     return {"repo": repo, "total": len(eps), "shown": sum(len(a["endpoints"]) for a in apps),
-            "apps": apps, "seed": seed_corpus(eps), "kinds": kinds}
+            "apps": apps, "seed": seed_corpus(eps), "kinds": kinds,
+            "unread": index.skipped if index is not None else []}    # files this Python could not parse
 
 
 def _counts_str(c):
