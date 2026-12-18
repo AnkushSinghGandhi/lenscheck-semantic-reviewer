@@ -1298,6 +1298,20 @@ class FactCollector(ast.NodeVisitor):
         if _is_threading_thread(f):
             tgt = _kw(node, "target")
             self.async_.append(("threading.Thread", tgt or "?", fl, ln))
+        # an in-process thread or an on_commit hook runs in this request's process: its body is the handler's work
+        # (a Celery task is not: a worker runs it). Only the extended walk follows it, so the older walk's budget is
+        # spent as before.
+        run = next((k.value for k in node.keywords if k.arg == "target"), None) if _is_threading_thread(f) else (
+            node.args[0] if isinstance(f, (ast.Attribute, ast.Name)) and getattr(f, "attr", getattr(f, "id", "")) ==
+            "on_commit" and node.args else None)
+        if isinstance(run, ast.Name) or (isinstance(run, ast.Attribute) and isinstance(run.value, ast.Name)
+                                          and run.value.id in ("self", "cls")):
+            if not _EXT:
+                _ext_would_fire()
+            elif isinstance(run, ast.Name):
+                self.func_calls.append(run.id)
+            else:
+                self.self_calls.append(run.attr)
         # async: .delay(...) / .apply_async(...)
         if isinstance(f, ast.Attribute) and f.attr in {"delay", "apply_async"}:
             self.async_.append((f"celery.{f.attr}", _root_name(f.value) or "?", fl, ln))
