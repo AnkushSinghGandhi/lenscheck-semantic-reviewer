@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.0.0 (2026-12-18)
 
 **One UI.** `lenscheck serve` now opens the same dashboard as the team server, on the repos of your own machine.
 
@@ -64,9 +64,9 @@
   is Python's builtin unless the module defines or imports that name, and a name imported from a library
   (`from django.shortcuts import redirect`) is the library's: neither follows a same-named function elsewhere in the
   repo any more. A `typing.overload` stub gives way to the real definition. A module imported by its dotted name
-  from below a source folder (`from college_predictor.helpers import sa_cache`, code under `backend/apps/`) is
+  from below a source folder (`from shop.helpers import cache`, code under `backend/apps/`) is
   followed when exactly one repo file ends with that name.
-  A service object a class keeps on `self` (`self.dao = QuestionDao()` in `__init__`, a module-level instance, or
+  A service object a class keeps on `self` (`self.dao = OrderDao()` in `__init__`, a module-level instance, or
   a class-level one) is followed, so `self.dao.question_list()` counts what the DAO reads and writes. A repo class
   that subclasses an HTTP client (`SafeSession(requests.Session)`, a urllib3 pool) is an outside client: building
   one, a function annotated to return one (read where that function is defined), or a parameter annotated with
@@ -78,7 +78,11 @@
   somewhere inside it): `from django.shortcuts import redirect` is Django's, so no repo `redirect` is followed.
   `get_or_create` and `update_or_create` count as a read and a write (they select the row first).
   Work handed to an in-process thread (`threading.Thread(target=send)`) or a `transaction.on_commit(fn)` hook
-  counts for the endpoint, since it runs in the same process; a Celery task still does not.
+  counts for the endpoint, since it runs in the same process; a Celery task still does not. Elasticsearch and
+  OpenSearch calls are outside calls (`.search(index=…)`, `.count(index=…)`, `.indices.create(index=…)`, the
+  `helpers.bulk` / `scan` helpers), found by their shape since the client usually comes from a cached factory.
+- **Open source under the Apache License 2.0** and **Action tag `@v5`**: workflows on `@v4` keep working on 4.x;
+  move to `@v5` for this release.
 - **Files a Python can't parse are no longer dropped silently:** `type X = …` aliases (Python 3.12) are blanked so
   the rest of the file still reads on an older Python, and anything else is listed: a review says which changed files
   it could not read (and no longer claims "nothing new" for them), and the Repo map names them.

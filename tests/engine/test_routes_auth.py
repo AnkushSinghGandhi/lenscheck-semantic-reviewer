@@ -357,7 +357,7 @@ def test_authentication_classes_alone_do_not_make_a_view_login_only(tmp_path):
 
 
 def test_an_authenticator_that_refuses_anonymous_callers_is_a_login_gate(tmp_path):
-    # c360: `authentication_classes = APIAuthentication,` and APIAuthentication raises when there is no user.
+    # a real app: `authentication_classes = APIAuthentication,` and APIAuthentication raises when there is no user.
     # With no DRF default permission that endpoint is login-only, not open. Without the comma it stays unknown.
     eps = _repo(tmp_path, {
         "proj/settings.py": "REST_FRAMEWORK = {}\n",

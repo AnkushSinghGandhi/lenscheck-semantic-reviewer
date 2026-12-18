@@ -1,5 +1,5 @@
 """An in-process thread (`threading.Thread(target=fn)`) and a `transaction.on_commit(fn)` hook run in the request's
-own process, so their body is the handler's work: cnext's LeadSquared push runs `requests.post` in a thread. A
+own process, so their body is the handler's work: a CRM lead push that runs `requests.post` in a thread. A
 Celery `.delay()` is not followed (a worker runs it)."""
 from lenscheck.engine import analyze_repo
 

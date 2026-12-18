@@ -144,7 +144,7 @@ jobs:
   lenscheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           fail_on: none
 ```
@@ -168,7 +168,7 @@ jobs:
 | `policy_token` | `github_token` | token that can read the policy repo |
 | `github_token` | `${{ github.token }}` | for PR data and posting |
 
-`@v4` always points at the latest 4.x release. Pin a full commit SHA if you need fully reproducible builds.
+`@v5` always points at the latest 5.x release. Pin a full commit SHA if you need fully reproducible builds.
 
 </details>
 
@@ -190,7 +190,7 @@ grandfathered; only **new** breaks fail. Then point the workflow at the file:
 ```yaml
     steps:
       - uses: actions/checkout@v4                 # so the Action can read your rules file
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           invariants: .lenscheck/invariants.json
           fail_on: violation                      # block a PR that breaks a confirmed rule
