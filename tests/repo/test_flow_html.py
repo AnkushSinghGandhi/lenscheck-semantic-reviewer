@@ -155,12 +155,14 @@ def test_write_html_inlines_data_and_glossary_without_breaking_script_tags(tmp_p
 
     html = out.read_text(encoding="utf-8")
     assert "LC_GLOSSARY" in html and 'src="glossary.js"' not in html
+    assert "window.LCFlow" in html and 'src="flow.js"' not in html     # the shared renderer, inlined: works offline
     assert "<\\/script>" in html
     assert html.count("</script>") == html.count("<script")
 
     raw = html.split("window.FLOW_DATA = ", 1)[1].split(";</script>", 1)[0]
     data = json.loads(raw)
     assert set(data) >= {"flow", "story", "step_phase", "timeline", "sources"}
+    assert str(tmp_path) not in html                                    # a shared page carries no local path
 
 
 def test_screens_attach_skip_bad_extensions_and_oversized_files(tmp_path, capsys):

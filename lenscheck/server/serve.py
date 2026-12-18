@@ -7,7 +7,7 @@ Local:
 
 Deployed (e.g. Render) it reads these env vars:
     PORT                 port to bind (Render sets this)                     [default 8765]
-    HOST                 interface to bind                                   [default 0.0.0.0]
+    HOST                 interface to bind; another host needs LENSCHECK_TOKEN or an SSO proxy  [default 127.0.0.1]
     LENSCHECK_TOKEN          if set, /api/* requires ?token=... (lock down public deploys)
     LENSCHECK_ALLOWED_REPOS  comma-separated substrings; only matching repos may be reviewed
     LENSCHECK_BASE_PATH      serve under a sub-path, e.g. /lenscheck (behind a reverse proxy)
@@ -20,6 +20,9 @@ Deployed (e.g. Render) it reads these env vars:
     LENSCHECK_POLICY         branch rules source: file:PATH or github:OWNER/REPO/PATH@REF
     LENSCHECK_ADMIN_GROUPS   comma-separated groups treated as admins (break-glass, on top of any policy)
     LENSCHECK_ALLOWED_ORGS   comma-separated owners that monitored repos may come from
+    LENSCHECK_CLONE_DIR      where repos are cloned (dashboard: same as the worker's --clone-dir)  [<dashboard dir>/repos]
+    LENSCHECK_JOB_WORKERS    analyses that may run at once (dashboard)                         [2]
+    LENSCHECK_JOB_TIMEOUT    seconds before one analysis is killed (dashboard)                 [900]
 """
 import argparse
 import hmac
@@ -31,30 +34,31 @@ import time
 import traceback
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlencode, urlparse, parse_qs
 
 from lenscheck.review import diff as diff_pr           # noqa: E402
 from lenscheck.rules import invariants as inv_mod                          # noqa: E402
 from lenscheck.repo import map as map_repo           # noqa: E402
-from lenscheck.repo import crossrepo          # noqa: E402  — eager: pins its cache fingerprint to the code loaded at start
 from lenscheck.rules import policy as policy_mod                           # noqa: E402
 from lenscheck.server import access as access_mod                           # noqa: E402
-from lenscheck.gitutil import (is_url, git_toplevel, ensure_local, sh,   # noqa: E402
-                     current_branch, default_branch)
+from lenscheck.server import jobs as jobs_mod                               # noqa: E402
+from lenscheck.gitutil import is_url, git_toplevel, sh, current_branch   # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # lenscheck/, where web/ lives
-CACHE = {}       # (repo, merge, base, head, pr, inv) -> review
-INV_CACHE = {}   # (repo, n) -> [candidate dict]  (discovery is expensive; cache per repo)
-MAP_CACHE = {}   # (repo, risky, app) -> whole-repo map
-
-
-def _discovered(repo, n):
-    """Discovered invariant candidates (corpus dicts) for `repo`, cached per (repo, n)."""
-    key = (repo, n)
-    if key not in INV_CACHE:
-        _, cands = inv_mod.discover(ensure_local(repo), n)
-        INV_CACHE[key] = inv_mod.corpus(cands)
-    return INV_CACHE[key]
+# the routes that run the engine (as saved jobs), all behind the engineer role
+JOB_API = {"/api/audit", "/api/map", "/api/review", "/api/crossrepo", "/api/repos", "/api/refs", "/api/prs",
+              "/api/source", "/api/invariants", "/api/blame"}
+# the old tool pages are views of the dashboard now; their links keep working
+# (page → view, and which query keys carry over, renamed where the view names them differently)
+_REVIEW_KEYS = {"repo": "repo", "pr": "pr", "base": "base", "head": "head", "merge": "merge", "commit": "commit"}
+OLD_PAGES = {"/": ("impact", _REVIEW_KEYS), "/app": ("impact", _REVIEW_KEYS),
+             "/map": ("map", {"repo": "repo", "ref": "branch", "branch": "branch", "q": "q"}),
+             "/crossrepo": ("crossrepo", {"repos": "repos"}),
+             "/flow": ("flow", {"repo": "repo", "q": "q", "journey": "journey", "pick": "pick", "branch": "branch",
+                                "crossrepo": "others", "explain": "explain"})}
+# the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
+VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit")}
+RECENT = []      # local mode: repos this server analyzed lately, newest first (the dashboard's repo picker)
 
 
 def _snippet_from(text, rel, line, ctx):
@@ -94,6 +98,16 @@ def _read_corpus(path):
     return []
 
 
+def _confirmed_in(path):
+    """The ids of the confirmed rules in a rules file; none when it is unset, a URL, missing or unreadable."""
+    try:
+        rules = _read_corpus(path) if path and not is_url(path) else []
+    except (OSError, ValueError):
+        return []
+    return [c["id"] for c in rules if isinstance(c, dict) and c.get("confirmed") and c.get("id")] \
+        if isinstance(rules, list) else []
+
+
 def _load_demos(demo_dir):
     """Read the demo manifest → {id: {title, repo, pr, file}}. Empty if no manifest."""
     if not demo_dir:
@@ -107,6 +121,10 @@ def _load_demos(demo_dir):
 
 
 def make_handler(cfg):
+    # hosted: the dashboard app; local: `lenscheck serve` with its job runner (main sets it, tests may not)
+    # (no job runner: neither, the pages only show data)
+    cfg.setdefault("mode", ("hosted" if cfg.get("app") == "dashboard" else "local") if cfg.get("jobs") else None)
+
     class Handler(BaseHTTPRequestHandler):
         _NO_SECTION = object()
         _access_cache = {"at": 0.0, "section": _NO_SECTION}
@@ -186,55 +204,351 @@ def make_handler(cfg):
             target = repo.split("?")[0].split("#")[0] if is_url(repo) else os.path.realpath(repo)
             return any(a and a in target for a in cfg["allowed"])
 
-        def _flow(self, path, g):
-            """/api/flow/candidates → entrypoints + saved journeys of a repo; /api/flow → one flow's page data.
-            Every path that reaches the engine (repo, crossrepo repos, journey file) passes the allowlist."""
-            from lenscheck.repo import flow as flow_mod
-            repo = g("repo") or cfg["repo"]
-            if not repo or is_url(repo) or not os.path.isdir(repo):
-                return self._json(400, {"error": "flow needs a local repo path"})
-            if not self._repo_ok(repo):
-                return self._json(403, {"error": "repo not in allowlist"})
-            if path == "/api/flow/candidates":
-                jdir = g("journeys") or os.path.join(repo, ".flows")
-                if not self._repo_ok(jdir):
-                    return self._json(403, {"error": "journeys folder not in allowlist"})
-                entries = [{k: c.get(k, "") for k in ("kind", "route", "handler", "loc")}
-                           for c in flow_mod.candidates(repo)]
-                return self._json(200, {"repo": repo, "entries": entries, "journeys": flow_mod.list_journeys(jdir)})
-            xrepo = [r.strip() for r in (g("crossrepo") or "").split(",") if r.strip()]
-            journey, query = g("journey"), g("q")
-            spec = None
-            if journey:
-                if not (journey.endswith((".yaml", ".yml", ".json")) and self._repo_ok(journey)):
-                    return self._json(403, {"error": "journey must be a .yaml/.json file inside an allowed path"})
+        def _slug_ok(self, slug):
+            """Hosted dashboard: may this server analyze `owner/name`? A repo of an allowed org, or (with no orgs
+            configured) only one it already has cloned. Never a path or a URL."""
+            from lenscheck.server import dashboard as dash
+            if not isinstance(slug, str) or not dash.clone_path(cfg["clone_dir"], slug):
+                return False
+            orgs = [o.lower() for o in cfg.get("allowed_orgs") or []]
+            if orgs:
+                return slug.split("/", 1)[0].lower() in orgs
+            return dash.is_cloned(cfg["clone_dir"], slug)
+
+        def _clone_of(self, slug):
+            """The local clone of an allowed `owner/name`, or None."""
+            from lenscheck.server import dashboard as dash
+            if not self._slug_ok(slug) or not dash.is_cloned(cfg["clone_dir"], slug):
+                return None
+            return dash.clone_path(cfg["clone_dir"], slug)
+
+        def _local(self):
+            return cfg.get("mode") == "local"
+
+        def _repo_id_ok(self, rid):
+            """May this server analyze `rid`? Hosted: an allowed owner/name. Local: a git repo on this machine, or a
+            git URL, inside the allowlist when one is set."""
+            if not self._local():
+                return self._slug_ok(rid)
+            if not isinstance(rid, str) or not rid or rid.startswith("-") or not self._repo_ok(rid):
+                return False
+            return is_url(rid) or jobs_mod.local_repo(rid) is not None
+
+        def _repo_path(self, rid):
+            """Where the repo an allowed id names is on disk (None until a job has cloned it)."""
+            if not self._local():
+                return self._clone_of(rid)
+            return jobs_mod.local_repo(rid) if self._repo_id_ok(rid) else None
+
+        def _canon(self):
+            return jobs_mod.canon if self._local() else None
+
+        def _job_get(self, path, g):
+            """The analysis routes (both modes). A page gets the last saved result at once; a background job
+            refreshes it (see jobs.py). True when the path was one of these."""
+            jobs = cfg["jobs"]
+            who = self._who()
+            name = who["email"] or who["user"] or ""
+
+            def specs_for(kind, params):
                 try:
-                    spec = flow_mod.load_journey(journey)
-                except (OSError, ValueError) as e:
-                    return self._json(400, {"error": str(e)})
-                if not xrepo:
-                    xrepo = [os.path.normpath(os.path.join(repo, p)) for p in spec.get("crossrepo") or []]
-            elif not query:
-                return self._json(400, {"error": "give q (an entrypoint) or journey (a file)"})
-            for spec_path in xrepo:
-                head, sep, _ = spec_path.rpartition("@")
-                if not self._repo_ok(head if (sep and os.path.isdir(head)) else spec_path):
-                    return self._json(403, {"error": f"crossrepo repo not in allowlist: {spec_path}"})
-            follow = [x.strip() for x in (g("follow") or "").split(",") if x.strip()] or \
-                ((spec or {}).get("follow") or None)
-            try:
-                if spec is not None:
-                    f = flow_mod.build_journey(repo, spec, crossrepo_paths=xrepo or None, follow=follow)
+                    return jobs_mod.job_specs(kind, params, self._repo_id_ok, self._canon())
+                except ValueError as e:
+                    self._json(400, {"error": str(e)})
+
+            def view(spec):
+                if self._local() and spec.get("repo"):
+                    RECENT[:] = [spec["repo"]] + [r for r in RECENT if r != spec["repo"]][:19]
+                try:
+                    return jobs.view(spec, name)
+                except ValueError as e:                       # a branch or ref this clone does not have
+                    return {"state": "failed", "error": str(e), "data": None, "sha": None, "latest_sha": None,
+                            "computed_at": None, "took_s": None, "job": None}
+
+            if path == "/api/audit":
+                self._audit(g, view)
+            elif path == "/api/map":
+                specs = specs_for("map", {"repo": g("repo"), "branch": g("branch") or g("ref")})
+                if specs is None:
+                    return True
+                v = view(specs[0])
+                if g("app") and v.get("data"):
+                    v["data"] = {**v["data"], "apps": [a for a in v["data"]["apps"] if a["app"] == g("app")]}
+                self._json(200, v)
+            elif path == "/api/review":
+                specs = specs_for("review", {k: g(k) for k in ("repo", "base", "head", "merge", "commit", "pr",
+                                                               "others")})
+                if specs is None:
+                    return True
+                self._json(200, view(specs[0]))
+            elif path == "/api/crossrepo":
+                specs = specs_for("crossrepo", {"repos": g("repos"), "writes_only": g("writes_only") == "1"})
+                if specs is None:
+                    return True
+                self._json(200, view(specs[0]))
+            elif path == "/api/invariants":            # the rules a repo already follows, saved + Refresh
+                specs = specs_for("invariants", {"repo": g("repo")})
+                if specs is None:
+                    return True
+                v = view(specs[0])
+                v["can_confirm"], v["confirm_note"] = self._confirm_state(who)
+                if self._local() and v.get("data"):       # local: the rules file Confirm writes counts as confirmed
+                    v["data"] = dict(v["data"], confirmed_ids=sorted(
+                        set(v["data"].get("confirmed_ids") or []) | set(_confirmed_in(cfg["invariants"]))))
+                self._json(200, v)
+            elif path == "/api/blame":
+                specs = specs_for("blame", {"repo": g("repo"), "id": g("id"), "route": g("route")})
+                if specs is None:
+                    return True
+                self._json(200, view(specs[0]))
+            elif path.startswith("/api/jobs/"):
+                job = jobs.get_job(path[len("/api/jobs/"):])
+                self._json(200 if job else 404, job or {"error": "unknown job"})
+            elif path == "/api/repos" and self._local():   # this server's repo and the ones analyzed lately
+                known = [r for r in [jobs_mod.canon(cfg["repo"]) if cfg.get("repo") else None] + RECENT if r]
+                self._json(200, {"cloned": list(dict.fromkeys(known)), "mode": "local"})
+            elif path == "/api/repos":
+                from lenscheck.server import dashboard as dash
+                cloned = sorted(f"{o}/{r}" for o in (os.listdir(cfg["clone_dir"]) if os.path.isdir(cfg["clone_dir"]) else [])
+                                for r in os.listdir(os.path.join(cfg["clone_dir"], o))
+                                if dash.is_cloned(cfg["clone_dir"], f"{o}/{r}") and self._slug_ok(f"{o}/{r}"))
+                self._json(200, {"cloned": cloned, "allowed_orgs": cfg.get("allowed_orgs") or []})
+            elif path in ("/api/refs", "/api/prs", "/api/source"):
+                repo = g("repo")
+                if not self._repo_id_ok(repo):
+                    return self._json(403, {"error": "repo not available here"}) or True
+                clone, local = self._repo_path(repo), self._local()
+                if path == "/api/refs":
+                    if not clone:
+                        return self._json(200, {"repo": repo, "cloned": False, "branches": [], "commits": []}) or True
+                    self._json(200, {"repo": repo, "cloned": True, "branches": jobs_mod.branches(clone, local),
+                                     "commits": diff_pr.list_commits(clone, int(g("n", "50"))),
+                                     "default": jobs_mod.default_branch(clone, local),
+                                     "current": current_branch(clone) if local else None})
+                elif not clone:
+                    self._json(404, {"error": "repo not cloned yet — add it first"})
+                elif path == "/api/prs":
+                    self._json(200, {"repo": repo, "prs": diff_pr.list_merges(clone, int(g("n", "30")))})
                 else:
-                    pick = int(g("pick")) if (g("pick") or "").isdigit() else None
-                    f = flow_mod.build_flow(repo, query, pick=pick, crossrepo_paths=xrepo or None, follow=follow)
-            except flow_mod.Ambiguous as e:
-                return self._json(409, {"error": "several entrypoints match — pick one", "ranked": e.ranked})
-            except LookupError as e:
-                if type(e) is not LookupError:
-                    raise
-                return self._json(404, {"error": str(e)})
-            return self._json(200, flow_mod.page_data(f, explain=g("explain") == "1", refresh=g("refresh") == "1"))
+                    if not g("path"):
+                        return self._json(400, {"error": "no path given"}) or True
+                    ref = g("ref") or "HEAD"
+                    self._json(200, source_snippet(clone, "WORKTREE" if ref.startswith("wt-") else ref, g("path"),
+                                                   int(g("line", "1")), int(g("ctx", "6"))))
+            else:
+                return False
+            return True
+
+        def _audit(self, g, view):
+            """What is risky on these branches now: every saved audit's rows, with accepted findings applied from
+            the settings at read time (accepting needs no recompute), NEW against an optional base branch, and
+            "shared with" from a cross-repo result of the same repos. Low rows are counted, not listed."""
+            from lenscheck.server import dashboard as dash
+            one = g("repo") and g("repo") + ("@" + g("branch") if g("branch") else "")
+            try:
+                pairs = jobs_mod.audit_targets(g("targets") or one, self._repo_id_ok, self._canon())
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            pol, pol_error = None, None
+            if cfg.get("policy") and not _default_missing(cfg):
+                try:
+                    pol, _ = policy_mod.load(cfg["policy"], http=cfg.get("policy_http"))
+                except Exception as e:                # unreadable settings accept nothing, and say so
+                    pol_error = str(e)
+            targets, rows = [], []
+            for spec, base in pairs:
+                v = view(spec)
+                mine = jobs_mod.audit_rows(spec["repo"], spec["branch"], v.get("sha"), v.get("data"))
+                t = {"repo": spec["repo"], "branch": spec["branch"], "history": v.get("history"),
+                     **{k: v.get(k) for k in ("state", "sha", "latest_sha", "computed_at", "took_s", "job", "error")}}
+                if base:
+                    bv = view(base)
+                    t["base"] = {"branch": base["branch"], "state": bv["state"], "sha": bv.get("sha"),
+                                 "error": bv.get("error")}
+                    if bv.get("data") is not None:
+                        seen = {jobs_mod.row_key(r) for r in jobs_mod.audit_rows(base["repo"], base["branch"],
+                                                                                 bv.get("sha"), bv["data"])}
+                        for r in mine:
+                            r["new"] = jobs_mod.row_key(r) not in seen
+                acc = policy_mod.accepted_for(pol, spec["repo"]) if pol else {}
+                for r in mine:
+                    e = acc.get((r.get("rule") or dash._accepted_rule(r), r["route"]))
+                    if e:
+                        r["accepted"] = {k: e.get(k) for k in ("reason", "by", "at", "until")}
+                targets.append(t)
+                rows += mine
+            cross = None
+            if g("cross") == "1" and len(pairs) >= 2:
+                spec = jobs_mod.job_specs("crossrepo", {"repos": [s["repo"] + ("@" + s["branch"] if s["branch"] else "")
+                                                                  for s, _ in pairs]}, self._repo_id_ok,
+                                                 self._canon())[0]
+                cv = view(spec)
+                jobs_mod.mark_shared(rows, cv.get("data"))
+                cross = {k: cv.get(k) for k in ("state", "sha", "computed_at", "error", "job")}
+            totals = {}
+            for r in rows:
+                if not r.get("accepted"):
+                    totals[r["sev"]] = totals.get(r["sev"], 0) + 1
+            rows = [r for r in rows if r["sev"] != map_repo.LOW]
+            rows.sort(key=lambda r: (map_repo.SEV_ORDER[r["sev"]], bool(r.get("accepted")), r["repo"], r["route"]))
+            self._json(200, {"targets": targets, "findings": rows, "totals": totals, "cross": cross,
+                             "policy_error": pol_error})
+
+        def _confirm_state(self, who):
+            """(may this person confirm a rule here, and if not, why). Hosted, Confirm opens a PR in the repo; local,
+            it writes the rules file this server was started with."""
+            if "propose_rules" not in who["caps"]:
+                return False, "Confirming a rule needs the lead or admin role."
+            if self._local():
+                if not cfg["invariants"] or is_url(cfg["invariants"]):
+                    return False, "Confirm writes a rules file: start lenscheck serve with --invariants <path.json>."
+                return True, ""
+            if not (cfg.get("repo_http") or os.environ.get("LENSCHECK_REPO_WRITE_TOKEN")):
+                return False, ("Confirm opens a pull request in the repo: set LENSCHECK_REPO_WRITE_TOKEN "
+                               "(contents + pull requests) where the dashboard runs.")
+            return True, ""
+
+        def _confirm(self, raw):
+            """Confirm a discovered rule; the candidate comes from the saved discovery, never from the request body.
+            Hosted: a pull request in that repo adding it to .lenscheck/invariants.json. Local: it goes into the
+            rules file this server was started with (--invariants); a request never names a path."""
+            import base64
+            import functools
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(415, {"error": "send application/json"})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            who = self._who()
+            ok, why = self._confirm_state(who)
+            if not ok:
+                return self._json(403 if "propose_rules" not in who["caps"] else 400, {"error": why})
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "send a JSON object"})
+            repo, rule = (body or {}).get("repo"), (body or {}).get("id")
+            clone = self._repo_path(repo) if isinstance(repo, str) else None
+            if not clone:
+                return self._json(403, {"error": "repo not available here"})
+            canon = self._canon()
+            rec = cfg["jobs"].store.get(*jobs_mod.target({"kind": "invariants", "repo": canon(repo) if canon else repo}))
+            cand = next((c for c in ((rec or {}).get("data") or {}).get("candidates") or [] if c.get("id") == rule), None)
+            if cand is None:
+                return self._json(404, {"error": f"no discovered rule {rule!r} — discover the repo's rules first"})
+            editor = who["email"] or who["user"] or "someone"
+            if self._local():
+                return self._confirm_to_file(rule, cand, editor)
+            http = cfg.get("repo_http") or functools.partial(policy_mod.github_http,
+                                                              token=os.environ["LENSCHECK_REPO_WRITE_TOKEN"])
+            ref = jobs_mod.default_branch(clone) or "main"
+            path = ".lenscheck/invariants.json"
+            try:
+                status, resp = http("GET", f"{policy_mod.API}repos/{repo}/contents/{path}?ref={ref}")
+                if status == 404:
+                    existing, file_sha = [], None
+                elif 200 <= status < 300:
+                    existing = json.loads(base64.b64decode(resp.get("content") or "").decode("utf-8") or "[]")
+                    file_sha = resp.get("sha")
+                else:
+                    return self._json(502, {"error": f"GitHub {status} reading {path}: {resp.get('message', '')}"})
+                if not isinstance(existing, list):
+                    return self._json(409, {"error": f"{path} is not a list of rules — fix it by hand first"})
+                if any(isinstance(c, dict) and c.get("id") == rule and c.get("confirmed") for c in existing):
+                    return self._json(409, {"error": "that rule is already confirmed"})
+                merged = inv_mod.merge_corpus(existing, [inv_mod.confirm_candidate(cand, owner=editor)])
+                res = policy_mod.open_file_pr(
+                    http, repo, path, ref, json.dumps(merged, indent=2, ensure_ascii=False) + "\n",
+                    f"Lenscheck: confirm the rule {rule}",
+                    f"Confirmed from the Lenscheck dashboard by {editor}: {cand.get('statement', '')}\n\n"
+                    "Merge to enforce it on every review. Endpoints that break it today are kept as known "
+                    "exceptions, so only new breaks fire.", file_sha=file_sha, branch_prefix="lenscheck-rules/",
+                    what="rules")
+            except (ValueError, UnicodeDecodeError) as e:
+                return self._json(409, {"error": f"{path} is not valid JSON: {e}"})
+            except policy_mod.PolicyError as e:
+                return self._json(502, {"error": str(e)})
+            print(json.dumps({"audit": "confirm_rule", "repo": repo, "rule": rule, "by": editor, "pr": res.get("pr"),
+                              "at": datetime.now(timezone.utc).isoformat()}), flush=True)
+            return self._json(200, res)
+
+        def _confirm_to_file(self, rule, cand, editor):
+            """Local Confirm: the rule goes into the --invariants file, written whole (tmp + replace) so a crash
+            never leaves half a file. A file that is not a list of rules is left for a person to fix."""
+            path = cfg["invariants"]
+            try:
+                existing = _read_corpus(path)
+            except (OSError, ValueError) as e:
+                return self._json(409, {"error": f"{path} is not valid JSON: {e}"})
+            if not isinstance(existing, list):
+                return self._json(409, {"error": f"{path} is not a list of rules — fix it by hand first"})
+            if any(isinstance(c, dict) and c.get("id") == rule and c.get("confirmed") for c in existing):
+                return self._json(409, {"error": "that rule is already confirmed"})
+            merged = inv_mod.merge_corpus(existing, [inv_mod.confirm_candidate(cand, owner=editor)])
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+            os.replace(path + ".tmp", path)
+            return self._json(200, {"ok": True, "id": rule, "file": path,
+                                    "confirmed_ids": _confirmed_in(path)})
+
+        def _post_jobs(self, raw):
+            """Refresh: queue the job(s) that recompute a saved result (fetching the newest commits first)."""
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(415, {"error": "send application/json"})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            who = self._who()
+            if "risky" not in who["caps"]:
+                return self._json(403, {"error": "this needs the engineer role — ask an admin"})
+            try:
+                body = json.loads(raw or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError("send a JSON object")
+                specs = jobs_mod.job_specs(body.get("kind"), body, self._repo_id_ok, self._canon())
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            name = who["email"] or who["user"] or ""
+            out = []
+            for spec in specs:
+                try:
+                    job, why = cfg["jobs"].submit(spec, name, force=True)
+                except ValueError as e:                       # a branch or ref this clone does not have
+                    job, why = None, str(e)
+                out.append({"repo": spec.get("repo"), "branch": spec.get("branch"), "job": job, "note": why})
+            return self._json(202, {"jobs": out})
+
+        def _flow(self, path, g):
+            """Flow: a repo this server may analyze (hosted: owner/name only, never a server path), traced at a commit
+            (local: or the working tree) by a background job, saved and refreshed on demand like every analysis."""
+            from lenscheck.repo import flow as flow_mod
+            repo = g("repo")
+            if not isinstance(repo, str) or not self._repo_id_ok(repo):
+                return self._json(400, {"error": "flow needs a repo this server may analyze"
+                                                 + ("" if self._local() else " (owner/name)")})
+            if path == "/api/flow/candidates":          # the saved journeys, and entrypoints to suggest
+                clone = self._repo_path(repo)
+                if not clone:
+                    return self._json(404, {"error": "repo not cloned yet — add it first"})
+                js = {}                                  # by file name: .lenscheck/journeys wins, as the job reads it
+                for folder in (os.path.join(".lenscheck", "journeys"), ".flows"):
+                    for j in flow_mod.list_journeys(os.path.join(clone, folder)):
+                        js.setdefault(os.path.basename(j["file"]), {**j, "file": os.path.basename(j["file"])})
+                entries = [{k: c.get(k, "") for k in ("kind", "route", "handler")} for c in flow_mod.candidates(clone)] \
+                    if self._local() else []             # hosted: the Flow catalog lists them
+                return self._json(200, {"repo": repo, "entries": entries, "journeys": list(js.values())})
+            params = {k: g(k) for k in ("repo", "branch", "q", "journey", "pick", "others")}
+            if self._local():                            # Claude explains a trace on your own machine only
+                params["explain"] = g("explain")
+            try:
+                spec = jobs_mod.job_specs("flow", params, self._repo_id_ok, self._canon())[0]
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            who = self._who()
+            try:
+                return self._json(200, cfg["jobs"].view(spec, who["email"] or who["user"] or ""))
+            except ValueError as e:                       # a branch this clone does not have
+                return self._json(200, {"state": "failed", "error": str(e), "data": None, "sha": None,
+                                        "latest_sha": None, "computed_at": None, "took_s": None, "job": None})
 
         def do_GET(self):
             u = urlparse(self.path)
@@ -245,33 +559,36 @@ def make_handler(cfg):
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
             if cfg.get("app") == "dashboard":
-                if path in ("/", "", "/index.html"):
-                    return self._redirect((bp or "") + "/dashboard")
-                allowed = {"/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js",
-                           "/healthz", "/api/dashboard", "/api/config", "/api/flow",
-                           "/api/flow/candidates", "/api/policy"}
-                if path not in allowed:
+                allowed = {"/", "", "/index.html", "/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js",
+                           "/graph.js", "/flow.js", "/diffview.js", "/healthz", "/api/dashboard", "/api/config",
+                           "/api/policy"}
+                if cfg.get("jobs"):                      # the analysis tools, behind the engineer role below
+                    allowed |= {"/app", "/app.html", "/map", "/map.html", "/crossrepo", "/crossrepo.html",
+                                "/jobs.js", "/api/flow", "/api/flow/candidates", *JOB_API, *VIEW_FILES}
+                if path not in allowed and not (cfg.get("jobs") and path.startswith("/api/jobs/")):
                     return self._json(404, {"error": "not found"})
             try:
-                if path in ("/", "/index.html", "/app", "/app.html", ""):
-                    # `lenscheck serve` goes straight to the usage page (the review UI)
-                    return self._send(200, open(os.path.join(HERE, "web", "app.html"), "rb").read(),
-                                      "text/html; charset=utf-8")
-                if path in ("/map", "/map.html"):
-                    return self._send(200, open(os.path.join(HERE, "web", "map.html"), "rb").read(),
-                                      "text/html; charset=utf-8")
-                if path in ("/crossrepo", "/crossrepo.html"):
-                    return self._send(200, open(os.path.join(HERE, "web", "crossrepo.html"), "rb").read(),
-                                      "text/html; charset=utf-8")
+                page = "/" if path in ("", "/index.html") else path[:-5] if path.endswith(".html") else path
+                if page in OLD_PAGES:                    # an old page or link: the matching view of the dashboard
+                    view, keys = OLD_PAGES[page]
+                    params = {new: os.path.basename(g(old)) if old == "journey" else g(old)
+                              for old, new in keys.items() if g(old)}
+                    if page == "/" and not params:       # `lenscheck serve --pr 12` opens that report
+                        params = dict(cfg.get("preload") or {})
+                    token = ("?" + urlencode({"token": g("token")})) if g("token") else ""
+                    to = f"#{view}?{urlencode(params)}" if params else "" if page == "/" else f"#{view}"
+                    return self._redirect(f"{bp or ''}/dashboard{token}{to}")
                 if path in ("/dashboard", "/dashboard.html"):
                     return self._send(200, open(os.path.join(HERE, "web", "dashboard.html"), "rb").read(),
                                       "text/html; charset=utf-8")
-                if path in ("/flow", "/flow.html"):
-                    # the export template in "served" mode: no data baked in, the page fetches /api/flow
-                    with open(os.path.join(HERE, "web", "flow.template.html"), encoding="utf-8") as f:
-                        return self._send(200, f.read().replace("__FLOW_DATA__", "null"), "text/html; charset=utf-8")
-                if path == "/glossary.js":      # the shared hover glossary every page loads
-                    return self._send(200, open(os.path.join(HERE, "web", "glossary.js"), "rb").read(),
+                if path == "/jobs.js":          # the shared "show the saved result, refresh in the background" helper
+                    return self._send(200, open(os.path.join(HERE, "web", "jobs.js"), "rb").read(),
+                                      "application/javascript; charset=utf-8")
+                if path in VIEW_FILES:
+                    return self._send(200, open(os.path.join(HERE, "web", path.lstrip("/")), "rb").read(),
+                                      "application/javascript; charset=utf-8")
+                if path in ("/glossary.js", "/graph.js", "/flow.js", "/diffview.js"):   # shared page scripts
+                    return self._send(200, open(os.path.join(HERE, "web", path[1:]), "rb").read(),
                                       "application/javascript; charset=utf-8")
                 if path == "/healthz":
                     return self._json(200, {"ok": True})
@@ -296,10 +613,22 @@ def make_handler(cfg):
                 # these values end up in a git argv, where a leading "-" is parsed as an OPTION
                 # (`base=--output=/x` → `git diff --output=/x` writes a file). No real ref, sha, path or
                 # URL starts with "-", so refuse them here, at the trust boundary.
-                for k in ("repo", "repos", "base", "head", "merge", "commit", "ref", "pr", "schema",
+                for k in ("repo", "repos", "others", "base", "head", "merge", "commit", "ref", "pr", "schema",
                           "changed", "since", "crossrepo", "journey", "journeys", "follow"):
                     if any(v.strip().startswith("-") for v in (g(k) or "").split(",")):
                         return self._json(400, {"error": f"invalid {k}"})
+
+                # a public demo server (no login, not on this machine) only shows its demos
+                if cfg.get("demo_only") and path.startswith("/api/") and path != "/api/config":
+                    if path == "/api/dashboard":        # no data here: the dashboard opens on the examples
+                        return self._json(404, {"error": "not found"})
+                    return self._json(403, {"error": "this server only shows demos"})
+                # every analysis runs as a saved job (hosted and local alike)
+                if cfg.get("jobs") and (path in JOB_API or path.startswith("/api/jobs/")):
+                    if "risky" not in self._who()["caps"]:
+                        return self._json(403, {"error": "this needs the engineer role — ask an admin"})
+                    if self._job_get(path, g):
+                        return
 
                 if path == "/api/dashboard":
                     from lenscheck.server import dashboard as dashboard_mod
@@ -320,6 +649,11 @@ def make_handler(cfg):
                     if "trace" not in caps:
                         data["flows"] = []
                         data["journeys"] = []
+                    try:                                    # disk use, from the worker's last prune
+                        with open(os.path.join(os.path.dirname(p), "health.json"), encoding="utf-8") as f:
+                            data["disk"] = json.load(f)
+                    except (OSError, ValueError):
+                        pass
                     data["viewer"] = {"pii": "pii" in caps, "pii_groups": cfg.get("pii_groups") or [],
                                       "token": bool(cfg.get("token")),
                                       "sso": bool(cfg.get("trust_proxy")),
@@ -378,124 +712,15 @@ def make_handler(cfg):
                         out["resolved"] = policy_mod.resolve(out["policy"], g("repo"), g("base"))
                     return self._json(200, out)
                 if path == "/api/config":
-                    return self._json(200, {"repo": cfg["repo"], "invariants": cfg["invariants"],
-                                            "locked": bool(cfg["allowed"]),
-                                            "has_demos": bool(cfg["demos"]),
-                                            "preload": cfg["preload"]})
-                if path == "/api/prs":
-                    repo = g("repo") or cfg["repo"]
-                    if not repo:
-                        return self._json(400, {"error": "no repo given"})
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    return self._json(200, {"repo": repo, "prs": diff_pr.list_merges(repo, int(g("n", "30")))})
-                if path == "/api/crossrepo":
-                    repos = [r.strip() for r in g("repos", "").split(",") if r.strip()]
-                    if len(repos) < 2:
-                        return self._json(400, {"error": "need at least two repos"})
-                    for spec in repos:
-                        head, sep, _ = spec.rpartition("@")
-                        rp = head if (sep and os.path.isdir(head)) else spec
-                        if not self._repo_ok(rp):
-                            return self._json(403, {"error": f"repo not in allowlist: {rp}"})
-                    schema_path = g("schema")        # a server-side path: same allowlist as repos, and JSON only
-                    if schema_path and not (schema_path.endswith(".json") and self._repo_ok(schema_path)):
-                        return self._json(403, {"error": "schema must be a .json file inside an allowed path"})
-                    changed = g("changed")           # must be one of `repos`, so it passed the allowlist above
-                    if changed and changed not in repos:
-                        return self._json(400, {"error": "changed must be one of the repos"})
-                    from lenscheck.repo import schema_dump
-                    from lenscheck.repo import xrepo_graph
-                    try:
-                        schema = schema_dump.load(schema_path) if schema_path else None
-                        data = crossrepo.build(repos, writes_only=(g("writes_only") == "1"), schema=schema)
-                        graph = xrepo_graph.build(data)
-                        data["graph"] = {"nodes": graph["nodes"], "edges": graph["edges"]}
-                        if changed:
-                            imp, cname, cfiles = crossrepo.change_impact(data, changed, g("since") or None)
-                            imp.update(changed_repo=cname, since=g("since") or "uncommitted vs HEAD",
-                                       changed_files=sorted(cfiles))
-                            data["impact"] = imp
-                    except ValueError as e:
-                        return self._json(400, {"error": str(e)})
-                    except Exception as e:
-                        return self._json(500, {"error": str(e)})
-                    return self._json(200, data)
-                if path in ("/api/flow", "/api/flow/candidates"):
+                    out = {"repo": "" if cfg.get("demo_only") else cfg["repo"],    # a public server: no paths of this machine
+                           "hosted": bool(cfg.get("jobs")), "mode": cfg.get("mode"), "demo_only": bool(cfg.get("demo_only"))}
+                    if cfg.get("mode") == "hosted" and "risky" in self._who()["caps"]:   # the Overview's Refresh state
+                        out["dashboard_job"] = cfg["jobs"].current({"kind": "dashboard"})
+                    return self._json(200, out)
+                if path in ("/api/flow", "/api/flow/candidates") and cfg.get("jobs"):
                     if "trace" not in self._who()["caps"]:
                         return self._json(403, {"error": "tracing code needs the engineer role"})
                     return self._flow(path, g)
-                if path == "/api/refs":
-                    repo = g("repo") or cfg["repo"]
-                    if not repo:
-                        return self._json(400, {"error": "no repo given"})
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    local = ensure_local(repo)
-                    return self._json(200, {"repo": repo,
-                                            "branches": diff_pr.list_branches(repo),
-                                            "commits": diff_pr.list_commits(repo, int(g("n", "50"))),
-                                            "current": current_branch(local),
-                                            "default": default_branch(local)})
-                if path == "/api/review":
-                    repo = g("repo") or cfg["repo"]
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    inv = g("invariants") or cfg["invariants"] or None
-                    key = (repo, g("merge"), g("base"), g("head"), g("pr"), g("commit"), inv)
-                    if key not in CACHE:
-                        res = diff_pr.run_review(repo, base=g("base"), head=g("head"),
-                                                 merge=g("merge"), pr=g("pr"), commit=g("commit"),
-                                                 invariants_path=inv)
-                        CACHE[key] = res["review"]
-                    return self._json(200, CACHE[key])
-                if path == "/api/map":
-                    repo = g("repo") or cfg["repo"]
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    key = (repo, g("risky"), g("app"), g("ref"))
-                    if key not in MAP_CACHE:
-                        MAP_CACHE[key] = map_repo.build_map(repo, risky=(g("risky") == "1"),
-                                                            app=g("app") or None, ref=g("ref") or None)
-                    return self._json(200, MAP_CACHE[key])
-                if path == "/api/source":
-                    # source snippet for a flow-graph node: git show <ref>:<path> around a line
-                    repo = g("repo") or cfg["repo"]
-                    if not repo:
-                        return self._json(400, {"error": "no repo given"})
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    rel, line = g("path"), int(g("line", "1"))
-                    if not rel:
-                        return self._json(400, {"error": "no path given"})
-                    return self._json(200, source_snippet(ensure_local(repo), g("ref") or "HEAD",
-                                                          rel, line, int(g("ctx", "6"))))
-                if path == "/api/invariants":
-                    repo = g("repo") or cfg["repo"]
-                    if not repo:
-                        return self._json(400, {"error": "no repo given"})
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    cands = _discovered(repo, int(g("snapshots", "6")))
-                    confirmed_ids = [c["id"] for c in _read_corpus(cfg["invariants"])
-                                     if c.get("confirmed")]
-                    return self._json(200, {"repo": repo, "candidates": cands,
-                                            "confirmed_ids": confirmed_ids,
-                                            "corpus": cfg["invariants"],
-                                            "can_confirm": bool(cfg["invariants"])})
-                if path == "/api/blame":
-                    repo = g("repo") or cfg["repo"]
-                    if not repo:
-                        return self._json(400, {"error": "no repo given"})
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    inv_id = g("id")
-                    if not inv_id:
-                        return self._json(400, {"error": "no invariant id (?id=…)"})
-                    result = inv_mod.blame_invariant(ensure_local(repo), inv_id, route=g("route"),
-                                                     n=int(g("snapshots", "8")), exact=g("exact") == "1")
-                    return self._json(200, {"repo": repo, "id": inv_id, "result": result,
-                                            "text": inv_mod.render_blame(result, inv_id, g("route"))})
                 return self._json(404, {"error": "not found"})
             except (BrokenPipeError, ConnectionError):
                 return   # client went away mid-request — don't try to write a 500 to a dead socket
@@ -511,7 +736,9 @@ def make_handler(cfg):
             bp = cfg["base_path"]
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
-            if cfg.get("app") == "dashboard" and path != "/api/policy":
+            # the dashboard app never reaches the local corpus writer; hosted Confirm opens a PR instead
+            hosted_post = cfg.get("jobs") and path == "/api/invariants/confirm"
+            if cfg.get("app") == "dashboard" and path not in ("/api/policy", "/api/jobs") and not hosted_post:
                 return self._json(404, {"error": "not found"})
             try:
                 if not self._authorized(g):
@@ -519,32 +746,12 @@ def make_handler(cfg):
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
 
-                if path == "/api/invariants/confirm":
-                    body = json.loads(raw or b"{}")
-                    # Confirm one discovered candidate into the *server-configured* corpus only —
-                    # the client never supplies a write path (no arbitrary file writes).
-                    corpus_path = cfg["invariants"]
-                    if not corpus_path or is_url(corpus_path):
-                        return self._json(400, {"error": "confirming needs a local corpus file — "
-                                                "start `lenscheck serve --invariants <path.json>`"})
-                    repo = body.get("repo") or cfg["repo"]
-                    if not repo or str(repo).startswith("-"):        # a leading "-" would be a git option
-                        return self._json(400, {"error": "no / invalid repo"})
-                    if not self._repo_ok(repo):
-                        return self._json(403, {"error": "repo not in allowlist"})
-                    inv_id = body.get("id")
-                    cands = _discovered(repo, int(body.get("snapshots", 6)))
-                    match = next((c for c in cands if c["id"] == inv_id), None)
-                    if not match:
-                        return self._json(404, {"error": f"no discovered candidate {inv_id!r}"})
-                    confirmed = inv_mod.confirm_candidate(
-                        match, owner=body.get("owner"), keep_baseline=body.get("keep_baseline", True))
-                    merged = inv_mod.merge_corpus(_read_corpus(corpus_path), [confirmed])
-                    with open(corpus_path, "w", encoding="utf-8") as f:
-                        json.dump(merged, f, indent=2, ensure_ascii=False)
-                    return self._json(200, {"ok": True, "id": inv_id,
-                                            "confirmed_ids": [c["id"] for c in merged
-                                                              if c.get("confirmed")]})
+                if cfg.get("demo_only"):                # a public demo server: nothing here takes a write
+                    return self._json(403, {"error": "this server only shows demos"})
+                if path == "/api/invariants/confirm" and cfg.get("jobs"):
+                    return self._confirm(raw)
+                if path == "/api/jobs" and cfg.get("jobs") and not cfg.get("demo_only"):
+                    return self._post_jobs(raw)
                 if path == "/api/policy":
                     ctype = self.headers.get("Content-Type") or ""
                     if not ctype.startswith("application/json"):
@@ -674,6 +881,14 @@ def _restrict_risky(data):
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
+def bind_rule(host, cfg, insecure=False):
+    """None when this bind is fine; "demo_only" for a public demo server (no login, not this machine): it shows its
+    demos and reads nothing else; "refuse" for any other server reachable from the network with no login."""
+    if host in LOOPBACK or cfg.get("token") or cfg.get("trust_proxy") or insecure:
+        return None
+    return "demo_only" if cfg.get("app") != "dashboard" and cfg.get("demos") else "refuse"
+
+
 def local_owner(host, trust_proxy):
     """Only this machine can reach the server and no SSO proxy speaks for users, so its user owns it."""
     return host in LOOPBACK and not trust_proxy
@@ -707,7 +922,7 @@ def main(argv=None, app="full"):
     ap.add_argument("--repo", default=os.environ.get("LENSCHECK_DEFAULT_REPO", ""),
                     help="repo path or URL (default: the git repo of the current directory)")
     ap.add_argument("--invariants", default=os.environ.get("LENSCHECK_INVARIANTS", ""))
-    host_default = os.environ.get("HOST") or ("127.0.0.1" if app == "dashboard" else "0.0.0.0")
+    host_default = os.environ.get("HOST") or "127.0.0.1"         # this machine only, unless asked
     ap.add_argument("--host", default=host_default)
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     # preload a review straight into the UI:
@@ -750,12 +965,28 @@ def main(argv=None, app="full"):
     cfg["policy"], cfg["policy_default"] = policy_source(os.environ.get("LENSCHECK_POLICY", ""),
                                                          cfg["dashboard_dir"])
     cfg["local_owner"] = local_owner(args.host, cfg["trust_proxy"])
-    if app == "dashboard" and args.host not in ("127.0.0.1", "localhost", "::1") \
-            and not cfg["token"] and not cfg["trust_proxy"] and not args.insecure:
-        print(f"refusing to serve the dashboard on {args.host} with no login: put it behind an SSO "
-              "proxy (LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure",
-              file=sys.stderr)
+    from lenscheck.server import dashboard as dashboard_mod
+    out = cfg["dashboard_dir"] or dashboard_mod.default_out()
+    timeout, workers = int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")), int(os.environ.get("LENSCHECK_JOB_WORKERS", "2"))
+    # the same dashboard either way: hosted analyzes managed clones of owner/name repos, local the repos on this
+    # machine as they are (results under ~/.cache/lenscheck/results)
+    cfg["mode"] = "hosted" if app == "dashboard" else "local"
+    if app == "dashboard":
+        cfg["clone_dir"] = os.environ.get("LENSCHECK_CLONE_DIR") or os.path.join(out, "repos")
+        ctx = {"clone_dir": cfg["clone_dir"], "allowed_orgs": cfg["allowed_orgs"], "timeout": timeout,
+               "policy": cfg["policy"], "out": out}
+        cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.join(out, "results")), ctx, workers=workers)
+    else:
+        ctx = {"local": True, "clone_dir": None, "allowed_orgs": [], "timeout": timeout, "policy": cfg["policy"],
+               "out": out}
+        cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.expanduser("~/.cache/lenscheck/results")), ctx,
+                                    workers=workers)
+    rule = bind_rule(args.host, cfg, args.insecure)
+    if rule == "refuse":
+        print(f"refusing to serve on {args.host} with no login: put it behind an SSO proxy "
+              "(LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure", file=sys.stderr)
         return 2
+    cfg["demo_only"] = rule == "demo_only"
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
@@ -774,8 +1005,13 @@ def main(argv=None, app="full"):
         print(f"  preloading: {preload}")
     if cfg["token"]:
         print("  access:       token required (?token=…)")
-    elif args.host == "0.0.0.0":
-        print("  note: bound on 0.0.0.0 with no LENSCHECK_TOKEN — fine locally, set a token if exposed.")
+    elif args.host not in LOOPBACK:            # reachable from the network with no token: say who lets people in
+        if cfg["demo_only"]:
+            print("  access:       public demo: the examples only, no repo is read")
+        elif cfg["trust_proxy"]:
+            print("  access:       login by your SSO proxy (LENSCHECK_TRUST_PROXY)")
+        else:
+            print("  WARNING: --insecure: anyone who can reach this port can use it and read your repos")
     if cfg["allowed"]:
         print(f"  allowlist:    {cfg['allowed']}")
     if cfg["pii_groups"]:

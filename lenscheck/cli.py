@@ -20,7 +20,7 @@ jobs:
   lenscheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v4
+      - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           fail_on: {fail_on}          # none = comment only · violation = block on a broken confirmed rule · crit = block on any 🔴
 """
@@ -32,6 +32,9 @@ def cmd_init(argv):
     Writes .github/workflows/lenscheck.yml in advisory mode (comments, never blocks). Refuses to
     clobber an existing file unless --force; --gate starts it blocking on a confirmed-rule violation.
     """
+    if "-h" in argv or "--help" in argv:        # explain only: never write a file for a help request
+        print("usage: lenscheck init [--gate] [--force]\n\n" + cmd_init.__doc__.strip())
+        return 0
     force = "--force" in argv
     gate = "--gate" in argv
     fail_on = "violation" if gate else "none"

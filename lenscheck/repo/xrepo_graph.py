@@ -127,6 +127,7 @@ def impact(graph, seed_ids, max_depth=3):
                 match = "verify"
         n = graph["nodes"][nid]
         affected.append({"repo": n["repo"], "route": n["route"], "handler": n["handler"], "loc": n["loc"],
+                         "seed": graph["nodes"][cur]["route"],              # the changed endpoint it starts from
                          "depth": info[3], "kind": info[1], "confidence": match, "path": hops,
                          "trail": trail})                       # the edges walked, for a UI to highlight
     affected.sort(key=lambda a: (a["depth"], a["repo"], a["loc"]))

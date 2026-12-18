@@ -4,24 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lenscheck-semantic-reviewer"
-version = "4.2.2"
+version = "5.0.0"
 description = "Semantic PR Reviewer for Python Web Applications"
 readme = "PYPI_README.md"
 requires-python = ">=3.9"
-license = { text = "Elastic-2.0" }
+license = { text = "Apache-2.0" }
 authors = [
     { name = "Ankush Singh Gandhi" }
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
-    "License :: Other/Proprietary License",
+    "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
 Repository = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
+Funding = "https://github.com/sponsors/AnkushSinghGandhi"
 
 [project.scripts]
 lenscheck = "lenscheck.cli:main"
@@ -29,4 +30,4 @@ lenscheck = "lenscheck.cli:main"
 [tool.setuptools]
 packages = ["lenscheck", "lenscheck.engine", "lenscheck.review", "lenscheck.rules", "lenscheck.repo",
             "lenscheck.server", "lenscheck.web"]
-package-data = { "lenscheck.web" = ["*.html", "*.js"] }
+package-data = { "lenscheck.web" = ["*.html", "*.js", "views/*.js"] }

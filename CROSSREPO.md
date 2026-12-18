@@ -46,12 +46,13 @@ lenscheck crossrepo ./orders ./billing ./audit --db orders=main --db billing=mai
 Repos not listed share one default database (the old behaviour). A name that isn't one of the repos is
 an error, so a typo can't silently fall back.
 
-Or in the UI: `lenscheck serve` → the **Cross-repo** tab → paste repo paths (+ optional
-schema path) → Analyze. Live search, kind filters, collapsible rows. Pick a **changed repo** (and
-optionally a **since** ref) → **Trace impact** lists the endpoints the change reaches in the other repos
-(the same walk as `--changed` below) and draws a **graph** of just those paths: one column of endpoints
-per repo, shared tables in the middle, edges for writes / reads / calls / dispatches (dashed = `tail`,
-verify). The whole graph isn't drawn: on real repos it is thousands of edges.
+Or in the dashboard: `lenscheck serve` → **Cross-repo** in the sidebar → add repo paths, each with an optional
+`@branch` (empty = the working tree). Every shared table, worst first, with live search and kind filters; each
+row opens into who writes and who reads it, and **Shared with →** on any endpoint lands here with that route
+picked. The result is saved for the commits it read and refreshed in the background. On the team server
+(`lenscheck dashboard serve`) the repos are `owner/name`. `--schema`, `--db` and `--changed` are command-line
+options; in the dashboard, a change's reach into the other repos is part of its Impact report
+(**Other repos affected**), from the same walk as `--changed` below.
 
 ## Change impact
 `--changed` (blast radius) and `lenscheck review --crossrepo` both walk a **cross-repo dependency graph**

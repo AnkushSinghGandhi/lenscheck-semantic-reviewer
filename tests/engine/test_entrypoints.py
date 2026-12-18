@@ -36,6 +36,11 @@ def repo(tmp_path):
            "from django.core.management.base import BaseCommand\nfrom app.models import Lead\n"
            "class Command(BaseCommand):\n    def handle(self, *a, **k):\n        Lead.objects.create(status=0)\n")
     _write(r, "app/views.py", "from .tasks import process\ndef upload(request):\n    process.delay(1)\n")
+    _write(r, "app/celery.py", "from celery import Celery\nfrom .tasks import process\napp = Celery('svc')\n"
+           "@app.on_after_finalize.connect\ndef warm_up(sender, **kw):\n    process.apply_async((0,))\n"
+           "@app.on_after_configure.connect\ndef schedule(sender, **kw):\n    sender.add_periodic_task(60, process.s(1))\n")
+    _write(r, "app/beat.py", "from celery.signals import beat_init\nfrom .tasks import process\n"
+           "@beat_init.connect\ndef kick(**kw):\n    process.apply_async(countdown=120)\n")
     _write(r, "app/urls.py", "from django.urls import path\nfrom . import views\n"
            "urlpatterns = [path('upload/', views.upload)]\n")
     return str(r)
@@ -49,6 +54,19 @@ def test_every_entrypoint_kind_is_discovered_with_its_trigger(repo):
     assert eps["signal:on_lead_saved"].methods == ["post_save:Lead"]
     # one handler wired to two senders is ONE entrypoint listing both — and `client.connect` isn't one
     assert set(eps["signal:on_lead_change"].methods) == {"post_save:Lead", "post_delete:Lead"}
+
+
+def test_celery_signals_are_entrypoints_with_what_they_enqueue(repo):
+    # `@app.on_after_finalize.connect` runs when the worker's app is ready, `@beat_init.connect` when beat starts:
+    # a task they enqueue there must show
+    eps = {e.route: e for e in analyze_repo(repo)}
+    warm, sched = eps["signal:warm_up"], eps["signal:schedule"]
+    assert warm.kind == sched.kind == "signal"
+    assert warm.methods == ["celery:on_after_finalize"] and sched.methods == ["celery:on_after_configure"]
+    assert any("process" in x for x in warm.e5_async.items), warm.e5_async.items
+    assert any("process" in x for x in sched.e5_async.items), sched.e5_async.items     # beat runs it every 60s
+    kick = eps["signal:kick"]
+    assert kick.methods == ["celery:beat_init"] and any("process" in x for x in kick.e5_async.items)
 
 
 def test_jobs_are_never_unauthenticated_findings(repo):
@@ -67,7 +85,7 @@ def test_jobs_are_never_unauthenticated_findings(repo):
 def test_map_shows_kinds_and_what_an_endpoint_enqueues(repo):
     m = map_repo.build_map(repo)
     recs = {r["route"]: r for a in m["apps"] for r in a["endpoints"]}
-    assert m["kinds"] == {"http": 1, "task": 1, "command": 1, "signal": 2}
+    assert m["kinds"] == {"http": 1, "task": 1, "command": 1, "signal": 5}      # 2 receivers + 3 celery signals
     assert recs["upload/"]["enqueues"] == [{"task": "task:process", "writes": ["Lead"]}]
     assert recs["task:process"]["kind"] == "task" and recs["task:process"]["methods"] == ["celery"]
 
@@ -123,4 +141,5 @@ def test_review_flags_a_new_task_and_who_triggers_it(repo):
     base = [e for e in head if e.route != "task:process"]          # the PR adds the task
     ch = next(c for c in diff(base, head) if c["route"] == "task:process")
     assert ch["kind"] == "NEW ENDPOINT" and ch["entry"] == "task" and ch["sev"] != CRIT
-    assert "celery task" in ch["why"] and "triggered by `upload/`" in ch["why"]
+    assert "celery task" in ch["why"] and "triggered by" in ch["why"]
+    assert set(ch["triggered_by"]) == {"upload/", "signal:warm_up", "signal:kick", "signal:schedule"}, ch["triggered_by"]

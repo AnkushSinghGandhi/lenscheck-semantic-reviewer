@@ -52,17 +52,27 @@ def default_branch(repo="."):
     return ""
 
 
+def _cache_roots():
+    roots = [CACHE_ROOT]
+    if "LENSCHECK_CACHE" not in os.environ:
+        roots.append(os.path.join(tempfile.gettempdir(), "lenscheck-cache", "repos"))
+    return roots
+
+
+def cached_clone(repo):
+    """Where `ensure_local` keeps the clone of git URL `repo`, if it has made one; None otherwise."""
+    key = hashlib.sha1(repo.encode()).hexdigest()[:16]
+    return next((os.path.join(r, key) for r in _cache_roots() if os.path.isdir(os.path.join(r, key, ".git"))), None)
+
+
 def ensure_local(repo, update=True):
     """Accept a local path OR a git URL. URLs are cloned into a cache and reused; returns a
     local path either way — so every command that takes a `repo` also takes a GitHub link."""
     if not is_url(repo):
         return repo
     key = hashlib.sha1(repo.encode()).hexdigest()[:16]
-    roots = [CACHE_ROOT]
-    if "LENSCHECK_CACHE" not in os.environ:
-        roots.append(os.path.join(tempfile.gettempdir(), "lenscheck-cache", "repos"))
     last_err = None
-    for root in roots:
+    for root in _cache_roots():
         dest = os.path.join(root, key)
         if os.path.isdir(os.path.join(dest, ".git")):
             if update:

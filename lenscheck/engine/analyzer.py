@@ -12,8 +12,10 @@ Anything we cannot resolve is surfaced as ⚠ or ? and linked to source, never d
 from __future__ import annotations
 
 import ast
+import builtins
 import os
 import re
+import sys
 from collections import namedtuple
 from dataclasses import dataclass, field, asdict
 from typing import Optional
@@ -53,6 +55,12 @@ _DJANGO_LOOKUPS = {
 # ORM read vs write method names
 ORM_READ = {"get", "filter", "all", "values", "values_list", "count", "exists",
             "first", "last", "aggregate", "annotate", "none", "get_or_none"}
+# Django queryset builders: they shape a query and run nothing, so inside a longer chain the outer call is the read
+# or the write (`X.objects.using(db).bulk_create(...)` writes X and reads nothing)
+_QS_BUILDERS = {"using", "select_related", "prefetch_related", "only", "defer", "order_by", "distinct",
+                "select_for_update", "reverse", "alias"}
+# they SELECT the row first, then insert or update it: a read and a write (a queryset .delete() stays a write)
+_READ_THEN_WRITE = {"get_or_create", "update_or_create"}
 ORM_WRITE = {"create", "update", "save", "delete", "bulk_create", "bulk_update",
              "get_or_create", "update_or_create", "insert", "add", "set", "remove"}
 
@@ -127,15 +135,26 @@ class RepoIndex:
         self.classes: dict[str, list] = {}     # name -> [(node, file)]
         self.funcs: dict[str, list] = {}       # name -> [(node, file, toplevel)]
         self.url_files: list[str] = []
+        self.skipped: list[str] = []          # files this Python could not parse (relative): never read, so said
+        self.recovered: set = set()           # files read only once their `type X = ...` aliases were blanked
+        self.overloaded = False                # some `typing.overload` stub was indexed (see _visible)
         self.drf_present = False               # REST_FRAMEWORK settings seen
+        self.drf_unreadable = False            # REST_FRAMEWORK built at runtime (`= get_drf_settings(...)`): default unknown
         self.default_permissions = None        # DEFAULT_PERMISSION_CLASSES (list) or None
+        self.login_middleware = None           # Django's LoginRequiredMiddleware: "always", or the `if` it sits under
         self.module_consts: dict[str, dict] = {}   # file -> {NAME: folded string}
         self.global_consts: dict[str, str] = {}    # repo-wide URL constants (unambiguous only)
         self.class_models: dict[str, str] = {}     # Serializer/Form/etc. name -> its Meta.model table
         self.perm_consts: dict[str, list] = {}     # PERMISSION_CONSTANT -> [class names] (unambiguous)
         self.model_tables: dict[str, str] = {}     # Model -> explicit Meta.db_table (SQL table name)
         self.model_managers: dict[str, str] = {}   # Model -> its custom Manager class (from `objects = X()`)
+        self.named_managers: dict[str, set] = {}   # Model -> other names it assigns a manager to (`active = X()`)
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
+        self.far_imports: dict[str, dict] = {}     # file -> {alias: module file} found by dotted suffix (extended walk)
+        self.uses_es = False                       # some file imports an Elasticsearch / OpenSearch client library
+        self.py_names: set = set()                 # every directory and module name in the repo
+        self._mod_parts: dict = {}                 # last name -> [dotted parts of a repo module or package]
+        self._pkg_dirs: set = set()                # dotted parts of every package (a dir with __init__.py)
         self.import_aliases: dict[str, dict] = {}  # file -> {asname: name} from `from x import Name as Alias`
         self.from_imports: dict[str, dict] = {}    # file -> {local name: [(module, name, level)]} from `from m import n`
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
@@ -156,16 +175,31 @@ class RepoIndex:
     def _build(self):
         seen, ambiguous = {}, set()        # for the repo-wide string-constant table
         pseen, pamb = {}, set()            # for the repo-wide permission-list constant table
+        by_stem, pending = {}, []          # absolute module imports the repo root alone can't place
         for path in self._iter_py():
+            parts = os.path.relpath(path, self.root)[:-3].split(os.sep)
+            self.py_names.update(parts)
+            mod = tuple(parts[:-1]) if parts[-1] == "__init__" else tuple(parts)
+            if parts[-1] == "__init__":
+                self._pkg_dirs.add(mod)
+            if mod:
+                self._mod_parts.setdefault(mod[-1], []).append(mod)
+            by_stem.setdefault(parts[-1], []).append((parts, path))
             try:
                 src = open(path, encoding="utf-8").read()
-                tree = ast.parse(src)
-            except (SyntaxError, UnicodeDecodeError):
+                try:
+                    tree = ast.parse(src)
+                except SyntaxError:
+                    tree = parse_source(src)
+                    self.recovered.add(path)
+            except (SyntaxError, UnicodeDecodeError, ValueError):
+                self.skipped.append(_rel(self, path))
                 continue
             if os.path.basename(path) == "urls.py" or os.sep + "urls" + os.sep in path:
                 self.url_files.append(path)
             if "settings" in path:
                 self._scan_drf(tree)
+                self._scan_login_middleware(tree)
             mc = _module_str_consts(tree)              # this module's top-level string constants
             self.module_consts[path] = mc
             for name, val in mc.items():               # merge into the repo-wide table
@@ -198,6 +232,9 @@ class RepoIndex:
                 if sig:
                     self.signal_connects.append(sig)
                     continue
+                if isinstance(node, ast.Import) and any(x.name.split(".")[0] in _ES_LIBS for x in node.names) or \
+                        isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in _ES_LIBS:
+                    self.uses_es = True
                 if not isinstance(node, ast.ImportFrom):
                     continue
                 for a in node.names:
@@ -211,6 +248,8 @@ class RepoIndex:
                         f = os.path.join(self.root, *(node.module or "").split("."), alias.name + ".py")
                         if node.module and os.path.isfile(f):
                             mod_imports[alias.asname or alias.name] = f
+                        elif node.module:
+                            pending.append((path, alias.asname or alias.name, node.module.split(".") + [alias.name]))
                     continue
                 if node.module is None:
                     # `from . import rows, tiles` — each alias IS the module stem
@@ -227,6 +266,12 @@ class RepoIndex:
                 self.from_imports[path] = from_imps
         self.global_consts = {n: v for n, v in seen.items() if n not in ambiguous}
         self.perm_consts = {n: v for n, v in pseen.items() if n not in pamb}
+        # `from shop.helpers import cache` when the code lives under backend/apps/: the one
+        # repo module whose path ends with that dotted name. shortcut: suffix match, not sys.path; ambiguous → none
+        for path, local, want in pending:
+            hits = [p for parts, p in by_stem.get(want[-1], ()) if parts[-len(want):] == want]
+            if len(hits) == 1 and local not in self.module_imports.get(path, {}):
+                self.far_imports.setdefault(path, {})[local] = hits[0]
 
     def _index_defs(self, node, path, toplevel=True):
         """Index ClassDefs and FunctionDefs, recursing through the module, class bodies, and
@@ -252,8 +297,13 @@ class RepoIndex:
                 mgr = _class_manager(child)                   # `objects = OrderManager()` → custom manager
                 if mgr:
                     self.model_managers[child.name] = mgr
+                named = _class_named_managers(child)          # `active = ActiveManager()` → `Topic.active.filter()`
+                if named:
+                    self.named_managers.setdefault(child.name, set()).update(named)
                 self._index_defs(child, path, toplevel=False)  # methods live under the class, not the module
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if "overload" in _deco_names(child):     # a typing.overload stub has no body: the real def follows
+                    child.lc_overload = self.overloaded = True
                 self.funcs.setdefault(child.name, []).append((child, path, toplevel))
                 # prune: a function body holds no module-level handlers/helpers to index
             else:
@@ -379,6 +429,9 @@ class RepoIndex:
 
     def _scan_drf(self, tree):
         for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "REST_FRAMEWORK" for t in n.targets) \
+                    and not isinstance(n.value, ast.Dict):
+                self.drf_unreadable = True
             if isinstance(n, ast.Assign) and any(
                     isinstance(t, ast.Name) and t.id == "REST_FRAMEWORK" for t in n.targets) \
                     and isinstance(n.value, ast.Dict):
@@ -388,8 +441,76 @@ class RepoIndex:
                         self.default_permissions = [
                             (_const_str(e) or _dotted(e) or "").split(".")[-1] for e in v.elts]
 
+    def _scan_login_middleware(self, tree):
+        """Django 5.1's LoginRequiredMiddleware in MIDDLEWARE: "always" when a module-level statement adds it, else
+        the `if` it sits under (weblate: `if REQUIRE_LOGIN:`). A conditional one wins: login can't be claimed then."""
+        for st in tree.body:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) or not _adds_login_middleware(st):
+                continue
+            if isinstance(st, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr)):
+                where = "always"
+            elif isinstance(st, ast.If):
+                where = ("if " if any(map(_adds_login_middleware, st.body)) else "unless ") + ast.unparse(st.test)
+            else:
+                where = "under a runtime condition"            # try / for / with
+            if self.login_middleware in (None, "always"):
+                self.login_middleware = where
+
+    def _visible(self, cands):
+        """Defs from a file only the alias fallback could read, and the real def behind `typing.overload` stubs,
+        are followed by the extended walk alone: the older walk follows exactly what it did before (the stub), so
+        more followable code never pushes its facts out of the budget."""
+        if not cands:
+            return cands
+        stubs = self.overloaded and any(getattr(c[0], "lc_overload", False) for c in cands)
+        if _EXT:
+            return ([c for c in cands if not getattr(c[0], "lc_overload", False)] or cands) if stubs else cands
+        if stubs:
+            _ext_would_fire()
+        if not self.recovered:
+            return cands
+        keep = [c for c in cands if c[1] not in self.recovered]
+        if len(keep) != len(cands):
+            _ext_would_fire()
+        return keep
+
+    def is_repo_module(self, module: str) -> bool:
+        """Is the dotted `module` this repo's, not a library's? A dotted name must match a repo module or package by
+        all of its path (`shop.helpers` ↔ …/shop/helpers.py). A bare top name (`requests`)
+        must be importable at the top: a module or package outside any package, or the top of a dotted import that
+        matched. sentry's `slack/requests/` package does not make `requests` a repo module."""
+        memo = self.__dict__.setdefault("_repo_mod_memo", {})
+        if module not in memo:
+            segs = tuple(module.split("."))
+            if len(segs) > 1:
+                memo[module] = any(m[-len(segs):] == segs for m in self._mod_parts.get(segs[-1], ()))
+            else:
+                memo[module] = segs[0] in self._repo_tops()
+        return memo[module]
+
+    def _repo_tops(self):
+        if "_tops" not in self.__dict__:
+            tops = {m[-1] for ms in self._mod_parts.values() for m in ms if m[:-1] not in self._pkg_dirs}
+            for imps in self.from_imports.values():
+                for lst in imps.values():
+                    for module, _o, level in lst:
+                        if not level and "." in module and self.is_repo_module(module):
+                            tops.add(module.split(".")[0])
+            self._tops = tops
+        return self._tops
+
     def find_class(self, name: str, near: str = ""):
-        return _pick(self.classes.get(name), near)
+        return _pick(self._visible(self.classes.get(name)), near)
+
+    def is_manager(self, model: str, attr: str, _seen=()) -> bool:
+        """Is `Model.<attr>` a manager: `objects`, or a name the model or a repo base class assigns one to
+        (`active = ActiveManager()` on an abstract base counts for every subclass)."""
+        if attr == "objects" or attr in self.named_managers.get(model, ()):
+            return True
+        if model in _seen:
+            return False
+        return any(self.is_manager(_base_id(b), attr, _seen + (model,))
+                   for cls, _ in self.classes.get(model, []) for b in cls.bases if _base_id(b))
 
     def find_func(self, name: str, near: str = "", toplevel_only: bool = False):
         """Resolve a function by name. `toplevel_only=True` (the bare-call follow path) drops class
@@ -397,7 +518,7 @@ class RepoIndex:
         cands = self.funcs.get(name)
         if cands:
             cands = [(n, p) for (n, p, tl) in cands if tl or not toplevel_only]
-        return _pick(cands, near)
+        return _pick(self._visible(cands), near)
 
     def find_func_imported(self, name: str, file: str):
         """The module-level `name` that `file` explicitly imports (`from pkg.mod import name [as x]`), when
@@ -405,6 +526,8 @@ class RepoIndex:
         nearest directory, which picks the wrong one of two same-named functions in sibling modules.
         shortcut: module match is by dotted-path suffix (no sys.path / src-layout resolution), so an
         ambiguous match returns nothing and the caller keeps the nearest-directory pick."""
+        if not _EXT and (self.recovered or self.overloaded):   # the older walk sees other defs: never memoized
+            return self._find_func_imported(name, file)
         memo = self.__dict__.setdefault("_imported_memo", {})
         if (name, file) not in memo:
             memo[(name, file)] = self._find_func_imported(name, file)
@@ -413,7 +536,7 @@ class RepoIndex:
     def _find_func_imported(self, name: str, file: str):
         found = []
         for module, orig, level in self.from_imports.get(file, {}).get(name, ()):
-            cands = [(n, p) for (n, p, tl) in self.funcs.get(orig, ()) if tl]
+            cands = self._visible([(n, p) for (n, p, tl) in self.funcs.get(orig, ()) if tl])
             if level:
                 parts = os.path.relpath(file, self.root)[:-3].split(os.sep)[:-1]
                 parts = parts[: len(parts) - (level - 1)] if level > 1 else parts
@@ -514,6 +637,34 @@ def _handler_name(node) -> Optional[str]:
     return None
 
 
+_TYPE_ALIAS = re.compile(r"^([ \t]*)type[ \t]+[A-Za-z_]\w*(\[[^\]\n]*\])?[ \t]*=.*$", re.M)
+
+
+def parse_source(src):
+    """ast.parse, and on a Python older than 3.12 a second try with PEP 695 `type X = ...` aliases blanked, so the rest
+    of a modern file still reads (an alias carries no facts). Raises SyntaxError when it still does not parse."""
+    try:
+        return ast.parse(src)
+    except SyntaxError:
+        fixed = _TYPE_ALIAS.sub(lambda m: m.group(1) + "pass", src) if sys.version_info < (3, 12) else src
+        if fixed == src:
+            raise
+        return ast.parse(fixed)
+
+
+def _unwrap_view(node):
+    """`login_required(views.dash)` / `cache_page(60)(View.as_view())` in a URLconf: the view inside, and the wrappers
+    (outermost first) to read like decorators on it. `X.as_view()`, `include()` and `getattr(views, name)` (a
+    runtime lookup: not seen) are not wrappers."""
+    wraps = []
+    while isinstance(node, ast.Call) and node.args and not (
+            isinstance(node.func, ast.Attribute) and node.func.attr == "as_view") \
+            and _dotted(node.func).split(".")[-1] not in ("include", "getattr"):
+        wraps.append(node.func)
+        node = node.args[0]
+    return node, wraps
+
+
 _URL_FUNCS = {"path", "re_path", "url"}
 
 
@@ -540,7 +691,7 @@ def parse_endpoints(index: RepoIndex) -> list:
     endpoints = []
     for path in index.url_files:
         try:
-            tree = ast.parse(open(path, encoding="utf-8").read())
+            tree = parse_source(open(path, encoding="utf-8").read())
         except Exception:
             continue
         # module-level string consts (for f-string route prefixes)
@@ -560,20 +711,24 @@ def parse_endpoints(index: RepoIndex) -> list:
                         v = v.elts[0] if isinstance(v, (ast.Tuple, ast.List)) and v.elts else v
                         h = _handler_name(v)
                         if h:
-                            endpoints.append((route, h, path))
+                            endpoints.append((route, h, path, ()))
                     continue
                 if fname not in _URL_FUNCS or len(node.args) < 2:
                     continue
                 route = _resolve_route(node.args[0], str_consts)
-                handler = _handler_name(node.args[1])
+                view, wraps = _unwrap_view(node.args[1])
+                handler = _handler_name(view)
+                if wraps and handler and not isinstance(view, ast.Call) and index.find_class(handler)[0] is not None:
+                    handler = None      # a class handed to a call without .as_view() is a factory's argument, not a view
                 if handler:
-                    endpoints.append((route, handler, path))
-    # dedupe, preserve order; the urls file rides along to disambiguate same-named views
+                    endpoints.append((route, handler, path, tuple(wraps)))
+    # dedupe, preserve order; the urls file rides along to disambiguate same-named views, and the URL-level
+    # wrappers (`login_required(view)`) to read like the view's decorators
     seen, out = set(), []
-    for r, h, u in endpoints:
+    for r, h, u, w in endpoints:
         if (r, h) not in seen:
             seen.add((r, h))
-            out.append((r, h, u))
+            out.append((r, h, u, w))
     return out
 
 
@@ -612,7 +767,7 @@ def full_routes(index: RepoIndex) -> dict:
     leaves, parents = {}, {}
     for path in index.url_files:
         try:
-            tree = ast.parse(open(path, encoding="utf-8").read())
+            tree = parse_source(open(path, encoding="utf-8").read())
         except Exception:
             continue
         str_consts = {}                                                 # mirrors parse_endpoints → keys match
@@ -734,12 +889,14 @@ class FactCollector(ast.NodeVisitor):
         self.typed_calls = []  # (ClassName, method) called as Model.method(...)
         self.manager_calls = []  # (Model, method) for Model.objects.<custom>() — follow into its Manager
         self.manager_fallback = []  # (Model, method, file, line) — a read added only if the Manager is unresolved
+        self._chained = set()       # ids of calls that are the receiver of a longer call chain
         self.call_arg_models = {}  # call-key -> [model|None per positional arg]; binds a helper's param
                                    # to the model actually passed (`fetch_all(Product)` → param=Product)
         self.call_arg_insts = {}   # call-key -> [[binding|None per positional arg], …] — one list per distinct
                                    # call site, so `deliver(SPEC_A, …)` + `deliver(SPEC_B, …)` follow both
         self.inst_fields = {}      # var key ("spec", "self.spec") -> (Cls, {field: model}) — a config object
         self.var_types = {}    # local var name -> Model (so `order.save()` → Order:write)
+        self.sa_stmts = {}     # local var name -> (Model, read|write): `q = sa.select(Post).where(...)`
         self.instance_vars = set()  # vars holding ONE object (a loop row, `M()`, `.first()`), not a queryset
         self.func_aliases = {}    # local var -> the functions it may hold (`handler = a if c else b` → [a, b])
         self.call_kw_unknown = {}  # call-key -> keyword args passed whose type is unknown (`sink=sink`)
@@ -793,6 +950,30 @@ class FactCollector(ast.NodeVisitor):
         m = _anno_model(prop.returns) if prop is not None else None
         return m if m and _is_model(self.index, m) else None
 
+    def _es_call(self, node, f):
+        """The index (or scroll id) of an Elasticsearch / OpenSearch API call recognised by its shape, else None:
+        `.search(index=…)`, `.count(index=…)`, `.scroll(scroll_id=…)`, `.indices.create(index=…)`, `.get(index=…, id=…)`,
+        `.index(index=…, document=…)`. Only in a repo that imports an ES library, never on an ORM chain (a model may
+        have a field named `index`)."""
+        if self.index is None or not self.index.uses_es or _orm_model_method(f, dotted=True)[0] \
+                or self._named_manager(f)[0]:
+            return None
+        kws = {k.arg for k in node.keywords if k.arg}
+        on_indices = isinstance(f.value, ast.Attribute) and f.value.attr == "indices"
+        if not (f.attr in _ES_QUERY and "index" in kws or f.attr in _ES_SCROLL and "scroll_id" in kws
+                or f.attr in _ES_DOC and {"index", "id"} <= kws or on_indices and "index" in kws
+                or f.attr == "index" and "index" in kws and kws & {"document", "body"}):
+            return None
+        v = next(k.value for k in node.keywords if k.arg in ("index", "scroll_id"))
+        return _const_str(v) or ("{" + _dotted(v) + "}" if isinstance(v, (ast.Name, ast.Attribute)) else "?")
+
+    def _self_service(self, expr):
+        """The repo class behind `self.<attr>` when the class builds it as a service object, else None."""
+        if not (isinstance(expr.value, ast.Name) and expr.value.id in ("self", "cls") and self.self_type
+                and self.index is not None):
+            return None
+        return _self_attr_types(self.index, self.self_type, os.path.join(self.index.root, self.file)).get(expr.attr)
+
     def _typed_model(self, expr):
         """The repo model a receiver holds: `self` in a model method, or a local typed by an ORM fetch."""
         if isinstance(expr, ast.Name):
@@ -844,6 +1025,21 @@ class FactCollector(ast.NodeVisitor):
             return m, (f.attr if f.attr in (ORM_READ | ORM_WRITE) else "all")
         return None, None
 
+    def _named_manager(self, f):
+        """`Topic.active.filter(...)`: a manager under another name than `objects`, declared on the model or a
+        repo base class. Only a declared manager counts, so a nested class or `_meta` (`Topic.Status.choices`)
+        never reads as a table."""
+        if self.index is None or not isinstance(f, ast.Attribute) \
+                or f.attr not in (ORM_READ | ORM_WRITE | _SAME_MODEL_METHODS):
+            return None, None
+        cur = f.value
+        while isinstance(cur, ast.Call):
+            cur = cur.func.value if isinstance(cur.func, ast.Attribute) else None
+        if not (isinstance(cur, ast.Attribute) and isinstance(cur.value, ast.Name)) or cur.attr == "objects" \
+                or not self.index.is_manager(cur.value.id, cur.attr):
+            return None, None
+        return cur.value.id, (f.attr if f.attr in (ORM_READ | ORM_WRITE) else "all")
+
     def _reverse_manager(self, f):
         """`check.flip_set.order_by(...)` — Django's default reverse-FK manager is `<model name lowercased>_set`.
         Resolve the stem against the repo's class names; no unique match records nothing (never invent a
@@ -882,6 +1078,10 @@ class FactCollector(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call):
         f = node.func
         fl, ln = self._loc(node)
+        cur = f.value if isinstance(f, ast.Attribute) else None
+        while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):   # visited before its receivers
+            self._chained.add(id(cur))
+            cur = cur.func.value
         # inside a followed custom-Manager method: `self.create()/save()/filter()/…` acts on the model
         # the manager MANAGES (set via manager_model), so resolve it to that model's table — this is
         # what makes `Order.objects.import_batch()`'s `self.create()` a real write, not a fallback read.
@@ -912,6 +1112,8 @@ class FactCollector(ast.NodeVisitor):
             model, method = self._reverse_manager(f)
         if not model:
             model, method = self._property_manager(f)
+        if not model:
+            model, method = self._named_manager(f)
         if not model and self.index is not None:
             sub, meth = _subscript_objects(f)
             if sub and isinstance(sub.value, ast.Name) and meth in ORM_READ | ORM_WRITE:
@@ -948,6 +1150,8 @@ class FactCollector(ast.NodeVisitor):
                        # tables) names the real table; a model-level read here would double-count it.
             elif method == "none":
                 pass   # `.none()` is an empty queryset: no query runs
+            elif method in _QS_BUILDERS and id(node) in self._chained:
+                pass   # a builder inside a longer chain: the outer call is the read or the write
             elif method not in ORM_READ and method not in ORM_WRITE and model[:1].isupper():
                 # a non-standard method on `Model.objects` is a CUSTOM MANAGER method (`Order.objects.
                 # import_batch(...)`). Follow into the Manager to get its real reads/writes; the read
@@ -971,6 +1175,10 @@ class FactCollector(ast.NodeVisitor):
                     self.db.append((model, kind, fl, ln))
                     if union:
                         self.maybe_db.append((union, kind, fl, ln))
+                    if method in _READ_THEN_WRITE:
+                        self.db.append((model, "read", fl, ln))
+                        if union:
+                            self.maybe_db.append((union, "read", fl, ln))
                 if kind == "write":
                     self._note_write_cols(model, method, node, fl, ln)
             # Django FK traversal in filter/exclude/get kwargs: `fk_field__col__gte=val`
@@ -998,10 +1206,16 @@ class FactCollector(ast.NodeVisitor):
                 and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id[:1].isupper() \
                 and node.args[0].id not in self.assigned_names:      # skip a local model *alias* (see __init__)
             self.db.append((node.args[0].id, "read", fl, ln))
+        # get_object_or_404(File.objects, pk=…) / (Addon.unfiltered, …): a bare manager, no method call to match
+        elif isinstance(f, ast.Name) and f.id in {"get_object_or_404", "get_list_or_404"} and node.args \
+                and isinstance(node.args[0], ast.Attribute) and isinstance(node.args[0].value, ast.Name) \
+                and node.args[0].value.id[:1].isupper() and self.index is not None \
+                and self.index.is_manager(node.args[0].value.id, node.args[0].attr):
+            self.db.append((node.args[0].value.id, "read", fl, ln))
         # instance .save()/.delete() — resolve `var.save()` to its model when we know the type,
         # but skip non-ORM receivers (cache/session/storage) so they aren't mislabeled DB writes.
         if isinstance(f, ast.Attribute) and f.attr in {"save", "delete"} and not model \
-                and not _is_non_orm_receiver(f.value) \
+                and not _is_non_orm_receiver(f.value) and _sa_stmt(node) is None \
                 and self.instance_types.get(_root_name(f.value) or "") not in _NON_ORM_CLASSES:  # wb = Workbook(); wb.save()
             who = self._value_model(f.value)                 # a typed var, or `self.get_object(pk).save()`
             who = self.class_models.get(who, who)            # FooSerializer.save() → its Meta.model
@@ -1037,16 +1251,19 @@ class FactCollector(ast.NodeVisitor):
         #   session.add(obj) / db.session.add(obj) / .delete(obj) / .merge(obj)  → write
         if isinstance(f, ast.Attribute) and f.attr in {"add", "delete", "merge"} \
                 and _is_session_receiver(f.value):
-            who = self.var_types.get(_root_name(node.args[0])) if node.args else None
+            who = (self.var_types.get(_root_name(node.args[0])) or _ctor_name(node.args[0])) if node.args else None
             self.db.append((who or "<instance>", "write", fl, ln))
-        #   session.execute(select(Model) / insert(Model) / update(Model) / delete(Model))  (SQLAlchemy 2.x)
-        if isinstance(f, ast.Attribute) and f.attr == "execute" and node.args \
-                and isinstance(node.args[0], ast.Call) and isinstance(node.args[0].func, ast.Name):
-            stmt = node.args[0].func.id
-            marg = node.args[0].args[0] if node.args[0].args else None
-            if stmt in {"select", "insert", "update", "delete"} \
-                    and isinstance(marg, ast.Name) and marg.id[:1].isupper():
-                self.db.append((marg.id, "read" if stmt == "select" else "write", fl, ln))
+        #   session.execute / scalars / scalar(select(Model) / insert / update / delete(Model)) (SQLAlchemy 2.x) and
+        #   db.paginate / first_or_404 / one_or_404(stmt) (Flask-SQLAlchemy 3): inline, chained or in a variable
+        if isinstance(f, ast.Attribute) and f.attr in _SA_CONSUMERS and node.args:
+            st = _sa_stmt(node.args[0], self.sa_stmts)
+            if st:
+                self.db.append((st[0], st[1], fl, ln))
+        #   session.get(Model, pk) / db.get_or_404(Model, pk)  → read
+        if isinstance(f, ast.Attribute) and node.args and isinstance(node.args[0], ast.Name) \
+                and _class_like(node.args[0].id) and (f.attr == "get" and _is_session_receiver(f.value)
+                                                       or f.attr == "get_or_404" and _root_name(f.value) == "db"):
+            self.db.append((node.args[0].id, "read", fl, ln))
         # raw SQL: cursor.execute(sql, …) / .executemany(sql) / <qs>.raw(sql). The SQL text may be a
         # string literal, an f-string, or a module constant (a `_SQL = """…"""` folded into str_vars).
         # We pull table names straight out of its FROM/JOIN/INTO/UPDATE clauses — DB access the ORM
@@ -1076,17 +1293,32 @@ class FactCollector(ast.NodeVisitor):
         # libraries exist to talk to external services, and the root is already gated to EXTERNAL_ROOTS
         # (so `Order.objects.create` — root `Order`, not a lib — never matches). `request`-family verbs
         # still lead the label when present, for readability.
+        n_ext = len(self.external)
         if isinstance(f, ast.Attribute):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
+                if not c and isinstance(f.value, ast.Call):
+                    c = self._repo_client(f.value)
+                if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
+                    svc = self._self_service(f.value)
+                    sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
+                    lib = _http_lib(self.index, svc, sfile) if sfile else None
+                    c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+            es = self._es_call(node, f) if len(self.external) == n_ext else None
+            if es is not None:
+                self.external.append((f"elasticsearch.{f.attr}", es, fl, ln))
         elif isinstance(f, ast.Name):
             if f.id in _MAIL_FUNCS and (self.index is None or self.index.find_func(f.id)[0] is None):
                 self.external.append((f"mail.{f.id}", "email", fl, ln))
+            elif f.id[:1].islower() and self.index is not None and any(      # `bulk(es, actions)` from elasticsearch.helpers
+                    m.split(".")[0] in _ES_LIBS for (m, _o, _l) in self.index.from_imports.get(
+                        os.path.join(self.index.root, self.file), {}).get(f.id, ())):
+                self.external.append((f"elasticsearch.{f.id}", "?", fl, ln))
             elif f.id == "urlopen" and self.index is not None and any(
                     m.startswith("urllib") for (m, _o, _l) in self.index.from_imports.get(
                         os.path.join(self.index.root, self.file), {}).get("urlopen", ())):
@@ -1095,9 +1327,28 @@ class FactCollector(ast.NodeVisitor):
         if _is_threading_thread(f):
             tgt = _kw(node, "target")
             self.async_.append(("threading.Thread", tgt or "?", fl, ln))
+        # an in-process thread or an on_commit hook runs in this request's process: its body is the handler's work
+        # (a Celery task is not: a worker runs it). Only the extended walk follows it, so the older walk's budget is
+        # spent as before.
+        run = next((k.value for k in node.keywords if k.arg == "target"), None) if _is_threading_thread(f) else (
+            node.args[0] if isinstance(f, (ast.Attribute, ast.Name)) and getattr(f, "attr", getattr(f, "id", "")) ==
+            "on_commit" and node.args else None)
+        if isinstance(run, ast.Name) or (isinstance(run, ast.Attribute) and isinstance(run.value, ast.Name)
+                                          and run.value.id in ("self", "cls")):
+            if not _EXT:
+                _ext_would_fire()
+            elif isinstance(run, ast.Name):
+                self.func_calls.append(run.id)
+            else:
+                self.self_calls.append(run.attr)
         # async: .delay(...) / .apply_async(...)
         if isinstance(f, ast.Attribute) and f.attr in {"delay", "apply_async"}:
             self.async_.append((f"celery.{f.attr}", _root_name(f.value) or "?", fl, ln))
+        # async: sender.add_periodic_task(60, task.s()) puts the task on beat's schedule
+        if isinstance(f, ast.Attribute) and f.attr == "add_periodic_task":
+            sig = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "sig"), None)
+            if isinstance(sig, ast.Call) and isinstance(sig.func, ast.Attribute) and sig.func.attr in {"s", "si", "signature"}:
+                self.async_.append(("celery.add_periodic_task", _root_name(sig.func.value) or "?", fl, ln))
         # async: send_task('name')
         if (isinstance(f, ast.Name) and f.id == "send_task") or \
            (isinstance(f, ast.Attribute) and f.attr == "send_task"):
@@ -1126,6 +1377,15 @@ class FactCollector(ast.NodeVisitor):
             target = self._receiver_model(f.value)
             self.typed_calls.append((target, f.attr))
             self._note_args(f"{target}.{f.attr}", node)
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
+            # `self.dao.list_orders()` where `__init__` set `self.dao = OrderDao()`: only the extended walk
+            # follows it, so the older walk's budget is spent exactly as before
+            if _EXT:
+                target = self._self_service(f.value)
+                self.typed_calls.append((target, f.attr))
+                self._note_args(f"{target}.{f.attr}", node)
+            else:
+                _ext_would_fire()
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Call) \
                 and isinstance(f.value.func, ast.Name) and f.value.func.id[:1].isupper():
             # Service().method(...)  e.g. ProductService().get_product_details(...)
@@ -1157,9 +1417,39 @@ class FactCollector(ast.NodeVisitor):
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
 
+    def _repo_client(self, call):
+        """(library, verbs) when `call` builds an HTTP client through repo code: a repo subclass of one
+        (`SafeSession()`), or a function or method annotated to return one (`build_session()`,
+        `self.build_session()` → SafeSession)."""
+        if not isinstance(call, ast.Call) or self.index is None:
+            return None
+        near = os.path.join(self.index.root, self.file)
+        f, c = call.func, _ctor_name(call)
+        cfile = near
+        if c and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):     # `http.SafeSession()`
+            cfile = self.index.imports_for(near).get(f.value.id) or \
+                self.index.far_imports.get(near, {}).get(f.value.id) or near
+        lib = _http_lib(self.index, c, cfile) if c else None
+        if not lib:
+            fn = ffile = None
+            if isinstance(f, ast.Name):
+                fn, ffile = self.index.find_func_imported(f.id, near)
+                if fn is None:
+                    fn, ffile = self.index.find_func(f.id, near=near, toplevel_only=True)
+            elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in ("self", "cls") \
+                    and self.self_type:
+                fn = _inherited_methods(self.index, self.self_type, near=near, resolve=True).get(f.attr)
+                ffile = getattr(fn, "lc_file", None) or near
+            if getattr(fn, "returns", None) is not None:
+                # read the annotation where the function is defined: `-> Session` there may be objectstore's
+                lib = _anno_http(self.index, fn.returns, ffile)
+        return (lib, _HTTP_VERBS) if lib else None
+
     def _note_client(self, target, value):
-        c = _client_of(value.value if isinstance(value, ast.Await) else value, self.index,
-                       os.path.join(self.index.root, self.file) if self.index is not None else None)
+        v = value.value if isinstance(value, ast.Await) else value
+        c = _client_of(v, self.index,
+                       os.path.join(self.index.root, self.file) if self.index is not None else None) \
+            or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
             self.ext_clients[key] = c
@@ -1173,6 +1463,9 @@ class FactCollector(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign):
         if len(node.targets) == 1:
             self._note_client(node.targets[0], node.value)
+            st = _sa_stmt(node.value, self.sa_stmts)
+            if st and isinstance(node.targets[0], ast.Name):
+                self.sa_stmts[node.targets[0].id] = st          # `q = sa.select(Post)`: read once it is run
         # remember `x = <something that reveals a Model>` so a later `x.save()` names the table — an ORM
         # chain, a typed var (`row = qs.first()`, `x = y`), or a repo helper's return type (`obj = self.get_object(pk)`)
         model = self._value_model(node.value)
@@ -1245,6 +1538,10 @@ class FactCollector(ast.NodeVisitor):
         # a parameter annotated with a model type resolves `param.save()` inside the body
         for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
             self.local_names.add(a.arg)          # a param (e.g. a callback) shadows any global name
+            lib = _anno_http(self.index, a.annotation, os.path.join(self.index.root, self.file)) \
+                if a.annotation is not None and self.index is not None else None
+            if lib:                              # `session: SafeSession`: what it sends goes out
+                self.ext_clients[a.arg] = (lib, _HTTP_VERBS)
             m = _anno_model(a.annotation)
             if m and self.index is not None and self.index.find_class(m)[0] is None \
                     and not _is_external_model(self.index, m, os.path.join(self.index.root, self.file)):
@@ -1553,6 +1850,7 @@ _SAME_MODEL_METHODS = {"filter", "exclude", "all", "order_by", "distinct", "sele
 _INSTANCE_METHODS = {"get", "first", "last", "latest", "earliest", "create"}   # hand back one row
 _VALIDATION_ENTRY = {"is_valid", "full_clean", "validate"}      # entry points of Django forms / DRF serializers
 _CTOR_IMPLICIT = ("__init__", "__getitem__", "__iter__")       # what runs once a repo container is built and used
+_FORM_BASES = {"Form", "ModelForm", "BaseForm", "BaseModelForm"}  # Django forms: __init__ sets field querysets
 _VALIDATORS = {"clean", "validate"}
 _VALIDATOR_PREFIXES = ("clean_", "validate_")
 _AGG_FUNCS = {"Count", "Sum", "Avg", "Min", "Max"}
@@ -1629,6 +1927,40 @@ def _annotated_aliases(index):
                 m.setdefault(a, t.split(".")[-1])
         index._annotated_alias_map = m
     return m
+
+
+_SA_STMTS = {"select": "read", "insert": "write", "update": "write", "delete": "write"}
+_SA_CONSUMERS = {"execute", "scalars", "scalar", "paginate", "first_or_404", "one_or_404"}
+
+
+def _sa_stmt(node, known=None):
+    """(Model, read|write) of a SQLAlchemy statement: `select(User)`, `sa.select(User.id).where(...)`,
+    `sa.update(Post).values(...)`, `select(func.count()).select_from(Post)`, or a chain on a variable that holds
+    one (`known`: name -> statement). None for anything else."""
+    model = None
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr not in _SA_STMTS:
+        if node.func.attr == "select_from" and node.args and isinstance(node.args[0], ast.Name):
+            model = model or node.args[0].id
+        node = node.func.value                             # down the chain to the select(...) it starts from
+    if isinstance(node, ast.Name):
+        return (known or {}).get(node.id)
+    if not isinstance(node, ast.Call):
+        return None
+    f = node.func
+    name = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else "")
+    if name not in _SA_STMTS:
+        return None
+    arg = node.args[0] if node.args else None
+    if isinstance(arg, ast.Attribute):                     # select(User.id) reads User
+        arg = arg.value
+    if isinstance(arg, ast.Name) and _class_like(arg.id):
+        model = arg.id
+    return (model, _SA_STMTS[name]) if model and _class_like(model) else None
+
+
+def _class_like(name):
+    """`User`, not `CART_SESSION_ID`: Django's `request.session.get(KEY)` is a session read, not a model."""
+    return name[:1].isupper() and not name.isupper()
 
 
 def _ctor_name(expr):
@@ -2012,6 +2344,62 @@ _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach",
                  "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
 
 
+_HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
+                      "aiohttp": {"ClientSession"}, "aiohttp.client": {"ClientSession"},
+                      "urllib3": {"PoolManager", "HTTPConnectionPool", "HTTPSConnectionPool"},
+                      "urllib3.poolmanager": {"PoolManager"},
+                      "urllib3.connectionpool": {"HTTPConnectionPool", "HTTPSConnectionPool"}}
+# Elasticsearch / OpenSearch calls, recognised by their shape: the clients hide behind cached factories
+# (`get_es_client()`, `Registry.get_client()`) that no type flows out of
+_ES_LIBS = {"elasticsearch", "elasticsearch7", "elasticsearch8", "elasticsearch_dsl", "opensearchpy", "opensearch_dsl"}
+_ES_QUERY = {"search", "count", "msearch", "delete_by_query", "update_by_query", "search_template", "field_caps"}
+_ES_SCROLL = {"scroll", "clear_scroll"}
+_ES_DOC = {"get", "update", "delete", "exists", "create", "termvectors", "explain"}
+# what a repo-built client sends with; anything else on it (merge_environment_settings, mount) is local work
+_HTTP_VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "request", "send", "urlopen", "stream"}
+
+
+def _http_lib(index, name, file, _stack=()):
+    """The HTTP library ("requests", "httpx", "aiohttp", "urllib3") whose client class `name` is, seen from `file`:
+    imported from that library, or a repo class subclassing one at any depth (sentry's SafeSession → Session →
+    requests.Session). A name imported from any other library (sqlalchemy's Session) is not one."""
+    for module, orig, level in index.from_imports.get(file, {}).get(name, ()):
+        # the library itself first: sentry has slack/requests/ and discord/requests/ packages, so a repo dir
+        # named `requests` must not hide `from requests import Session`
+        if not level and orig in _HTTP_CLIENT_BASES.get(module, ()):
+            return module.split(".")[0]
+        if not level and not index.is_repo_module(module):
+            return None
+    memo = index.__dict__.setdefault("_http_lib_memo", {})
+    if (name, file) in memo:
+        return memo[(name, file)]
+    memo[(name, file)] = None                       # a cycle through the bases finds nothing
+    cls, cfile = index.find_class(name, near=file)
+    if cls is not None and cfile != file and not index.from_imports.get(file, {}).get(name):
+        cls = None              # neither defined nor imported in `file`: a same-named class elsewhere is a guess
+    lib = None
+    if cls is not None and name not in _stack:
+        for b in cls.bases:
+            if isinstance(b, ast.Attribute) and isinstance(b.value, ast.Name):           # requests.Session
+                lib = b.value.id if b.attr in _HTTP_CLIENT_BASES.get(b.value.id, ()) else None
+            elif isinstance(b, ast.Name):
+                lib = _http_lib(index, b.id, cfile, _stack + (name,))
+            if lib:
+                break
+    memo[(name, file)] = lib
+    return lib
+
+
+def _anno_http(index, ann, file):
+    """The HTTP library behind a type annotation: `session: SafeSession`, `s: requests.Session`, `-> "SafeSession"`.
+    shortcut: a wrapped annotation (`Optional[...]`, `X | None`) is not read."""
+    if isinstance(ann, ast.Constant) and isinstance(ann.value, str) and ann.value.isidentifier():
+        return _http_lib(index, ann.value, file)
+    if isinstance(ann, ast.Attribute) and isinstance(ann.value, ast.Name):
+        return ann.value.id if ann.attr in _HTTP_CLIENT_BASES.get(ann.value.id, ()) else None
+    return _http_lib(index, ann.id, file) if isinstance(ann, ast.Name) else None
+
+
 def _client_of(call, index=None, file=None):
     """(label root, only these methods | None) when `call` builds an object that talks to the outside:
     `boto3.client(..)`, `requests.Session()`, `smtplib.SMTP(..)`, `EmailMessage(..)`. Else None."""
@@ -2229,6 +2617,25 @@ def _class_manager(classdef):
     return None
 
 
+# django-taggit / modelcluster: `tags = TaggableManager()` manages a tag table, never the model it sits on
+_TAG_MANAGERS = {"TaggableManager", "ClusterTaggableManager"}
+
+
+def _class_named_managers(classdef):
+    """Names other than `objects` a model assigns a manager to: `active = ActiveManager()`, `objects2 =
+    models.Manager()`, `published = PublishedQuerySet.as_manager()`, `live = Base.from_queryset(LiveQuerySet)()`."""
+    names = set()
+    for s in classdef.body:
+        if not (isinstance(s, ast.Assign) and isinstance(s.value, ast.Call)):
+            continue
+        fn = s.value.func
+        called = _dotted(fn.func if isinstance(fn, ast.Call) else fn)
+        if called.endswith(("Manager", ".as_manager", ".from_queryset")) \
+                and called.split(".")[-1] not in _TAG_MANAGERS:
+            names |= {t.id for t in s.targets if isinstance(t, ast.Name) and t.id != "objects"}
+    return names
+
+
 def _class_ref(node):
     """`Check` / `models.Check` / "Check" / "api.Check" → "Check"; anything else → None."""
     if isinstance(node, ast.Name):
@@ -2278,8 +2685,10 @@ def _placeholder(node) -> str:
 
 
 # a secret in a URL literal (`?key=AIza…`) must not be copied into reports and PR comments
-_SECRET_PARAM = re.compile(r"([?&](?:key|api_?key|apikey|token|access_token|secret|client_secret|password|pwd|sig|"
-                           r"signature)=)[^&#{\s]+", re.I)
+# any query key that ends in a secret word (accessKey, secretKey, refresh_token, client_secret, x-signature); a
+# `{placeholder}` value is code, not a secret, so it stays
+_SECRET_PARAM = re.compile(r"([?&][A-Za-z0-9_.\-]*(?:key|token|secret|password|passwd|pwd|sig|signature|credential)=)"
+                           r"[^&#{\s]+", re.I)
 _SECRET_TOKEN = re.compile(r"AIza[0-9A-Za-z_-]{20,}|sk_live_[0-9A-Za-z]{10,}|gh[po]_[0-9A-Za-z]{20,}|xox[bpa]-[0-9A-Za-z-]{10,}")
 
 
@@ -2368,6 +2777,55 @@ def _is_auth_gate(fn):
     return user and deny
 
 
+_LOGIN_MIDDLEWARE = "django.contrib.auth.middleware.LoginRequiredMiddleware"   # only Django's own: never a namesake
+
+
+def _adds_login_middleware(node):
+    """A statement that puts Django's LoginRequiredMiddleware into MIDDLEWARE."""
+    ns = list(ast.walk(node))
+    return any(isinstance(n, ast.Constant) and n.value == _LOGIN_MIDDLEWARE for n in ns) and \
+        any(isinstance(n, ast.Name) and n.id == "MIDDLEWARE" for n in ns)
+
+
+def _marks_public(decos):
+    """`@login_not_required` or `@method_decorator(login_not_required, …)`: public even under LoginRequiredMiddleware."""
+    for d in decos:
+        call = d if isinstance(d, ast.Call) else None
+        name = _dotted(call.func if call else d).split(".")[-1]
+        if name == "login_not_required":
+            return True
+        if name == "method_decorator" and call and call.args:
+            a = call.args[0]
+            if _marks_public(a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a]):
+                return True
+    return False
+
+
+def _class_marks_public(index, cls, cfile, _seen=()):
+    """On the class, its dispatch(), or a repo base class (a decorated base's dispatch() is inherited)."""
+    if _marks_public(cls.decorator_list) or any(
+            _marks_public(m.decorator_list) for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "dispatch"):
+        return True
+    for b in cls.bases:
+        bn = _base_id(b)
+        if bn and bn not in _seen:
+            bcls, bfile = index.find_class(bn, near=cfile)
+            if bcls is not None and _class_marks_public(index, bcls, bfile, _seen + (cls.name,)):
+                return True
+    return False
+
+
+def _plain_view_auth(index, public):
+    """A plain Django view with no auth marker: `@login_not_required` says public; LoginRequiredMiddleware that
+    settings always add makes login the default; one added only under a condition leaves it unknown."""
+    if public:
+        return Edge(VERIFIED, ["@login_not_required"], note="explicitly public")
+    if index.login_middleware == "always":
+        return Edge(VERIFIED, ["LoginRequiredMiddleware"], note="login by default: settings add LoginRequiredMiddleware")
+    return Edge(UNKNOWN, note=f"login only {index.login_middleware}: settings add LoginRequiredMiddleware under that "
+                              "condition — verify")
+
+
 def _deco_auth(decos, index=None):
     """Auth from view decorators: `@login_required(...)`, `@method_decorator(login_required, …)` or
     `([…])`, DRF's function-view `@permission_classes([...])`, and repo-defined auth gates."""
@@ -2419,8 +2877,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
         found = (found or []) + hits
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
-    # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (c360's
-    # APIAuthentication), and one we could not read stays unknown rather than falling to the default.
+    # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (an
+    # `APIAuthentication` that raises), and one we could not read stays unknown rather than falling to the default.
     only_authn = found is not None and not authn_gate and all(
         f.startswith("authentication_classes") and "unresolved" not in f for f in found)
     if (found is not None and not only_authn) or index is None:
@@ -2503,7 +2961,7 @@ def router_registrations(index):
             src = open(path, encoding="utf-8").read()
             if ".register(" not in src:
                 continue
-            tree = ast.parse(src)
+            tree = parse_source(src)
         except Exception:
             continue
         routers = set()
@@ -2564,6 +3022,75 @@ _GENERIC_BASES = {
 }
 
 
+# the method a generic view runs for a writing verb: the repo replacing it replaces the generic save
+_GENERIC_ACTIONS = {"POST": ("create", "form_valid"), "PUT": ("update",), "PATCH": ("partial_update", "update"),
+                    "DELETE": ("destroy", "form_valid")}
+
+
+_SAVE_HOOKS = {"save", "delete", "perform_create", "perform_update", "perform_destroy"}
+
+
+def _calls_super(fn):
+    """`super().<fn's name>(...)` (or `super(Cls, self)...`) inside `fn`: the inherited version still runs."""
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == fn.name
+               and isinstance(n.func.value, ast.Call) and getattr(n.func.value.func, "id", "") == "super"
+               for n in ast.walk(fn))
+
+
+def _repo_defs(index, cls_name, mname, near="", _stack=()):
+    """Every repo def of `mname` in class `cls_name` and its repo bases: the chain a `super().mname()` call walks."""
+    cls, cfile = index.find_class(cls_name, near=near)
+    if cls is None or cls_name in _stack:
+        return []
+    aliases = index.import_aliases.get(cfile, {})
+    out = [m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == mname]
+    for b in cls.bases:
+        bn = _base_id(b)
+        if bn:
+            out += _repo_defs(index, aliases.get(bn, bn), mname, near=cfile, _stack=_stack + (cls_name,))
+    return out
+
+
+def _self_attr_types(index, cls_name, near=""):
+    """{attr: repo class} of the service objects a class keeps on `self`: `self.dao = OrderDao()` or
+    `self.svc = SERVICE` (a module-level instance) in `__init__`, or a class-level `dao = OrderDao()`. Repo
+    bases first, nearest wins. Models are left out: calls on them are ORM facts, not services.
+    shortcut: classes are found by name (nearest file), like every other class lookup here."""
+    memo = index.__dict__.setdefault("_self_attr_memo", {})
+    if (cls_name, near) in memo:
+        return memo[(cls_name, near)]
+    memo[(cls_name, near)] = {}                     # a cycle through the bases finds nothing
+    cls, cfile = index.find_class(cls_name, near=near)
+    out = {}
+    if cls is not None:
+        aliases = index.import_aliases.get(cfile, {})
+        for b in reversed(cls.bases):
+            bn = _base_id(b)
+            if bn:
+                out.update(_self_attr_types(index, aliases.get(bn, bn), near=cfile))
+        init = next((m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"), None)
+        sets = [(st.targets[0].id, st.value) for st in cls.body if isinstance(st, ast.Assign)
+                and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)]
+        sets += [(st.targets[0].attr, st.value) for st in (ast.walk(init) if init else ())
+                 if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Attribute)
+                 and isinstance(st.targets[0].value, ast.Name) and st.targets[0].value.id == "self"]
+        for attr, v in sets:
+            c = _ctor_name(v)
+            if c is None and isinstance(v, ast.Name) and v.id[:1].isupper():           # `self.svc = SERVICE`
+                c = _ctor_name(_pick(index.instance_consts.get(v.id), cfile)[0])
+            if c and not _is_model(index, c) and index.find_class(c, near=cfile)[0] is not None:
+                out[attr] = c
+    memo[(cls_name, near)] = out
+    return out
+
+
+def _keeps_save(fn):
+    """`fn` still saves the view's object: it calls `super().create(...)`, or saves itself (`form.save()`,
+    `serializer.save()`, `self.perform_create(...)`, `self.object.delete()`)."""
+    return _calls_super(fn) or any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                                   and n.func.attr in _SAVE_HOOKS for n in ast.walk(fn))
+
+
 def _view_model(index, cls_name, near, _seen=()):
     """(model, file, line) a generic view / viewset works on: `model = X`, `queryset = X.objects…`, else the
     `Meta.model` of its `serializer_class` / `form_class`. Searches repo bases too. Only a repo Django model counts."""
@@ -2584,9 +3111,9 @@ def _view_model(index, cls_name, near, _seen=()):
             elif t.id == "queryset":
                 n = v
                 while isinstance(n, (ast.Call, ast.Attribute)):
-                    if isinstance(n, ast.Attribute) and n.attr == "objects" \
-                            and isinstance(n.value, (ast.Name, ast.Attribute)):
-                        m = _base_id(n.value)                       # `X.objects` / `models.X.objects`
+                    if isinstance(n, ast.Attribute) and isinstance(n.value, (ast.Name, ast.Attribute)) \
+                            and index.is_manager(_base_id(n.value), n.attr):
+                        m = _base_id(n.value)                       # `X.objects` / `models.X.objects` / `X.active`
                         break
                     n = n.func if isinstance(n, ast.Call) else n.value
             elif t.id in ("serializer_class", "form_class") and isinstance(v, (ast.Name, ast.Attribute)):
@@ -2646,9 +3173,11 @@ def viewset_endpoints(index, prefix, name, near):
     return eps
 
 
-def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None) -> Endpoint:
+def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
     """`viewset_actions`: a router-registered viewset serves these action methods (list, create, …) instead
-    of get()/post(). It is a new kind of endpoint, so it has no older output to stay compatible with."""
+    of get()/post(). It is a new kind of endpoint, so it has no older output to stay compatible with.
+    `url_decos`: wrappers the URLconf puts around the view (`login_required(view)`), read like its decorators."""
+    url_auth = [f"{a} (urls)" for a in _deco_auth(url_decos, index)]
     ep = Endpoint(route="", handler=name)
     implicit_db = []
     cls, cfile = index.find_class(name)
@@ -2662,12 +3191,17 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
             ep.e1_route_handler = Edge(UNKNOWN, note="handler not found in repo")
             for a in ("e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
                 setattr(ep, a, Edge(UNKNOWN))
+            if url_auth:                                # a package's view guarded in the URLconf
+                ep.e2_auth = Edge(VERIFIED, url_auth)
+            elif _marks_public(url_decos):
+                ep.e2_auth = _plain_view_auth(index, True)
             return ep
         ep.file, ep.line, ep.methods = _rel(index, ffile), fn.lineno, ["<func>"]
         methods = [fn]
-        auth = _deco_auth(fn.decorator_list, index) or None
+        auth = _deco_auth(fn.decorator_list, index) + url_auth or None
         drf = any(_dotted(d.func if isinstance(d, ast.Call) else d).split(".")[-1] == "api_view"
                   for d in fn.decorator_list)
+        public = _marks_public(fn.decorator_list) or _marks_public(url_decos)
         owner_file = ffile
     else:
         ep.file, ep.line = _rel(index, cfile), cls.lineno
@@ -2693,13 +3227,30 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
                 bases = _base_names(index, name, cfile)
                 for b in sorted(bases & set(_GENERIC_BASES)):
                     for verb, kinds in _GENERIC_BASES[b]:
-                        if verb.lower() in class_methods:
+                        # a post() of the repo replaces the generic one, unless every repo post() on the way up
+                        # calls super().post() (awx's attach/detach post() hands super() to another repo post())
+                        if verb.lower() in class_methods and not all(
+                                _calls_super(m) for m in _repo_defs(index, name, verb.lower(), near=cfile)
+                                or [class_methods[verb.lower()]]):
                             continue
+                        over = next((class_methods[a] for a in _GENERIC_ACTIONS.get(verb, ()) if a in class_methods), None)
+                        if over is not None:                    # create() / form_valid() of the repo: its body runs
+                            if over not in methods:
+                                methods.append(over)
+                            if own.get(over.name) is over and over not in own_methods:
+                                own_methods.append(over)
+                            if not _keeps_save(over):           # replaced, and saves nothing itself
+                                if verb not in ep.methods:
+                                    ep.methods.append(verb)
+                                continue
                         implicit_db += [(vmodel, k, vrel, vline) for k in kinds]
                         if verb not in ep.methods:
                             ep.methods.append(verb)
         auth = _auth_of(cls, index, file=cfile)
+        if url_auth:
+            auth = (auth or []) + url_auth
         drf = _is_drf_class(index, cls, cfile)
+        public = _class_marks_public(index, cls, cfile) or _marks_public(url_decos)
         owner_file = cfile
 
     inherited = [m for m in (methods if cls is not None else []) if getattr(m, "lc_cls", name) != name]
@@ -2716,6 +3267,8 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
         else:
             ep.e2_auth = Edge(VERIFIED, auth, note="open — no permission classes" if open_empty
                               else ("explicitly open" if allow_all else ""))
+    elif drf is False and (public or index.login_middleware):
+        ep.e2_auth = _plain_view_auth(index, public)      # DRF views keep their permissions: these only lift the middleware
     elif drf is False and index.default_permissions is not None:
         # DRF's DEFAULT_PERMISSION_CLASSES only guards DRF views. A plain Django view (View, TemplateView,
         # a function) is not covered by it, so claiming "login" from it would be false.
@@ -2729,6 +3282,9 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
         # DRF with no DEFAULT_PERMISSION_CLASSES → framework default is AllowAny (open)
         ep.e2_auth = Edge(VERIFIED, ["AllowAny"],
                           note="DRF default (no DEFAULT_PERMISSION_CLASSES set → permits all)")
+    elif drf is not False and index.drf_unreadable:
+        ep.e2_auth = Edge(UNKNOWN, note="the REST_FRAMEWORK settings are built at runtime, so DRF's default permission "
+                                        "could not be read — verify")
     else:
         ep.e2_auth = Edge(UNKNOWN, note="no permission_classes and no DRF default resolvable")
 
@@ -2906,6 +3462,19 @@ def _assumed_flags(fn, passed_unknown, arg_b):
 
 
 _Target = namedtuple("_Target", "key fn file classmethods self_type seed_types bindings manager_model")
+_BUILTINS = frozenset(dir(builtins))
+
+
+def _is_outside_call(index, name, owner_file):
+    """A bare call that runs code outside the repo, so a same-named repo def elsewhere is not what runs: a builtin
+    (`list(x)`, `set()`, `Exception(...)`) the module neither defines nor imports, or a name imported only from a
+    library (`from django.shortcuts import redirect`, while kitsune has a `redirect` view)."""
+    if any(c[1] == owner_file for c in [*index.funcs.get(name, ()), *index.classes.get(name, ())]):
+        return False
+    imps = index.from_imports.get(owner_file, {}).get(name)
+    if imps:
+        return all(not level and module and not index.is_repo_module(module) for module, _o, level in imps)
+    return name in _BUILTINS and name not in index.import_aliases.get(owner_file, {})
 
 
 def _frame_collector(index, owner_file, self_type=None, seed_types=None, bindings=None,
@@ -2956,6 +3525,8 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
         if aliases and not _EXT:
             _ext_would_fire()
         for real in (aliases if _EXT else None) or [fname]:   # `handler(log)` → each function it may hold
+            if _is_outside_call(index, real, owner_file):
+                continue
             node, ffile = index.find_func(real, near=owner_file, toplevel_only=True)
             kfile = ""
             if node is not None:
@@ -2967,19 +3538,22 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
                         _ext_would_fire()
             if node is None:
                 # a built repo container (`return CampaignList(qs)`): its __init__ runs now, and whoever slices
-                # or iterates it later (Django's Paginator) runs __getitem__/__iter__. Only containers: following
-                # every constructed class (forms, serializers, exceptions) spends the follow budget elsewhere.
+                # or iterates it later (Django's Paginator) runs __getitem__/__iter__. A built form runs its
+                # __init__, which sets field querysets (`self.fields["x"].queryset = Topic.objects…`) the form
+                # reads when it renders or validates. Only these: following every constructed class (serializers,
+                # exceptions) spends the follow budget elsewhere.
                 # shortcut: assumes a constructed container gets iterated/sliced, upgrade to flow-typed tracking
                 # if it over-credits
                 ccls, cfile = index.find_class(real, near=owner_file)
                 if ccls is not None and real not in _NON_ORM_CLASSES and not _is_model(index, real):
                     inh = _inherited_methods(index, real, near=cfile, resolve=True)
-                    if "__getitem__" not in inh and "__iter__" not in inh:
+                    form = "__init__" in inh and bool(_base_names(index, real, cfile) & _FORM_BASES)
+                    if not form and "__getitem__" not in inh and "__iter__" not in inh:
                         continue
                     if not _EXT:
                         _ext_would_fire()
                         continue
-                    for mname in _CTOR_IMPLICIT:
+                    for mname in ("__init__",) if form else _CTOR_IMPLICIT:
                         if mname in inh:
                             m = inh[mname]
                             yield _Target(f"ctor:{real}.{mname}", m, getattr(m, "lc_file", cfile), inh,
@@ -3025,9 +3599,14 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
                 yield _Target(bkey, method, cfile, cls_methods, self_type=target_cls,
                               seed_types=_seed_from_args(method, local.call_arg_models.get(f"{cname}.{mname}")),
                               bindings=sub, manager_model=None)
-        elif cname in mod_imports:
+        elif cname in mod_imports or cname in index.far_imports.get(owner_file, {}):
             # `cname` is a repo module (`from . import cname` / `from pkg import cname`); a module-level call
-            mod_file = mod_imports[cname]
+            mod_file = mod_imports.get(cname)
+            if mod_file is None:                  # found by dotted suffix: the extended walk's alone
+                if not _EXT:
+                    _ext_would_fire()
+                    continue
+                mod_file = index.far_imports[owner_file][cname]
             node, ffile = index.find_func(mname, near=mod_file, toplevel_only=True)
             if node is None:
                 continue
@@ -3294,6 +3873,14 @@ def _rel(index, path):
 # tells consumers it isn't network-reachable, so auth is n/a — never an "unauthenticated" finding.
 _TASK_DECOS = {"shared_task", "task", "periodic_task", "app_task"}      # celery @shared_task / @app.task
 _SIGNAL_DECOS = {"receiver"}                                           # django @receiver(post_save, …)
+# what Celery itself fires: app hooks (`@app.on_after_finalize.connect`) and celery.signals (`@beat_init.connect`)
+_CELERY_SIGNALS = {"on_configure", "on_after_configure", "on_after_finalize", "on_after_fork",
+                   "beat_init", "beat_embedded_init", "celeryd_init", "celeryd_after_setup", "import_modules",
+                   "worker_init", "worker_before_create_process", "worker_ready", "worker_process_init",
+                   "worker_process_shutdown", "worker_shutting_down", "worker_shutdown", "heartbeat_sent",
+                   "before_task_publish", "after_task_publish", "task_received", "task_prerun", "task_postrun",
+                   "task_success", "task_failure", "task_retry", "task_revoked", "task_rejected", "task_unknown",
+                   "task_internal_error", "setup_logging", "after_setup_logger", "after_setup_task_logger"}
 DJANGO_SIGNALS = {"pre_save", "post_save", "pre_delete", "post_delete", "m2m_changed", "pre_init",
                   "post_init", "pre_migrate", "post_migrate", "request_started", "request_finished",
                   "got_request_exception", "user_logged_in", "user_logged_out", "user_login_failed"}
@@ -3318,6 +3905,16 @@ def _deco_names(node):
         f = d.func if isinstance(d, ast.Call) else d
         names.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
     return names
+
+
+def _celery_hook(node):
+    """`@app.on_after_finalize.connect` → "on_after_finalize", `@beat_init.connect` → "beat_init": the Celery
+    signal that runs the function."""
+    for d in node.decorator_list:
+        parts = _dotted(d.func if isinstance(d, ast.Call) else d).split(".")
+        if len(parts) > 1 and parts[-1] == "connect" and parts[-2] in _CELERY_SIGNALS:
+            return parts[-2]
+    return ""
 
 
 def _receiver_trigger(node):
@@ -3369,8 +3966,8 @@ def _inherited_methods(index, cls_name, _stack=(), near="", resolve=False):
 
 
 def job_entrypoints(index, only=None):
-    """Celery tasks, management-command handle() methods and signal receivers (`@receiver` and
-    `post_save.connect(h, sender=M)`), each analyzed like an endpoint. Best-effort: one bad def never
+    """Celery tasks, management-command handle() methods, signal receivers (`@receiver` and
+    `post_save.connect(h, sender=M)`) and Celery signal handlers, each analyzed like an endpoint. Best-effort: one bad def never
     sinks the run. `methods` carries the trigger (celery / manage.py / post_save:Order)."""
     out, seen = [], {}
 
@@ -3396,6 +3993,10 @@ def job_entrypoints(index, only=None):
                 add("task", f"task:{name}", name, [node], path, "celery")
             elif decos & _SIGNAL_DECOS:
                 add("signal", f"signal:{name}", name, [node], path, _receiver_trigger(node))
+            elif "connect" in decos:                        # a Celery signal: runs when the worker or beat fires it
+                hook = _celery_hook(node)
+                if hook:
+                    add("signal", f"signal:{name}", name, [node], path, f"celery:{hook}")
     for handler, sig, sender in index.signal_connects:
         node, path = index.find_func(handler, toplevel_only=True)
         if node is not None:
@@ -3432,8 +4033,8 @@ def analyze_repo(root: str, index=None):
     index = index or RepoIndex(root)
     results = []
     # Django / DRF — routes come from urls.py, handlers resolved by name
-    for route, handler, urls_file in parse_endpoints(index):
-        ep = analyze_handler(handler, index, near=urls_file)
+    for route, handler, urls_file, wraps in parse_endpoints(index):
+        ep = analyze_handler(handler, index, near=urls_file, url_decos=wraps)
         ep.route = route
         results.append(ep)
     # DRF routers — `router.register("prefix", ViewSet)` anywhere in the repo

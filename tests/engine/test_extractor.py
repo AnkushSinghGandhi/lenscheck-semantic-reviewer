@@ -692,6 +692,44 @@ def test_default_reverse_manager_name_still_resolves_for_a_typed_owner(tmp_path)
     assert "Note:read" in _mini_repo(tmp_path, REL_MODELS, view)
 
 
+MGR_MODELS = ("from django.db import models\nfrom taggit.managers import TaggableManager\n"
+              "class ActiveManager(models.Manager):\n    pass\n"
+              "class TopicQuerySet(models.QuerySet):\n    pass\n"
+              "class Base(models.Model):\n    live = ActiveManager()\n    class Meta:\n        abstract = True\n"
+              "class Topic(Base):\n    objects = models.Manager()\n    active = ActiveManager()\n"
+              "    published = TopicQuerySet.as_manager()\n"
+              "    tags = TaggableManager()\n"
+              "    class Status(models.TextChoices):\n        OPEN = 'o'\n")
+
+
+def test_a_manager_under_another_name_reads_and_writes_its_model(tmp_path):
+    # `Topic.active.filter(...)` is the same query as `Topic.objects.filter(...)`, on a narrower manager
+    view = ("from .models import Topic\ndef v(request):\n"
+            "    a = list(Topic.active.filter(id=1))\n"        # declared on the model
+            "    b = Topic.live.count()\n"                       # declared on an abstract base
+            "    Topic.published.create(id=2)\n")                # QuerySet.as_manager()
+    assert {"Topic:read", "Topic:write"} <= _mini_repo(tmp_path, MGR_MODELS, view)
+
+
+def test_an_attribute_that_is_not_a_manager_reads_nothing(tmp_path):
+    view = ("from .models import Topic\ndef v(request):\n"
+            "    return [Topic.Status.choices, Topic._meta.get_fields(), Topic.related.all(), Topic.tags.all()]\n")
+    assert _mini_repo(tmp_path, MGR_MODELS, view) == set()
+
+
+def test_a_generic_view_queryset_on_a_named_manager_reads_its_model(tmp_path):
+    import os
+    from lenscheck.engine import analyze_repo
+    os.makedirs(tmp_path / "app")
+    (tmp_path / "app/models.py").write_text(MGR_MODELS)
+    (tmp_path / "app/urls.py").write_text("from django.urls import path\nfrom . import views\n"
+                                          "urlpatterns = [path('v/', views.TopicList.as_view())]\n")
+    (tmp_path / "app/views.py").write_text("from django.views.generic import ListView\nfrom .models import Topic\n"
+                                           "class TopicList(ListView):\n    queryset = Topic.active.all()\n")
+    ep = [e for e in analyze_repo(str(tmp_path)) if e.route == "v/"][0]
+    assert any(i.startswith("Topic:read") for i in ep.e3_db_tables.items), ep.e3_db_tables.items
+
+
 def test_reverse_one_to_one_accessor_reads_and_types_the_source_model(tmp_path):
     view = ("from django.contrib.auth.models import User\ndef v(request):\n"
             "    user = User.objects.get(id=1)\n    user.profile.token = ''\n    user.profile.save()\n")

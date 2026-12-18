@@ -13,6 +13,7 @@ import pytest
 
 from lenscheck import gitutil
 from lenscheck.repo import schema_dump
+from lenscheck.server import jobs as jobs_mod
 from lenscheck.server import serve
 
 
@@ -83,20 +84,13 @@ def test_option_like_refs_are_refused_before_git(layout):
 
 def test_allowlist_resolves_traversal_before_matching(layout):
     sneaky = quote(os.path.join(layout["allowed"], "..", "other"))   # contains the allowed substring
-    with _serve(allowed=[layout["allowed"]]) as addr:
+    subprocess.run(["git", "init", "-q", layout["repo"]], check=True)       # a repo the dashboard may read
+    jobs = jobs_mod.Jobs(jobs_mod.Store(str(layout["tmp"] / "results")), {"local": True, "clone_dir": None,
+                         "allowed_orgs": [], "timeout": 60, "policy": None, "out": str(layout["tmp"])})
+    with _serve(allowed=[layout["allowed"]], jobs=jobs, local_owner=True) as addr:
         assert _get(addr, f"/api/source?repo={sneaky}&path=x.py")[0] == 403
         ok = _get(addr, f"/api/source?repo={quote(layout['repo'])}&path=app/x.py&ref=WORKTREE")
         assert ok[0] == 200 and ok[1]["found"] is True
-
-
-def test_crossrepo_schema_must_be_json_inside_the_allowlist(layout):
-    a, b = os.path.join(layout["allowed"], "a"), os.path.join(layout["allowed"], "b")
-    os.makedirs(a)
-    os.makedirs(b)
-    repos = quote(f"{a},{b}")
-    with _serve(allowed=[layout["allowed"]]) as addr:
-        for bad in (layout["secret"], os.path.join(layout["allowed"], "s.txt"), "/etc/passwd"):
-            assert _get(addr, f"/api/crossrepo?repos={repos}&schema={quote(bad)}")[0] == 403, bad
 
 
 def test_git_clone_never_parses_the_repo_as_an_option(monkeypatch, tmp_path):
@@ -120,9 +114,8 @@ def test_crossrepo_branch_suffix_never_becomes_a_git_option(layout):
     from lenscheck.repo import crossrepo
     with pytest.raises(RuntimeError, match="option-like"):
         crossrepo._resolve(layout["repo"] + "@--orphan")
-    with _serve(repo=layout["repo"]) as addr:
-        st, body = _get(addr, f"/api/crossrepo?repos={quote(layout['repo'])}@--orphan,{quote(layout['repo'])}")
-        assert st == 500 and "option-like" in body["error"]
+    with pytest.raises(ValueError, match="invalid branch"):              # the dashboard's request never gets there
+        jobs_mod.job_specs("crossrepo", {"repos": f"{layout['repo']}@--orphan,{layout['repo']}"}, lambda r: True)
 
 
 def test_crossrepo_impact_inputs_never_reach_git_as_options(layout):
@@ -130,14 +123,6 @@ def test_crossrepo_impact_inputs_never_reach_git_as_options(layout):
     target = layout["tmp"] / "pwned.txt"
     with pytest.raises(ValueError, match="option-like"):              # the CLI path has no boundary check
         crossrepo._changed_files(layout["repo"], f"--output={target}")
-    a, b = os.path.join(layout["allowed"], "a"), os.path.join(layout["allowed"], "b")
-    os.makedirs(a)
-    os.makedirs(b)
-    repos = quote(f"{a},{b}")
-    with _serve() as addr:
-        assert _get(addr, f"/api/crossrepo?repos={repos}&changed={quote(a)}&since=--output={quote(str(target))}")[0] == 400
-        st, body = _get(addr, f"/api/crossrepo?repos={repos}&changed={quote(layout['other'])}")
-        assert st == 400 and "one of the repos" in body["error"]       # not analyzed = not allowlist-checked
     assert not list(layout["tmp"].glob("pwned*"))
 
 

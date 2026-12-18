@@ -53,8 +53,11 @@ def test_secret_in_an_external_url_is_redacted(tmp_path):
         "import requests\n"
         "def go(request):\n"
         f"    requests.get('https://maps.googleapis.com/x?key={fake}&input=' + request.GET['q'])\n"
+        "    requests.post('https://crm.example.com/Lead.Capture?accessKey=u4ccess&secretKey=s3cretk&mode=1')\n"
+        "    requests.post(f'https://accounts.example.com/oauth/token?refresh_token=1000.r3fresh&client_id={cid}')\n"
         "    return requests.get('https://api.example.com/y?token=s3cr3t&page=2')\n")
     f = facts(by_route(analyze_repo(str(tmp_path)), "go/"), "e4_external")
     text = " ".join(f)
-    assert fake not in text and "s3cr3t" not in text, f
+    assert not any(s in text for s in (fake, "s3cr3t", "u4ccess", "s3cretk", "1000.r3fresh")), f
+    assert "accessKey=<redacted>&secretKey=<redacted>&mode=1" in text and "client_id={cid}" in text, f
     assert "maps.googleapis.com/x?key=<redacted>&input=" in text and "token=<redacted>&page=2" in text, f

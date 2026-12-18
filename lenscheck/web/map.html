@@ -23,7 +23,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,S
 a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 
-/* ---- top nav (matches the review UI) ---- */
+/* ---- top nav ---- */
 nav.top{display:flex;align-items:center;gap:14px;height:54px;padding:0 18px;
   border-bottom:1px solid var(--line);background:var(--sidebar);position:sticky;top:0;z-index:10}
 nav.top .brand{display:flex;align-items:center;gap:9px;font-weight:800;letter-spacing:.3px}
@@ -100,7 +100,6 @@ main{padding:20px;max-width:1200px;margin:auto}
 svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
 svg .elabel{fill:#adbac7;font-size:10.5px}
 .empty{color:var(--mut);padding:48px;text-align:center}
-body.static .live-only{display:none}
 .fact.clk{cursor:pointer}.fact.clk:hover .loc{text-decoration:underline}
 .snippet{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
 .snhead{padding:6px 10px;font:12px ui-monospace,monospace;color:var(--mut);border-bottom:1px solid var(--line)}
@@ -115,10 +114,7 @@ body.static .live-only{display:none}
   <div class="brand"><svg class="lensmark" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#FF5A2B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg> <span class="g">Lenscheck</span></div>
   <small>repo map</small>
   <div class="spacer"></div>
-  <a class="navbtn live-only" href="/" data-g="nav-review">☑ Review</a>
   <button class="navbtn on" data-g="nav-map">🗺 Repo Map</button>
-  <a class="navbtn live-only" href="crossrepo" onclick="this.href='crossrepo'+(REPO?'?repos='+encodeURIComponent(REPO+(REF?'@'+REF:'')):'')" data-g="nav-crossrepo">🔀 Cross-repo</a>
-  <a class="navbtn live-only" href="flow" data-g="nav-flow">🧭 Flow</a>
   <button class="navbtn" onclick="lcGlossaryOpen()" data-g="nav-glossary">📖 Glossary</button>
   <button class="navbtn" id="themeBtn" onclick="toggleTheme()" data-g="nav-theme">☀</button>
   <a class="domain" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" target="_blank" rel="noopener" title="Lenscheck — visit the site">🌐 <b>lenscheck on GitHub</b></a>
@@ -127,10 +123,6 @@ body.static .live-only{display:none}
 </nav>
 <div class="controls">
   <div class="crow">
-    <input id="repo" class="mono live-only" data-g="repo-path" placeholder="/path/to/repo or github url" onchange="loadRefs(this.value.trim(),'')">
-    <input id="ref" class="mono live-only" list="refList" data-g="branch-pick" placeholder="branch: working tree" onchange="load()">
-    <datalist id="refList"></datalist>
-    <button class="primary live-only" onclick="load()">Map</button>
     <input id="q" class="mono" data-g="search" placeholder="🔎 search route, handler, table, host…" oninput="render()">
     <a class="seed" href="#" onclick="downloadSeed();return false" data-g="inv-seed">⚖ invariant seed</a>
   </div>
@@ -138,11 +130,12 @@ body.static .live-only{display:none}
   <div class="chips" id="kchips"></div>
 </div>
 <main>
-  <div class="sub" id="summary">Enter a repo and hit <b>Map</b> — every endpoint, grouped by app, worst-first.</div>
+  <div class="sub" id="summary">No map in this page: export one with <code>lenscheck map --html</code>, or see it live in the dashboard with <code>lenscheck serve</code>.</div>
   <div class="posture" id="posture"></div>
   <div id="apps"></div>
 </main>
 <script src="glossary.js"></script>
+<script src="graph.js"></script>
 <script>
 const $=s=>document.querySelector(s), esc=s=>(s||"").replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // light / dark theme — persisted; head script sets it pre-paint, this syncs the button + toggles
@@ -153,7 +146,7 @@ function toggleTheme(){applyTheme(document.documentElement.getAttribute("data-th
 applyTheme(document.documentElement.getAttribute("data-theme")||"dark");
 const clip=(s,n)=>{s=s||"";return s.length>n?s.slice(0,n-1)+"…":s;};
 const graphZoom=1;
-let DATA=null, filter="all", REPO=null, REF="";
+let DATA=null, filter="all";
 const SEV=["🔴","🟠","🟡","🟢"];
 const FILTERS=[["all","all","map-all"],["🔴","🔴","sev-crit"],["🟠","🟠","sev-high"],["open","open","tag-open"],
   ["write","write","op-write"],["pii","pii","tag-pii"],["external","external","op-external"],
@@ -165,8 +158,6 @@ const KIND_LBL={http:"🌐 api",task:"⏱ tasks",command:"⌘ commands",signal:"
 const G_SEV={"🔴":"sev-crit","🟠":"sev-high","🟡":"sev-med","🟢":"sev-low"};
 const G_KIND={http:"ent-http",task:"ent-task",command:"ent-command",signal:"ent-signal"};
 const G_TAG={open:"tag-open",read:"op-read",write:"op-write",external:"op-external",async:"op-async",cache:"op-cache",pii:"tag-pii"};
-const G_NODE={route:"node-route",handler:"node-handler",table:"node-table",table_write:"node-table-write",dbtable:"node-dbtable",
-  external:"node-external",async:"node-async",cache:"node-cache"};
 const activeKinds=new Set(KINDS);     // entrypoint kind — its own multi-select row, combinable with the chips above
 function toggleKind(k){activeKinds.has(k)?activeKinds.delete(k):activeKinds.add(k);render();}
 
@@ -179,33 +170,8 @@ function downloadSeed(){
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
   a.download="lenscheck-invariants.seed.json"; a.click(); URL.revokeObjectURL(a.href);
 }
-async function boot(){
-  if(window.__MAP_EMBEDDED__){ DATA=window.__MAP_EMBEDDED__; document.body.classList.add("static"); render(); return; }
-  const P=new URLSearchParams(location.search), urlRepo=P.get("repo");
-  if(urlRepo){ $("#repo").value=urlRepo; await loadRefs(urlRepo,P.get("ref")||""); load(); return; }
-  try{const c=await (await fetch("/api/config")).json(); if(c.repo){$("#repo").value=c.repo; await loadRefs(c.repo,""); load();}}catch(e){}
-}
-// branch picker (type-to-filter — big repos have 1000+ branches); empty = the working tree on disk
-async function loadRefs(repo,pick){
-  const inp=$("#ref"), dl=$("#refList"); inp.value=pick||""; dl.innerHTML=""; inp.placeholder="branch: working tree";
-  if(!repo)return;
-  try{const d=await (await fetch("/api/refs?repo="+encodeURIComponent(repo))).json();
-    if(d.current)inp.placeholder="branch: working tree ("+d.current+")";
-    dl.innerHTML=(d.branches||[]).map(b=>`<option value="${esc(b)}">`).join("");
-  }catch(e){}
-}
-async function load(){
-  const repo=$("#repo").value.trim(); if(!repo)return;
-  REPO=repo; REF=$("#ref").value.trim();
-  const P=new URLSearchParams(location.search); P.set("repo",repo); REF?P.set("ref",REF):P.delete("ref");
-  history.replaceState(null,"","?"+P);    // shareable: the URL names the repo + branch on screen
-  $("#summary").textContent="Analyzing "+repo+(REF?" @ "+REF:"")+" …"; $("#apps").innerHTML="";
-  try{
-    const r=await fetch("/api/map?repo="+encodeURIComponent(repo)+(REF?"&ref="+encodeURIComponent(REF):""));
-    DATA=await r.json();
-    if(DATA.error){$("#summary").textContent="Error: "+DATA.error;return;}
-    render();
-  }catch(e){$("#summary").textContent="Failed: "+e;}
+function boot(){       // an exported map (`lenscheck map --html`) carries its data; the live one is the dashboard
+  if(window.__MAP_EMBEDDED__){ DATA=window.__MAP_EMBEDDED__; render(); }
 }
 
 function epMatches(e){
@@ -273,71 +239,19 @@ function drawEp(det){
     (q.writes.length?` → writes ${esc(q.writes.join(", "))}`:"")+`</div>`).join("");
   box.innerHTML=(e.sev==="🔴"||e.sev==="🟠"?`<div class="why" data-g="why">${e.sev} ${esc(e.why)}</div>`:"")+
     (enq?`<div class="wtl"><h4 data-g="enqueues">Enqueues (async)</h4>${enq}</div>`:"")+
-    drawGraph(e.graph)+
+    LCGraph.draw(e.graph)+
     `<div class="wtl"><h4 data-g="where">Where to look</h4>${facts||'<div class="fact" style="color:var(--mut)">—</div>'}${unk}</div>`;
 }
 
-/* ---- click a node or fact → show its source (live server only) ---- */
-async function showSource(loc, el){
+/* ---- click a node or fact → where it is; reading its source needs the dashboard (lenscheck serve) ---- */
+function showSource(loc, el){
   const det=el.closest(".detail"); if(!det)return;
   let box=det.querySelector(".snippet");
   if(!box){ box=document.createElement("div"); box.className="snippet"; det.appendChild(box); }
-  const i=loc.lastIndexOf(":"), path=i>0?loc.slice(0,i):loc, line=i>0?(+loc.slice(i+1)||1):1;
-  if(!REPO){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — source view needs the live server</div>`; return; }
-  box.innerHTML=`<div class="snhead">${esc(path)}:${line} · loading…</div>`;
-  try{
-    const d=await (await fetch(`/api/source?repo=${encodeURIComponent(REPO)}&ref=${encodeURIComponent(REF||"WORKTREE")}&path=${encodeURIComponent(path)}&line=${line}`)).json();
-    if(!d.found){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — not found at HEAD</div>`; return; }
-    const rows=d.lines.map((ln,k)=>{const n=d.start+k;
-      return `<div class="snline${n===d.line?' hl':''}"><span class="snn">${n}</span><span class="snc">${esc(ln)||' '}</span></div>`;}).join("");
-    box.innerHTML=`<div class="snhead">${esc(path)}:${line}</div><div class="sncode">${rows}</div>`;
-    box.scrollIntoView({block:"nearest"});
-  }catch(e){ box.innerHTML=`<div class="snhead">${esc(path)}:${line} — ${esc(String(e))}</div>`; }
+  box.innerHTML=`<div class="snhead">${esc(loc)} — open the repo in the dashboard (lenscheck serve) to read the source</div>`;
 }
 
-/* ---- flow graph (ported from the review UI) ---- */
-function drawGraph(g){
-  const byType=t=>g.nodes.filter(n=>n.type===t);
-  const route=byType("route"), handler=byType("handler");
-  const leaves=g.nodes.filter(n=>!["route","handler","dbtable"].includes(n.type));
-  const dbt=byType("dbtable");
-  const rowH=44, top=24, colR=16, boxH=26, LABELGAP=130;
-  const w=lbl=>Math.min(260,Math.max(90,clip(lbl,34).length*7.2+22));
-  const maxW=list=>list.reduce((m,n)=>Math.max(m,w(n.label)),90);
-  const colH=colR+maxW(route)+LABELGAP, colL=colH+maxW(handler)+90;
-  const rows=Math.max(route.length,handler.length,leaves.length,1), H=rows*rowH+top*2, yMid=H/2, pos={};
-  const place=(list,x)=>{const s=yMid-(list.length-1)*rowH/2;list.forEach((n,i)=>pos[n.id]=[x,s+i*rowH]);};
-  place(route,colR);place(handler,colH);place(leaves,colL);
-  const colT=colL+maxW(leaves)+90;
-  dbt.forEach(n=>{const pe=g.edges.find(e=>e.to===n.id);pos[n.id]=[colT,(pe&&pos[pe.from])?pos[pe.from][1]:yMid];});
-  function nodeSvg(n){
-    const [x,y]=pos[n.id],ww=w(n.label);let stroke="#6e7681";
-    if(n.type==="handler")stroke="var(--link)";else if(n.type==="external")stroke="var(--crit)";
-    else if(n.type==="async")stroke="var(--purple)";else if(n.type==="cache")stroke="#39c5cf";
-    else if(n.type==="dbtable")stroke=n.explicit===false?"#8b6f3f":"#57ab5a";
-    else if(n.type==="table")stroke=(n.kind||"").includes("write")?"var(--high)":"#6e7681";
-    else if(n.type==="route")stroke="#8b949e";
-    const pii=n.pii?`<circle cx="${x+ww-8}" cy="${y-boxH/2+2}" r="5" fill="var(--crit)" data-g="pii-dot"></circle>`:"";
-    const tip=[n.label,n.type==="handler"&&n.auth?n.auth:"",n.loc||"",n.loc?"(click for source)":""].filter(Boolean).join("  ·  ");
-    const click=n.loc?`onclick="showSource('${esc(n.loc).replace(/'/g,'')}',this)" style="cursor:pointer"`:"";
-    const g=G_NODE[n.type==="table"&&(n.kind||"").includes("write")?"table_write":n.type]||"graph";
-    return `<g ${click} data-g="${g}" data-gx="${esc(tip)}"><rect x="${x}" y="${y-boxH/2}" width="${ww}" height="${boxH}" rx="6" `+
-      `fill="var(--panel)" stroke="${stroke}" stroke-width="1.8"/>`+
-      `<text x="${x+9}" y="${y+4}">${esc(clip(n.label,34))}</text>${pii}</g>`;
-  }
-  function edgeSvg(e){
-    const s=pos[e.from],t=pos[e.to];if(!s||!t)return"";
-    const x1=s[0]+w(g.nodes.find(n=>n.id===e.from).label),y1=s[1],x2=t[0],y2=t[1],mx=(x1+x2)/2;
-    const col=e.kind&&e.kind.includes("write")?"var(--high)":e.kind==="calls"?"var(--crit)":
-      e.kind==="dispatches"?"var(--purple)":(e.kind&&e.kind.startsWith("table"))?"#57ab5a":"#6e7681";
-    const horiz=Math.abs(y1-y2)<8,lx=horiz?(x1+x2)/2:x2-8,ly=horiz?y1-9:y2-6,anchor=horiz?"middle":"end";
-    return `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${col}" stroke-width="1.4" opacity=".55"/>`+
-      `<text class="elabel" x="${lx}" y="${ly}" text-anchor="${anchor}" opacity=".85" data-g="edge-label" data-gx="${esc(e.kind||"")}">${esc(e.kind||"")}</text>`;
-  }
-  const width=(dbt.length?colT+maxW(dbt):colL+maxW(leaves))+24;
-  return `<svg width="100%" viewBox="0 0 ${width} ${H}" style="max-width:${width}px">`+
-    g.edges.map(edgeSvg).join("")+g.nodes.map(nodeSvg).join("")+`</svg>`;
-}
+LCGraph.onNode=showSource;       // a graph node with a source line opens it below
 boot();
 </script>
 </body></html>
