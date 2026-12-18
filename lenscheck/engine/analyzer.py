@@ -59,6 +59,8 @@ ORM_READ = {"get", "filter", "all", "values", "values_list", "count", "exists",
 # or the write (`X.objects.using(db).bulk_create(...)` writes X and reads nothing)
 _QS_BUILDERS = {"using", "select_related", "prefetch_related", "only", "defer", "order_by", "distinct",
                 "select_for_update", "reverse", "alias"}
+# they SELECT the row first, then insert or update it: a read and a write (a queryset .delete() stays a write)
+_READ_THEN_WRITE = {"get_or_create", "update_or_create"}
 ORM_WRITE = {"create", "update", "save", "delete", "bulk_create", "bulk_update",
              "get_or_create", "update_or_create", "insert", "add", "set", "remove"}
 
@@ -1152,6 +1154,10 @@ class FactCollector(ast.NodeVisitor):
                     self.db.append((model, kind, fl, ln))
                     if union:
                         self.maybe_db.append((union, kind, fl, ln))
+                    if method in _READ_THEN_WRITE:
+                        self.db.append((model, "read", fl, ln))
+                        if union:
+                            self.maybe_db.append((union, "read", fl, ln))
                 if kind == "write":
                     self._note_write_cols(model, method, node, fl, ln)
             # Django FK traversal in filter/exclude/get kwargs: `fk_field__col__gte=val`

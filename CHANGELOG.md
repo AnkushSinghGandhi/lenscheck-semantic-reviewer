@@ -76,6 +76,7 @@
   (a bare manager) reads the model, like `get_object_or_404(File, …)`.
   A library import stays the library's when the repo has a same-named package (a `requests/` or `django/` folder
   somewhere inside it): `from django.shortcuts import redirect` is Django's, so no repo `redirect` is followed.
+  `get_or_create` and `update_or_create` count as a read and a write (they select the row first).
 - **Files a Python can't parse are no longer dropped silently:** `type X = …` aliases (Python 3.12) are blanked so
   the rest of the file still reads on an older Python, and anything else is listed: a review says which changed files
   it could not read (and no longer claims "nothing new" for them), and the Repo map names them.
