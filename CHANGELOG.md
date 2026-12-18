@@ -66,6 +66,16 @@
   repo any more. A `typing.overload` stub gives way to the real definition. A module imported by its dotted name
   from below a source folder (`from college_predictor.helpers import sa_cache`, code under `backend/apps/`) is
   followed when exactly one repo file ends with that name.
+  A service object a class keeps on `self` (`self.dao = QuestionDao()` in `__init__`, a module-level instance, or
+  a class-level one) is followed, so `self.dao.question_list()` counts what the DAO reads and writes. A repo class
+  that subclasses an HTTP client (`SafeSession(requests.Session)`, a urllib3 pool) is an outside client: building
+  one, a function annotated to return one (read where that function is defined), or a parameter annotated with
+  one; only HTTP verbs count on it (`merge_environment_settings` is local work).
+  A Django queryset builder inside a longer chain (`using`, `select_related`, `select_for_update`, …) adds no read:
+  `Log.objects.using("logs").bulk_create(...)` writes Log and reads nothing. `get_object_or_404(File.objects, …)`
+  (a bare manager) reads the model, like `get_object_or_404(File, …)`.
+  A library import stays the library's when the repo has a same-named package (a `requests/` or `django/` folder
+  somewhere inside it): `from django.shortcuts import redirect` is Django's, so no repo `redirect` is followed.
 - **Files a Python can't parse are no longer dropped silently:** `type X = …` aliases (Python 3.12) are blanked so
   the rest of the file still reads on an older Python, and anything else is listed: a review says which changed files
   it could not read (and no longer claims "nothing new" for them), and the Repo map names them.

@@ -55,6 +55,10 @@ _DJANGO_LOOKUPS = {
 # ORM read vs write method names
 ORM_READ = {"get", "filter", "all", "values", "values_list", "count", "exists",
             "first", "last", "aggregate", "annotate", "none", "get_or_none"}
+# Django queryset builders: they shape a query and run nothing, so inside a longer chain the outer call is the read
+# or the write (`X.objects.using(db).bulk_create(...)` writes X and reads nothing)
+_QS_BUILDERS = {"using", "select_related", "prefetch_related", "only", "defer", "order_by", "distinct",
+                "select_for_update", "reverse", "alias"}
 ORM_WRITE = {"create", "update", "save", "delete", "bulk_create", "bulk_update",
              "get_or_create", "update_or_create", "insert", "add", "set", "remove"}
 
@@ -146,6 +150,8 @@ class RepoIndex:
         self.module_imports: dict[str, dict] = {}  # file -> {alias: stem} for relative module imports
         self.far_imports: dict[str, dict] = {}     # file -> {alias: module file} found by dotted suffix (extended walk)
         self.py_names: set = set()                 # every directory and module name in the repo
+        self._mod_parts: dict = {}                 # last name -> [dotted parts of a repo module or package]
+        self._pkg_dirs: set = set()                # dotted parts of every package (a dir with __init__.py)
         self.import_aliases: dict[str, dict] = {}  # file -> {asname: name} from `from x import Name as Alias`
         self.from_imports: dict[str, dict] = {}    # file -> {local name: [(module, name, level)]} from `from m import n`
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
@@ -170,6 +176,11 @@ class RepoIndex:
         for path in self._iter_py():
             parts = os.path.relpath(path, self.root)[:-3].split(os.sep)
             self.py_names.update(parts)
+            mod = tuple(parts[:-1]) if parts[-1] == "__init__" else tuple(parts)
+            if parts[-1] == "__init__":
+                self._pkg_dirs.add(mod)
+            if mod:
+                self._mod_parts.setdefault(mod[-1], []).append(mod)
             by_stem.setdefault(parts[-1], []).append((parts, path))
             try:
                 src = open(path, encoding="utf-8").read()
@@ -456,6 +467,31 @@ class RepoIndex:
         if len(keep) != len(cands):
             _ext_would_fire()
         return keep
+
+    def is_repo_module(self, module: str) -> bool:
+        """Is the dotted `module` this repo's, not a library's? A dotted name must match a repo module or package by
+        all of its path (`college_predictor.helpers` ↔ …/college_predictor/helpers.py). A bare top name (`requests`)
+        must be importable at the top: a module or package outside any package, or the top of a dotted import that
+        matched. sentry's `slack/requests/` package does not make `requests` a repo module."""
+        memo = self.__dict__.setdefault("_repo_mod_memo", {})
+        if module not in memo:
+            segs = tuple(module.split("."))
+            if len(segs) > 1:
+                memo[module] = any(m[-len(segs):] == segs for m in self._mod_parts.get(segs[-1], ()))
+            else:
+                memo[module] = segs[0] in self._repo_tops()
+        return memo[module]
+
+    def _repo_tops(self):
+        if "_tops" not in self.__dict__:
+            tops = {m[-1] for ms in self._mod_parts.values() for m in ms if m[:-1] not in self._pkg_dirs}
+            for imps in self.from_imports.values():
+                for lst in imps.values():
+                    for module, _o, level in lst:
+                        if not level and "." in module and self.is_repo_module(module):
+                            tops.add(module.split(".")[0])
+            self._tops = tops
+        return self._tops
 
     def find_class(self, name: str, near: str = ""):
         return _pick(self._visible(self.classes.get(name)), near)
@@ -847,6 +883,7 @@ class FactCollector(ast.NodeVisitor):
         self.typed_calls = []  # (ClassName, method) called as Model.method(...)
         self.manager_calls = []  # (Model, method) for Model.objects.<custom>() — follow into its Manager
         self.manager_fallback = []  # (Model, method, file, line) — a read added only if the Manager is unresolved
+        self._chained = set()       # ids of calls that are the receiver of a longer call chain
         self.call_arg_models = {}  # call-key -> [model|None per positional arg]; binds a helper's param
                                    # to the model actually passed (`fetch_all(Product)` → param=Product)
         self.call_arg_insts = {}   # call-key -> [[binding|None per positional arg], …] — one list per distinct
@@ -906,6 +943,13 @@ class FactCollector(ast.NodeVisitor):
         prop = self.index.property_def(owner, expr.attr)
         m = _anno_model(prop.returns) if prop is not None else None
         return m if m and _is_model(self.index, m) else None
+
+    def _self_service(self, expr):
+        """The repo class behind `self.<attr>` when the class builds it as a service object, else None."""
+        if not (isinstance(expr.value, ast.Name) and expr.value.id in ("self", "cls") and self.self_type
+                and self.index is not None):
+            return None
+        return _self_attr_types(self.index, self.self_type, os.path.join(self.index.root, self.file)).get(expr.attr)
 
     def _typed_model(self, expr):
         """The repo model a receiver holds: `self` in a model method, or a local typed by an ORM fetch."""
@@ -1011,6 +1055,10 @@ class FactCollector(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call):
         f = node.func
         fl, ln = self._loc(node)
+        cur = f.value if isinstance(f, ast.Attribute) else None
+        while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):   # visited before its receivers
+            self._chained.add(id(cur))
+            cur = cur.func.value
         # inside a followed custom-Manager method: `self.create()/save()/filter()/…` acts on the model
         # the manager MANAGES (set via manager_model), so resolve it to that model's table — this is
         # what makes `Order.objects.import_batch()`'s `self.create()` a real write, not a fallback read.
@@ -1079,6 +1127,8 @@ class FactCollector(ast.NodeVisitor):
                        # tables) names the real table; a model-level read here would double-count it.
             elif method == "none":
                 pass   # `.none()` is an empty queryset: no query runs
+            elif method in _QS_BUILDERS and id(node) in self._chained:
+                pass   # a builder inside a longer chain: the outer call is the read or the write
             elif method not in ORM_READ and method not in ORM_WRITE and model[:1].isupper():
                 # a non-standard method on `Model.objects` is a CUSTOM MANAGER method (`Order.objects.
                 # import_batch(...)`). Follow into the Manager to get its real reads/writes; the read
@@ -1129,6 +1179,12 @@ class FactCollector(ast.NodeVisitor):
                 and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id[:1].isupper() \
                 and node.args[0].id not in self.assigned_names:      # skip a local model *alias* (see __init__)
             self.db.append((node.args[0].id, "read", fl, ln))
+        # get_object_or_404(File.objects, pk=…) / (Addon.unfiltered, …): a bare manager, no method call to match
+        elif isinstance(f, ast.Name) and f.id in {"get_object_or_404", "get_list_or_404"} and node.args \
+                and isinstance(node.args[0], ast.Attribute) and isinstance(node.args[0].value, ast.Name) \
+                and node.args[0].value.id[:1].isupper() and self.index is not None \
+                and self.index.is_manager(node.args[0].value.id, node.args[0].attr):
+            self.db.append((node.args[0].value.id, "read", fl, ln))
         # instance .save()/.delete() — resolve `var.save()` to its model when we know the type,
         # but skip non-ORM receivers (cache/session/storage) so they aren't mislabeled DB writes.
         if isinstance(f, ast.Attribute) and f.attr in {"save", "delete"} and not model \
@@ -1216,6 +1272,13 @@ class FactCollector(ast.NodeVisitor):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
+                if not c and isinstance(f.value, ast.Call):
+                    c = self._repo_client(f.value)
+                if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
+                    svc = self._self_service(f.value)
+                    sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
+                    lib = _http_lib(self.index, svc, sfile) if sfile else None
+                    c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
         elif isinstance(f, ast.Name):
@@ -1265,6 +1328,15 @@ class FactCollector(ast.NodeVisitor):
             target = self._receiver_model(f.value)
             self.typed_calls.append((target, f.attr))
             self._note_args(f"{target}.{f.attr}", node)
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
+            # `self.dao.question_list()` where `__init__` set `self.dao = QuestionDao()`: only the extended walk
+            # follows it, so the older walk's budget is spent exactly as before
+            if _EXT:
+                target = self._self_service(f.value)
+                self.typed_calls.append((target, f.attr))
+                self._note_args(f"{target}.{f.attr}", node)
+            else:
+                _ext_would_fire()
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Call) \
                 and isinstance(f.value.func, ast.Name) and f.value.func.id[:1].isupper():
             # Service().method(...)  e.g. ProductService().get_product_details(...)
@@ -1296,9 +1368,39 @@ class FactCollector(ast.NodeVisitor):
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
 
+    def _repo_client(self, call):
+        """(library, verbs) when `call` builds an HTTP client through repo code: a repo subclass of one
+        (`SafeSession()`), or a function or method annotated to return one (`build_session()`,
+        `self.build_session()` → SafeSession)."""
+        if not isinstance(call, ast.Call) or self.index is None:
+            return None
+        near = os.path.join(self.index.root, self.file)
+        f, c = call.func, _ctor_name(call)
+        cfile = near
+        if c and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):     # `http.SafeSession()`
+            cfile = self.index.imports_for(near).get(f.value.id) or \
+                self.index.far_imports.get(near, {}).get(f.value.id) or near
+        lib = _http_lib(self.index, c, cfile) if c else None
+        if not lib:
+            fn = ffile = None
+            if isinstance(f, ast.Name):
+                fn, ffile = self.index.find_func_imported(f.id, near)
+                if fn is None:
+                    fn, ffile = self.index.find_func(f.id, near=near, toplevel_only=True)
+            elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in ("self", "cls") \
+                    and self.self_type:
+                fn = _inherited_methods(self.index, self.self_type, near=near, resolve=True).get(f.attr)
+                ffile = getattr(fn, "lc_file", None) or near
+            if getattr(fn, "returns", None) is not None:
+                # read the annotation where the function is defined: `-> Session` there may be objectstore's
+                lib = _anno_http(self.index, fn.returns, ffile)
+        return (lib, _HTTP_VERBS) if lib else None
+
     def _note_client(self, target, value):
-        c = _client_of(value.value if isinstance(value, ast.Await) else value, self.index,
-                       os.path.join(self.index.root, self.file) if self.index is not None else None)
+        v = value.value if isinstance(value, ast.Await) else value
+        c = _client_of(v, self.index,
+                       os.path.join(self.index.root, self.file) if self.index is not None else None) \
+            or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
             self.ext_clients[key] = c
@@ -1387,6 +1489,10 @@ class FactCollector(ast.NodeVisitor):
         # a parameter annotated with a model type resolves `param.save()` inside the body
         for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
             self.local_names.add(a.arg)          # a param (e.g. a callback) shadows any global name
+            lib = _anno_http(self.index, a.annotation, os.path.join(self.index.root, self.file)) \
+                if a.annotation is not None and self.index is not None else None
+            if lib:                              # `session: SafeSession`: what it sends goes out
+                self.ext_clients[a.arg] = (lib, _HTTP_VERBS)
             m = _anno_model(a.annotation)
             if m and self.index is not None and self.index.find_class(m)[0] is None \
                     and not _is_external_model(self.index, m, os.path.join(self.index.root, self.file)):
@@ -2189,6 +2295,56 @@ _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach",
                  "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
 
 
+_HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
+                      "aiohttp": {"ClientSession"}, "aiohttp.client": {"ClientSession"},
+                      "urllib3": {"PoolManager", "HTTPConnectionPool", "HTTPSConnectionPool"},
+                      "urllib3.poolmanager": {"PoolManager"},
+                      "urllib3.connectionpool": {"HTTPConnectionPool", "HTTPSConnectionPool"}}
+# what a repo-built client sends with; anything else on it (merge_environment_settings, mount) is local work
+_HTTP_VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "request", "send", "urlopen", "stream"}
+
+
+def _http_lib(index, name, file, _stack=()):
+    """The HTTP library ("requests", "httpx", "aiohttp", "urllib3") whose client class `name` is, seen from `file`:
+    imported from that library, or a repo class subclassing one at any depth (sentry's SafeSession → Session →
+    requests.Session). A name imported from any other library (sqlalchemy's Session) is not one."""
+    for module, orig, level in index.from_imports.get(file, {}).get(name, ()):
+        # the library itself first: sentry has slack/requests/ and discord/requests/ packages, so a repo dir
+        # named `requests` must not hide `from requests import Session`
+        if not level and orig in _HTTP_CLIENT_BASES.get(module, ()):
+            return module.split(".")[0]
+        if not level and not index.is_repo_module(module):
+            return None
+    memo = index.__dict__.setdefault("_http_lib_memo", {})
+    if (name, file) in memo:
+        return memo[(name, file)]
+    memo[(name, file)] = None                       # a cycle through the bases finds nothing
+    cls, cfile = index.find_class(name, near=file)
+    if cls is not None and cfile != file and not index.from_imports.get(file, {}).get(name):
+        cls = None              # neither defined nor imported in `file`: a same-named class elsewhere is a guess
+    lib = None
+    if cls is not None and name not in _stack:
+        for b in cls.bases:
+            if isinstance(b, ast.Attribute) and isinstance(b.value, ast.Name):           # requests.Session
+                lib = b.value.id if b.attr in _HTTP_CLIENT_BASES.get(b.value.id, ()) else None
+            elif isinstance(b, ast.Name):
+                lib = _http_lib(index, b.id, cfile, _stack + (name,))
+            if lib:
+                break
+    memo[(name, file)] = lib
+    return lib
+
+
+def _anno_http(index, ann, file):
+    """The HTTP library behind a type annotation: `session: SafeSession`, `s: requests.Session`, `-> "SafeSession"`.
+    shortcut: a wrapped annotation (`Optional[...]`, `X | None`) is not read."""
+    if isinstance(ann, ast.Constant) and isinstance(ann.value, str) and ann.value.isidentifier():
+        return _http_lib(index, ann.value, file)
+    if isinstance(ann, ast.Attribute) and isinstance(ann.value, ast.Name):
+        return ann.value.id if ann.attr in _HTTP_CLIENT_BASES.get(ann.value.id, ()) else None
+    return _http_lib(index, ann.id, file) if isinstance(ann, ast.Name) else None
+
+
 def _client_of(call, index=None, file=None):
     """(label root, only these methods | None) when `call` builds an object that talks to the outside:
     `boto3.client(..)`, `requests.Session()`, `smtplib.SMTP(..)`, `EmailMessage(..)`. Else None."""
@@ -2840,6 +2996,39 @@ def _repo_defs(index, cls_name, mname, near="", _stack=()):
     return out
 
 
+def _self_attr_types(index, cls_name, near=""):
+    """{attr: repo class} of the service objects a class keeps on `self`: `self.dao = QuestionDao()` or
+    `self.svc = SERVICE` (a module-level instance) in `__init__`, or a class-level `dao = QuestionDao()`. Repo
+    bases first, nearest wins. Models are left out: calls on them are ORM facts, not services.
+    shortcut: classes are found by name (nearest file), like every other class lookup here."""
+    memo = index.__dict__.setdefault("_self_attr_memo", {})
+    if (cls_name, near) in memo:
+        return memo[(cls_name, near)]
+    memo[(cls_name, near)] = {}                     # a cycle through the bases finds nothing
+    cls, cfile = index.find_class(cls_name, near=near)
+    out = {}
+    if cls is not None:
+        aliases = index.import_aliases.get(cfile, {})
+        for b in reversed(cls.bases):
+            bn = _base_id(b)
+            if bn:
+                out.update(_self_attr_types(index, aliases.get(bn, bn), near=cfile))
+        init = next((m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"), None)
+        sets = [(st.targets[0].id, st.value) for st in cls.body if isinstance(st, ast.Assign)
+                and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)]
+        sets += [(st.targets[0].attr, st.value) for st in (ast.walk(init) if init else ())
+                 if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Attribute)
+                 and isinstance(st.targets[0].value, ast.Name) and st.targets[0].value.id == "self"]
+        for attr, v in sets:
+            c = _ctor_name(v)
+            if c is None and isinstance(v, ast.Name) and v.id[:1].isupper():           # `self.svc = SERVICE`
+                c = _ctor_name(_pick(index.instance_consts.get(v.id), cfile)[0])
+            if c and not _is_model(index, c) and index.find_class(c, near=cfile)[0] is not None:
+                out[attr] = c
+    memo[(cls_name, near)] = out
+    return out
+
+
 def _keeps_save(fn):
     """`fn` still saves the view's object: it calls `super().create(...)`, or saves itself (`form.save()`,
     `serializer.save()`, `self.perform_create(...)`, `self.object.delete()`)."""
@@ -3229,7 +3418,7 @@ def _is_outside_call(index, name, owner_file):
         return False
     imps = index.from_imports.get(owner_file, {}).get(name)
     if imps:
-        return all(not level and module and module.split(".")[0] not in index.py_names for module, _o, level in imps)
+        return all(not level and module and not index.is_repo_module(module) for module, _o, level in imps)
     return name in _BUILTINS and name not in index.import_aliases.get(owner_file, {})
 
 
