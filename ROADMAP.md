@@ -53,8 +53,12 @@ Everything after that has nothing to do with the language: adaptive depth, the d
 per-endpoint budget, merging the extended walk into the base walk, scoring and confidence. Sharing it
 keeps every language's behaviour consistent, and every fix to it reaches all of them at once.
 
-The endpoint facts (the `Endpoint` record) are already language-neutral. Review, diff, the dashboard and
-the PR comment read nothing else.
+The endpoint facts (the `Endpoint` record) are already language-neutral, and the PR verdict, the
+dashboard and the PR comment are built from them. **Some features still reach into the Python engine
+itself:** the flow trace, guards, provenance, dependency checks and parts of the repo map and PR diff use
+the Python index or `ast` directly. They keep working for Python, and each needs its own port before it
+works for another language. The [Step 0 design](docs/design/step-0-function-ir.md#code-outside-the-engine)
+lists them.
 
 ### What the IR holds
 
@@ -64,6 +68,10 @@ the PR comment read nothing else.
 | Local facts | DB read or write (model), outside call (client, destination), async work, cache use, personal data, each with file:line |
 | Callees | target function id plus confidence: `verified`, `potential` or `unknown` |
 | Endpoint roots | route, HTTP methods, the handler function, auth (with its evidence) |
+
+The facts of a function depend on how it was reached (the class it runs for, the models and config objects
+passed in), so the engine asks the frontend for one frame at a time instead of reading a precomputed IR. The
+[Step 0 design](docs/design/step-0-function-ir.md#the-hard-part-facts-depend-on-context) explains why.
 
 Framework knowledge stays in the frontend's adapters, never in the IR. A Spring `@PostMapping` and a DRF
 `@api_view(["POST"])` both become the same thing: an HTTP endpoint root.
@@ -121,7 +129,7 @@ Python side of Lenscheck stays as it is.
 
 | Step | Work | Done when |
 |---|---|---|
-| **0** | Split the engine at the function-level IR. Python is the first frontend. No new language yet. | On the 40-repo evaluation corpus: no fact lost, blind-label scores unchanged, same number of functions walked. |
+| **0** | Split the engine at the function-level IR. Python is the first frontend. No new language yet. Features that reach into the Python engine are listed and kept Python-only. **[Design](docs/design/step-0-function-ir.md)** | Every endpoint's facts are identical on the evaluation corpus: no fact lost or gained, blind-label scores unchanged, same number of functions walked. |
 | **1** | One pilot language as a complete vertical slice: endpoint discovery, auth, DB, outside calls, for one framework. | It runs end to end through the shared engine and the product: review, dashboard, PR comment. |
 | **2** | A public corpus and blind labels for the pilot language. | Its numbers meet the [supported](#what-supported-means) bar. |
 | **3** | Choose the next language from what the pilot cost and what it reached. | Decision recorded here. |
