@@ -77,6 +77,16 @@ lenscheck serve                              # the same review in your browser â
 
 Needs **Python 3.9+**, plus `git` and `tar` on the PATH. No other dependencies.
 
+Other ways to get it, from each [release](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases):
+
+```bash
+sudo apt install ./lenscheck_*_all.deb             # Debian, Ubuntu: runs on the system python3
+sudo dnf install ./lenscheck-*.noarch.rpm          # Fedora, RHEL
+docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
+```
+
+The image runs the team dashboard by default; see [DASHBOARD.md](DASHBOARD.md#running-it-in-docker).
+
 `lenscheck serve` opens the dashboard on your repo. Its **Impact report** gives the verdict, the team rules the
 change breaks and the other repos it reaches, and opens every finding into its flow graph, its lines in the diff
 and the exact `file:line` to read:

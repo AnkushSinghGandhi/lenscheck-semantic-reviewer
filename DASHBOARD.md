@@ -377,6 +377,25 @@ Saved results live in `<dashboard dir>/results`.
 Without `LENSCHECK_PII_GROUPS` everyone sees everything (the right default on your laptop). With it,
 the server strips the per-endpoint PII detail from the JSON for everyone else; counts stay.
 
+## Running it in Docker
+
+Each release publishes `ghcr.io/ankushsinghgandhi/lenscheck` (tags `latest`, the major `5`, `5.0` and the full version; amd64 and arm64)
+with Python, `git` and `gh` inside. It serves the dashboard by default and keeps everything in `/data`:
+
+```bash
+docker volume create lenscheck-data
+# the server: refuses to start on 0.0.0.0 without a token or an SSO proxy in front
+docker run -d --name lenscheck -p 8765:8765 -v lenscheck-data:/data \
+  -e LENSCHECK_TOKEN="$(openssl rand -hex 16)" ghcr.io/ankushsinghgandhi/lenscheck
+# the worker, from the same image and the same volume
+docker run -d --name lenscheck-worker -v lenscheck-data:/data -e GITHUB_TOKEN \
+  ghcr.io/ankushsinghgandhi/lenscheck lenscheck dashboard worker --clone-dir /data/repos --out /data/dashboard
+```
+
+Behind an SSO proxy (oauth2-proxy), set `LENSCHECK_TRUST_PROXY=1` instead of a token and do not publish port 8765
+to the outside; only the proxy should reach it. Pin a full version tag in production so a rebuild never
+changes the engine by surprise.
+
 ## The data file
 
 `dashboard.json` (schema 1) is plain JSON, safe to read from your own tools: `totals`, `repos[]`

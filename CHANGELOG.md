@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Linux packages and a container image**, built and tested for every release:
+  - `.deb` (Debian, Ubuntu) and `.rpm` (Fedora, RHEL), attached to the GitHub release. They run on the system
+    `python3` (3.9+) and depend on `git` and `tar`; `gh` is recommended (for `lenscheck post` and the PR bot).
+  - `ghcr.io/ankushsinghgandhi/lenscheck` (amd64, arm64): the team dashboard by default, with `git` and `gh`
+    inside and the data in `/data`. Like everywhere else, it refuses to serve on 0.0.0.0 with no
+    `LENSCHECK_TOKEN` and no SSO proxy. See [DASHBOARD.md](DASHBOARD.md#running-it-in-docker).
+
 ## 5.0.0 (2026-12-18)
 
 **One UI.** `lenscheck serve` now opens the same dashboard as the team server, on the repos of your own machine.
