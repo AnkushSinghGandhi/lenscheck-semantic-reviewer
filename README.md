@@ -470,6 +470,9 @@ can't mark imported issues as false positives, so accept those in Lenscheck inst
 Django is the most battle-tested path. If a route or write is missed on Flask or FastAPI, please open an
 issue with a small example.
 
+**Other languages** (Java, TypeScript, Go, C#…): not yet. How Lenscheck will get there, and what
+"supported" will mean, is in the **[roadmap](ROADMAP.md)**.
+
 ## How accurate is it?
 
 When it names a table it is right (0 invented in a real-world spot check), but it doesn't see everything
@@ -514,6 +517,7 @@ lenscheck/
 └── web/                dashboard.html + views/ (the one UI), map.html and *.template.html (static exports)
 action.yml              the published GitHub Action
 RULES.md                every rule: what it means, why it matters, how to fix it, CWE / OWASP
+ROADMAP.md              beyond Python: the shared IR, the pilot language, what "supported" means
 scripts/run.py          dev-only: dump the extractor's facts for one repo
 tests/                  one folder per package (engine/, review/, rules/, repo/, server/), shared fixtures/
 ```
