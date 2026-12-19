@@ -1,0 +1,29 @@
+name: Bug
+description: A crash, an error, or the CLI, Action or dashboard not doing what the docs say.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran and its output or traceback.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lenscheck version
+      description: "`pip show lenscheck-semantic-reviewer`, or the Action tag you use"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Python version and OS
+      placeholder: Python 3.12 on Ubuntu 24.04

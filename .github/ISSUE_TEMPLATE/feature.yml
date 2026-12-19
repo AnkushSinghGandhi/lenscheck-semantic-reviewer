@@ -1,0 +1,22 @@
+name: Feature request
+description: A framework, a pattern Lenscheck should understand, or a new capability.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and where Lenscheck falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: Code Lenscheck should understand, or the output you'd like to see.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to send a pull request for this (merged PRs get Lenscheck swag)
