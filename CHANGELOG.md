@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **The Action no longer uploads SARIF by default** (`upload_sarif` now defaults to `'false'`), so a repo without
+  GitHub Advanced Security, or without `security-events: write`, stays green with no extra setting. Set
+  `upload_sarif: 'true'` (and grant `security-events: write`) to keep sending findings to the Security tab.
+  `lenscheck init` no longer asks for `security-events: write`.
+
 ### Added
 
 - **Linux packages and a container image**, built and tested for every release:

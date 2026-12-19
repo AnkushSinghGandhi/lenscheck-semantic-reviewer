@@ -1,7 +1,6 @@
 # Lenscheck rules
 
-Every finding Lenscheck reports belongs to one of the rules below. The PR comment links here, and so
-does each rule in the SARIF file (`helpUri`), so GitHub code scanning and SonarQube show the same text.
+Every finding Lenscheck reports belongs to one of the rules below. The PR comment links here.
 
 Two kinds of rules:
 
@@ -18,7 +17,7 @@ Two kinds of rules:
 | `lenscheck/invariant/pii-egress-authed` | CWE-359 Exposure of Private Personal Information to an Unauthorized Actor | A01 Broken Access Control |
 | `lenscheck/invariant/external-egress-allowlist` | CWE-201 Insertion of Sensitive Information Into Sent Data | A01 Broken Access Control |
 
-An invariant finding's **status** (in the message and the SARIF `status` property) tells you where it
+An invariant finding's **status** (in the message) tells you where it
 came from: `NEW VIOLATION` (this PR added it), `WEAKENING` (this PR widens what counts as acceptable),
 `STILL-VIOLATING` / `STILL-OUT` (it was already there), `RESOLVED` (a baselined exception is gone).
 The status is not part of the identity: when a NEW VIOLATION is merged and becomes STILL-VIOLATING it
@@ -163,12 +162,9 @@ it's unexpected.
 
 ## Using these with other tools
 
-- **GitHub code scanning:** `lenscheck review --sarif review.sarif` (the Action uploads it with
-  `upload_sarif: true`). Each rule carries these help links; the security invariants carry CodeQL-style
-  `external/cwe/cwe-<n>` tags.
-- **SonarQube:** run `lenscheck review … --sarif lenscheck.sarif` before the scanner and set
-  `sonar.sarifReportPaths=lenscheck.sarif`. SonarQube can't mark imported issues as false positives,
-  so accept them in Lenscheck instead (below).
+- **GitHub code scanning, SonarQube:** run them next to Lenscheck on the same PR. They check code line by
+  line; Lenscheck checks what a change does to each endpoint. The security rules carry their CWE and OWASP
+  category (above), so a finding maps to the same standard.
 
 ## Accepting a finding
 
@@ -186,6 +182,5 @@ list (a pull request for a GitHub rules file):
 - An accepted finding doesn't count as a violation and doesn't block (`--fail-on violation`); `--fail-on crit`
   still blocks a PR's own 🔴 changes. It stays visible as `✅ ACCEPTED` with its reason in the PR comment and
   on the dashboard, and the dashboard's open-write count drops.
-- In SARIF it keeps its identity (`inv::<id>::<route>`) and is marked suppressed with the reason as justification.
 - After `until` it counts again on its own. **Revoke** (Invariants or Settings → Accepted findings) removes it.
 - Lead, security and admin may accept. The server records who and when (`by`, `at`); the page can't set them.

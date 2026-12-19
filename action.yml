@@ -32,9 +32,9 @@ inputs:
     required: false
     default: 'true'
   upload_sarif:
-    description: 'Upload SARIF to GitHub code scanning (true/false). Needs GitHub Advanced Security on private repos; set false without it so the step does not fail and the check stays green.'
+    description: 'Upload SARIF to GitHub code scanning (true/false). Needs `permissions: security-events: write`, and GitHub Advanced Security on private repos.'
     required: false
-    default: 'true'
+    default: 'false'
   policy:
     description: 'Branch rules (lenscheck-policy.json): github:OWNER/REPO/PATH@REF or a path. Decides per PR base branch whether to run and the fail_on; unreadable → fail_on above. Point it at a trusted branch, never the PR itself.'
     required: false
@@ -123,7 +123,7 @@ runs:
 
     - name: Upload SARIF to code scanning
       # Needs `permissions: security-events: write` + GitHub Advanced Security (private repos).
-      # Set `upload_sarif: false` without GHAS so this step is skipped and the check stays green.
+      # Off by default: turn it on with `upload_sarif: 'true'`.
       if: ${{ always() && steps.policy.outputs.run != 'false' && inputs.upload_sarif == 'true' && hashFiles('pr_review.sarif') != '' }}
       uses: github/codeql-action/upload-sarif@v3
       with:
