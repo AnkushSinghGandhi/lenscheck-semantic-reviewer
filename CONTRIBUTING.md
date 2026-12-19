@@ -3,6 +3,12 @@
 Thanks for looking at Lenscheck. It's a small, solo-maintained project — keep that in mind for scope and response
 time.
 
+Questions and ideas go to [GitHub Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
+
+**Swag:** get a pull request merged and we send you Lenscheck swag. Other contributions that move the project forward
+(a bug report with a small repro, docs, a tutorial, helping other users) may get swag too. Swag goes out while we
+have it; we reach out on GitHub to ask where to send it.
+
 ## Before you write code
 
 For anything bigger than a one-line fix, open an issue first describing the problem and your proposed approach.

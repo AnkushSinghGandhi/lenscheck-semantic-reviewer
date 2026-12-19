@@ -1,0 +1,42 @@
+name: Wrong or missed finding
+description: Lenscheck reported something that isn't there, or missed something that is.
+labels: [bug]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong
+      options:
+        - It reported a fact that isn't in the code (false positive)
+        - It missed a fact that is in the code (missed finding)
+        - Wrong auth (login shown as open, or open shown as login)
+        - Wrong severity or verdict on a PR
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Smallest repro
+      description: A few lines of code that show it, rather than a link to a large repo. Remove anything private.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What Lenscheck said, and what you expected
+      description: Paste the line from the report (e.g. `Order:write @ shop/views.py:12`) and say what is right.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lenscheck version
+      description: "`pip show lenscheck-semantic-reviewer`, or the Action tag you use"
+    validations:
+      required: true
+  - type: input
+    id: framework
+    attributes:
+      label: Framework and version
+      placeholder: Django 5.1 + DRF 3.15
