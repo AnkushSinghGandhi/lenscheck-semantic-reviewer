@@ -52,4 +52,4 @@ scored*.csv
 invariants.discovered.json
 invariants.confirmed.json
 invariants_report.md
-
+stage/
