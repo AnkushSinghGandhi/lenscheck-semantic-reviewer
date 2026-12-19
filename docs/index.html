@@ -266,7 +266,6 @@
       <p class="then">then <b>lenscheck review</b> in any repo · free · source on GitHub · your code never leaves your machine</p>
       <div class="hero-links">
         <a class="btn dark" href="#setup">Add it to GitHub →</a>
-        <a class="btn ghost" href="https://demo.lenscheck.dev/?demo=insta-growth-212">See a live review</a>
       </div>
       <p class="tally"><span class="n">16</span> lines changed in the PR being reviewed on the right. <b>3 things to check</b> — and one of them lets a customer be refunded twice.</p>
     </div>
@@ -692,6 +691,19 @@
     <span class="pill"><b>Plays with</b> · GitHub code scanning · SonarQube</span>
     <span class="pill"><b>Needs</b> · Python 3.9+ · git · tar</span>
   </div>
+</div></section>
+
+<!-- ============ WHAT'S NEXT ============ -->
+<section id="next"><div class="wrap">
+  <div class="eyebrow">What's next</div>
+  <h2>Beyond Python, and written down.</h2>
+  <p class="lead">Lenscheck reads Python today (Django, DRF, Flask, FastAPI). The roadmap is how it can reach other backend languages without turning into parsers that only see syntax. It is planned, not started.</p>
+  <div class="promise">
+    <div><div class="k">Step 0</div><h3>One engine, many languages</h3><p>Split the engine at a per-function fact model, so each language only adds a frontend. Done when every fact on the evaluation corpus is <b>unchanged</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/design/step-0-function-ir.md">Design</a></p></div>
+    <div><div class="k">Next</div><h3>Java, TypeScript, Go, C#</h3><p>One pilot language end to end first: routes, auth, DB, outside calls. It is listed as supported only on blind labels, with <b>no open endpoint ever shown as login-protected</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md">Roadmap</a></p></div>
+    <div><div class="k">Paper</div><h3>How it works, measured</h3><p>A research paper on the per-endpoint fact model, reviews as fact deltas, the no-harm method and blind-label results on public apps. <b>Draft, not peer-reviewed yet.</b> <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/paper/README.md">Read the draft</a></p></div>
+  </div>
+  <p class="fine">Have a Java, TypeScript or Go backend you could share as an evaluation repo, or a framework you want first? Open an issue with the <code>language-support</code> label.</p>
 </div></section>
 
 <!-- ============ COMMUNITY ============ -->
