@@ -101,7 +101,7 @@ while ignoring existing debt. This is the part that compounds: over time Lensche
 ---
 
 **Everything else is in service of these two.** Intent-vs-behaviour contradictions, traced PII leaks,
-dependency-capability scanning, SARIF, inline comments, labels, the org roll-up — all of it makes the
+dependency-capability scanning, inline comments, labels, the org roll-up — all of it makes the
 two features above sharper. The rest of this guide explains each one, but if the list ever feels like
 a lot: it's a **flow graph** and **enforced rules**. That's the product.
 
@@ -294,7 +294,6 @@ lenscheck review https://github.com/owner/repo --pr 123
 | `--out FILE` | Where to write the Markdown report. Default: `pr_review.md`. |
 | `--json FILE` | Also write the full review as structured JSON (for tools/automation). |
 | `--html FILE` | Also write a **self-contained HTML** viewer you can open in a browser. |
-| `--sarif FILE` | Also write **SARIF** — the format GitHub reads to show findings in its Security tab. ([SARIF output](#findings-belong-in-the-security-tab)) |
 | `--invariants FILE` | Enforce a confirmed rules file: flag any endpoint in this PR that breaks a rule. |
 | `--fail-on violation` | **Exit with an error** if the PR breaks a confirmed rule. (Use in CI to block merges.) |
 | `--fail-on crit` | Exit with an error on **any** 🔴 finding. |
@@ -625,12 +624,6 @@ rejects anything else); the rest roll into the one sticky summary comment.
 finding: `lenscheck:🔴security` / `lenscheck:🟠payment` / `lenscheck:🟡new-write` /
 `lenscheck:🟢safe-refactor`. Makes a queue of PRs scannable at a glance.
 
-### Findings belong in the Security tab
-
-**SARIF output.** `--sarif pr_review.sarif` writes a standard file GitHub understands. Upload it and
-your findings show up **on the exact changed lines** in the PR's "Files changed" tab and in the repo's
-**Security** tab — native, official, high-visibility.
-
 ### A review should not need arguments
 
 **Smart default target.** Running `lenscheck review` with **no arguments** inside a repo just does the
@@ -651,7 +644,6 @@ permissions:
   contents: read
   pull-requests: write     # to post comments
   issues: write            # to apply the label
-  security-events: write   # to upload SARIF
 jobs:
   lenscheck:
     runs-on: ubuntu-latest
@@ -672,12 +664,9 @@ Every input:
 | `inline` | `true` | Also post inline comments on changed lines. ([inline](#the-finding-is-not-next-to-the-code)) |
 | `label` | `true` | Apply one `lenscheck:*` label. ([label](#a-queue-of-prs-is-hard-to-triage)) |
 | `scan_deps` | `true` | Scan bumped dependencies against PyPI. Set `false` to skip the network (findings become ⚠). ([deps](#a-dependency-bump-quietly-gains-new-powers)) |
-| `upload_sarif` | `true` | Upload SARIF to code scanning. Set `false` on private repos **without** GitHub Advanced Security so the step is skipped and the check stays green. |
 
-The Action uploads SARIF (when `upload_sarif` is on), so findings appear in the Security tab —
-that surface needs GitHub Advanced Security on private repos. Without GHAS, the same findings still
-arrive as the PR comment, inline comments, and label, and an org-wide roll-up is available via
-`lenscheck digest` (below).
+The findings arrive as the PR comment, inline comments and the label, on any repo, public or private, and
+an org-wide roll-up is available via `lenscheck digest` (below).
 
 ---
 
@@ -711,7 +700,6 @@ jobs:
         with:
           comment: 'true'
           fail_on: none          # observe mode — never blocks a merge (yet)
-          upload_sarif: false    # set true only if you have GitHub Advanced Security
 ```
 
 Then every repo gets a tiny **3-line caller** that just points at it:
@@ -818,7 +806,7 @@ Here's the exact scenario from the screenshots. A developer opens a PR titled
 Run it:
 
 ```bash
-lenscheck review /path/to/repo --commit <sha> --sarif out.sarif
+lenscheck review /path/to/repo --commit <sha> --json out.json
 ```
 
 Lenscheck produces, in one pass:
@@ -858,7 +846,7 @@ lenscheck review                                  # this branch vs default branc
 lenscheck review . --base main --head feature     # two refs
 lenscheck review URL --pr 123                      # a GitHub PR
 lenscheck review . --commit <sha>                  # one commit
-lenscheck review . --sarif out.sarif --html r.html # extra outputs
+lenscheck review . --json out.json --html r.html   # extra outputs
 lenscheck review . --invariants rules.json --fail-on violation   # enforce + block
 
 # post to a PR

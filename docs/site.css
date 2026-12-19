@@ -150,7 +150,7 @@ h3{font-size:1.12rem;font-weight:700;line-height:1.3;letter-spacing:-.015em}
   border-radius:2px;padding:5px 10px;font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;flex:none}
 .codeblock .copy:hover,.copybtn:hover{color:var(--w-head);border-color:var(--accent)}
 .term .bar b{color:var(--w-bad)}.term .bar i{color:var(--w-warn);font-style:normal}.term .bar s{color:var(--w-ok);text-decoration:none}
-.term pre,.codeblock pre{padding:18px 20px;overflow:auto;line-height:1.7;color:var(--well-ink);font-size:13px}
+.term pre,.codeblock pre{padding:18px 20px;overflow:auto;line-height:1.7;color:var(--well-ink);font-size:13px;scrollbar-color:var(--well-line) transparent}
 .tok-cmd{color:var(--w-acc)}.tok-str{color:var(--w-ok)}.tok-flag{color:var(--w-blue)}
 .c-crit{color:var(--crit)}.c-high{color:var(--high)}.c-med{color:var(--med)}.c-low{color:var(--low)}
 .term .c-crit,.codeblock .c-crit,.well .c-crit{color:var(--w-bad)}.term .c-high,.well .c-high{color:var(--w-high)}
