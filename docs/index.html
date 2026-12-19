@@ -263,7 +263,7 @@
         <code>pip install lenscheck-semantic-reviewer</code>
         <button type="button" data-copy="pip install lenscheck-semantic-reviewer">Copy</button>
       </div>
-      <p class="then">then <b>lenscheck review</b> in any repo · free · source on GitHub · your code never leaves your machine</p>
+      <p class="then">then <b>lenscheck review</b> in any repo · free · source on GitHub · your code never leaves your machine · also a <a href="#setup">.deb, .rpm and Docker image</a></p>
       <div class="hero-links">
         <a class="btn dark" href="#setup">Add it to GitHub →</a>
       </div>
@@ -601,9 +601,11 @@
   <div class="setup">
     <div class="st">
       <span class="num">01</span>
-      <div><h3>Try it on your machine</h3><p>Review the branch you're on, in the terminal or the browser.</p><span class="chip">2 minutes · nothing to configure</span></div>
+      <div><h3>Try it on your machine</h3><p>Review the branch you're on, in the terminal or the browser. On Debian, Ubuntu, Fedora or RHEL, install the <code>.deb</code> or <code>.rpm</code> from the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">latest release</a> instead; both run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
       <div class="codeblock"><div class="bar"><span class="label">terminal</span><button class="copy" type="button" data-copy="pip install lenscheck-semantic-reviewer&#10;lenscheck review&#10;lenscheck serve">Copy</button></div>
 <pre><span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer
+<span class="muted"># or: sudo apt install ./lenscheck_*_all.deb</span>
+<span class="muted"># or: sudo dnf install ./lenscheck-*.noarch.rpm</span>
 <span class="tok-cmd">lenscheck</span> review      <span class="muted"># this branch vs the default branch</span>
 <span class="tok-cmd">lenscheck</span> serve       <span class="muted"># the same review in your browser</span></pre></div>
     </div>
@@ -628,13 +630,16 @@
     </div>
     <div class="st">
       <span class="num">04</span>
-      <div><h3>See every repo</h3><p>One dashboard for the org. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest.</p><span class="chip">an hour · one small server</span></div>
+      <div><h3>See every repo</h3><p>One dashboard for the org. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest. For a server, run the Docker image <code>ghcr.io/ankushsinghgandhi/lenscheck</code>.</p><span class="chip">an hour · one small server</span></div>
       <div class="codeblock"><div class="bar"><span class="label">laptop, or a server behind SSO</span><button class="copy" type="button" data-copy="lenscheck dashboard refresh ~/code/* --backfill 12&#10;lenscheck serve">Copy</button></div>
 <pre><span class="tok-cmd">lenscheck</span> dashboard refresh ~/code/* --backfill 12
 <span class="tok-cmd">lenscheck</span> serve             <span class="muted"># → 127.0.0.1:8765/dashboard</span>
 <span class="muted"># for a team, behind your SSO proxy:</span>
 <span class="tok-cmd">lenscheck</span> dashboard worker --clone-dir /data/repos
-<span class="tok-cmd">lenscheck</span> dashboard serve</pre></div>
+<span class="tok-cmd">lenscheck</span> dashboard serve
+<span class="muted"># or the same in Docker:</span>
+<span class="tok-cmd">docker</span> run -p 8765:8765 -v lenscheck-data:/data \
+  -e LENSCHECK_TOKEN=… ghcr.io/ankushsinghgandhi/lenscheck</pre></div>
     </div>
   </div>
   <p class="cap" style="margin-top:18px">Step by step, with screenshots: <a href="tutorial.html">the tutorial</a>. Every command and flag: <a href="docs.html">the docs</a>.</p>
