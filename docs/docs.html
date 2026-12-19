@@ -7,7 +7,7 @@
 <meta name="description" content="Full documentation for the Lenscheck ecosystem: lenscheck-semantic-reviewer and lenscheck-contract. Every CLI command, flag, GitHub Action input, decorator, and CI example.">
 <link rel="canonical" href="https://warriorwhocodes.com/lenscheck-semantic-reviewer/docs.html">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF5A2B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='10.5' cy='10.5' r='7.5'/><path d='m21 21-5.2-5.2'/><path d='m7.5 10.8 2.2 2.2 4-4.5'/></svg>">
-<script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
+<script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
   :root{--bg:#DFE3E0;--panel:#EAEDEA;--panel2:#16191D;--line:#C6CCC7;--text:#13171A;--pre-ink:#D8DCE0;--code-ink:#B82F0D;
@@ -161,7 +161,7 @@
 
   <h4 class="cmd" id="r-review">lenscheck review</h4>
   <p>Run a semantic review of a PR or commit range. With no <code>repo</code>, it reviews the current git repo's branch vs. its default branch.</p>
-  <pre><code>lenscheck review &lt;repo|url&gt; --pr 128 --out pr_review.md --json pr_review.json --sarif pr_review.sarif</code></pre>
+  <pre><code>lenscheck review &lt;repo|url&gt; --pr 128 --out pr_review.md --json pr_review.json</code></pre>
   <table>
     <tr><th>Flag</th><th>What it does</th></tr>
     <tr><td><code>repo</code></td><td>Positional. Local path or git URL. Defaults to the current git repo.</td></tr>
@@ -172,7 +172,6 @@
     <tr><td><code>--out FILE</code></td><td>Markdown review. Default <code>pr_review.md</code>.</td></tr>
     <tr><td><code>--json FILE</code></td><td>Structured review JSON (drives inline comments + labels).</td></tr>
     <tr><td><code>--html FILE</code></td><td>Self-contained HTML viewer.</td></tr>
-    <tr><td><code>--sarif FILE</code></td><td>SARIF 2.1.0 for GitHub code scanning.</td></tr>
     <tr><td><code>--invariants FILE</code></td><td>Confirmed invariant corpus JSON to enforce (see <a href="#bridge">the bridge</a>).</td></tr>
     <tr><td><code>--fail-on {violation,crit}</code></td><td>Exit non-zero on 🔴 invariant violations (<code>violation</code>) or any 🔴 (<code>crit</code>).</td></tr>
   </table>
@@ -314,11 +313,10 @@ jobs:
     <tr><td><code>inline</code></td><td><code>true</code></td><td>Pin each finding on its exact changed line.</td></tr>
     <tr><td><code>label</code></td><td><code>true</code></td><td>Apply one <code>lenscheck:*</code> triage label (needs <code>issues: write</code>).</td></tr>
     <tr><td><code>scan_deps</code></td><td><code>true</code></td><td>Scan bumped dependencies for new capabilities via PyPI.</td></tr>
-    <tr><td><code>upload_sarif</code></td><td><code>true</code></td><td>Upload SARIF to code scanning (needs GitHub Advanced Security on private repos; set <code>false</code> without it).</td></tr>
     <tr><td><code>policy</code></td><td>—</td><td>Branch rules: <code>github:OWNER/REPO/PATH@REF</code> or a path. Decides, per PR base branch, whether to run and the <code>fail_on</code>.</td></tr>
     <tr><td><code>policy_token</code></td><td><code>github_token</code></td><td>Token that can read the policy repo.</td></tr>
   </table>
-  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>), <code>review_sarif</code> (<code>pr_review.sarif</code>), and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
+  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>) and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
 
   <!-- ============================ CONTRACT ============================ -->
   <h2 id="contract">🛡️ lenscheck-contract</h2>

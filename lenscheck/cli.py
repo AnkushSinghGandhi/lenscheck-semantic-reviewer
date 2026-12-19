@@ -15,7 +15,6 @@ permissions:
   contents: read
   pull-requests: write     # to post the review comment
   issues: write            # to apply the lenscheck:* label
-  security-events: write   # to upload SARIF (drop if you don't have GitHub Advanced Security)
 jobs:
   lenscheck:
     runs-on: ubuntu-latest
