@@ -1,0 +1,44 @@
+# .deb and .rpm for Lenscheck, built by nfpm in .github/workflows/publish.yml:
+#   rm -rf build stage && pip install --no-deps --no-compile --target stage . && rm -rf stage/bin
+#   VERSION=5.0.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+# Pure Python with no dependencies, so one package serves every architecture.
+name: lenscheck
+arch: all
+platform: linux
+version: ${VERSION}
+section: devel
+priority: optional
+maintainer: Ankush Singh Gandhi <ankushsinghgandhi@gmail.com>
+description: |
+  Semantic PR reviewer for Python web apps (Django, DRF, Flask, FastAPI).
+  Lists what a change does to each endpoint: auth, tables read and written, outside calls.
+homepage: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer
+license: Apache-2.0
+depends:
+  - git
+  - tar
+recommends:
+  - gh                  # only `lenscheck post` and the dashboard's PR bot call it
+overrides:
+  deb:
+    depends:
+      - git
+      - tar
+      - python3 (>= 3.9)
+  rpm:
+    depends:
+      - git
+      - tar
+      - python3 >= 3.9
+contents:
+  - src: ./stage/
+    dst: /usr/lib/lenscheck/
+    type: tree
+  - src: ./packaging/lenscheck
+    dst: /usr/bin/lenscheck
+    file_info:
+      mode: 0755
+  - src: ./LICENSE
+    dst: /usr/share/doc/lenscheck/LICENSE
+  - src: ./NOTICE
+    dst: /usr/share/doc/lenscheck/NOTICE
