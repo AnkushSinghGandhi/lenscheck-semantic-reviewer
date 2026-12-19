@@ -1,0 +1,307 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,frame=single,breaklines=true}
+
+\title{Lenscheck: Precision-First Semantic Code Review\\from Per-Endpoint AST Facts}
+\author{Ankush Singh Gandhi\\\small\url{https://warriorwhocodes.com}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Code review tools either check syntax-level rules or ask a language model for an opinion. Neither tells a reviewer
+what a pull request changes in the behaviour of a web application: which endpoints lost a login check, which now
+write a new table, which now send user data to a third party. We present Lenscheck, a static reviewer for Python web
+applications (Django, Django REST Framework, Flask, FastAPI) that builds, for every HTTP endpoint and background
+entrypoint, a set of facts from the abstract syntax tree: its route and handler, its authentication, the database
+models it reads and writes, its outside network calls, the tasks it enqueues, the personal data it touches and the
+cache keys it uses. A pull request is reviewed as the difference between the facts of its base and head commits.
+The design is precision-first: a fact the engine cannot establish is reported as unknown, never as safe, and an
+endpoint is never claimed to be protected without evidence. We describe the fact model, a bounded call-following walk
+that adapts its depth to what it finds, and a \emph{no-harm} discipline in which every engine change is diffed on a
+corpus of real repositories and must explain every fact it removes. On 311 blind-labelled endpoints from 28 public
+applications, release 5.0 reports 0 of 311 labelled endpoints missing, reads with 60\% raw precision and 43\% recall,
+writes with 73\% precision and 44\% recall, and shows one open endpoint as login-protected (against 16 in an earlier
+release). Most of the remaining raw false positives are real code paths the labels missed. On a study of 19 real
+commits, it raised no false alarm on the 13 commits that change no behaviour and flagged 4 of the 6 that do.
+\end{abstract}
+
+\section{Introduction}
+
+A reviewer of a pull request in a web service wants to know a few concrete things. Does any endpoint become reachable
+without a login? Does any endpoint now write a table it did not write before, or delete rows? Does user data leave
+for a new outside service? Which other endpoints read the tables this change writes? Linters and rule engines answer
+questions about patterns in a file. Large language models produce plausible comments whose content changes from run
+to run and which cannot be traced to a line of code. Neither gives a stable, checkable answer to ``what does this
+endpoint do now''.
+
+Lenscheck answers those questions from the abstract syntax tree alone, without running the application, without
+type inference beyond what the code declares, and without sending code to a model. For each endpoint it records a
+small set of \emph{facts}. A pull request becomes a \emph{fact delta}: facts added, removed and changed between the
+base and the head commit. Each delta item carries the file and line that produced it, so a reviewer can check it in
+seconds.
+
+The engine is deliberately unsound: Python web code is full of dynamic dispatch, runtime-built settings and
+framework magic, and a sound analysis would either drown reviewers in possibilities or give up. Following the
+``soundiness'' argument~\cite{livshits2015soundiness}, Lenscheck instead commits to a stronger property in the
+direction that matters for review: \emph{unknown is never shown as safe}. When it cannot read an endpoint's
+authentication, it says so; it does not guess ``protected''.
+
+This paper makes four contributions:
+\begin{enumerate}
+\item A per-endpoint fact model for Python web applications, built from the AST with a bounded, adaptive
+      call-following walk (Section~\ref{sec:model}).
+\item PR verdicts as base/head fact deltas with precision-first severity rules (Section~\ref{sec:review}).
+\item A no-harm discipline for evolving a heuristic analyzer: every change is diffed on a corpus, every removed fact
+      is explained, every change is logged with its gain and cost (Section~\ref{sec:noharm}).
+\item An honest evaluation: blind-labelled endpoints across five rounds and 28 public applications, the same labels
+      replayed on every release, a pull-request change-detection study, and the limits we found
+      (Section~\ref{sec:eval}).
+\end{enumerate}
+
+\section{The fact model}\label{sec:model}
+
+\subsection{Entrypoints}
+Lenscheck first finds entrypoints. For Django it parses \texttt{urls.py} files and follows \texttt{include()}
+chains, \texttt{path}/\texttt{re\_path} patterns, views wrapped in the URLconf (\texttt{login\_required(view)}), DRF
+routers (\texttt{router.register}) and project-specific route helpers. For Flask it reads \texttt{@app.route} and
+blueprints, plus Flask-RESTful \texttt{add\_resource}; for FastAPI, \texttt{@app.get} and routers with prefixes and
+router-level dependencies. Celery tasks, management commands, signal receivers and Celery signal handlers are
+entrypoints too, analysed the same way but never judged as public.
+
+\subsection{Facts}
+For each entrypoint the engine fills seven edges:
+\begin{description}
+\item[E1 route--handler:] the route and the function or class that serves it, with its HTTP methods.
+\item[E2 auth:] login, open, or unknown, with the evidence: a decorator, a DRF permission or authentication class
+      that rejects anonymous callers, a FastAPI dependency that looks like authentication, a project mixin, the DRF
+      default permission, or Django's \texttt{LoginRequiredMiddleware} when settings always add it.
+\item[E3 database:] the models read and written, from ORM managers and querysets, reverse relations, many-to-many
+      join tables, serializers and forms (\texttt{serializer.save()} writes its \texttt{Meta.model}), generic views
+      and viewsets (a \texttt{CreateAPIView} writes its queryset model unless its \texttt{create()} is replaced),
+      SQLAlchemy~2 statements and raw SQL table names.
+\item[E4 outside calls:] calls on HTTP and SDK clients (\texttt{requests}, \texttt{httpx}, \texttt{boto3},
+      \texttt{smtplib}, Stripe, \ldots), Django and Flask mail, Elasticsearch, and repository classes that subclass
+      an HTTP client, with the destination when it is a literal or a resolvable setting.
+\item[E5 async:] Celery \texttt{.delay}/\texttt{.apply\_async}, \texttt{send\_task}, periodic tasks, threads.
+\item[E6 personal data:] reads of person-like models and the flow of sensitive fields to responses, logs or outside
+      calls.
+\item[E7 cache:] cache reads and writes with their keys.
+\end{description}
+Every edge has a status: verified (\checkmark), potential (found through a call, or partly resolved), unknown, or
+not applicable. Every fact keeps the first file and line that produced it.
+
+\subsection{Call following}
+Most behaviour sits in helpers, services, managers and base classes, not in the handler. Lenscheck follows calls it
+can resolve statically: \texttt{self.} methods along the class hierarchy, module functions through imports, methods
+on typed instances, custom managers, service objects a class keeps on \texttt{self}, the targets of in-process
+threads and \texttt{transaction.on\_commit} hooks, and what a function returns from its annotation or its
+\texttt{return} statements.
+
+Depth is not a constant. A branch of the walk keeps descending while frames reveal new facts and stops after
+$K=3$ consecutive fact-bearing hops that reveal nothing new; frames that only forward a call cost nothing. A hard
+ceiling of 8 fact-bearing hops and a budget of 250 functions per endpoint bound pathological fan-out. Facts found
+below the handler are tagged ``via call'', so the report never overstates directness.
+
+Resolution errs on the side of not following. A bare \texttt{list(x)} is Python's builtin unless the module defines
+or imports \texttt{list}; a name imported from a library (\texttt{from django.shortcuts import redirect}) is the
+library's even when the repository has a function of the same name; a module is the repository's only if a file
+path matches its full dotted name. Each of these rules was added after the no-harm process
+(Section~\ref{sec:noharm}) showed the engine following a same-named repository function and reporting facts that
+the endpoint never produces.
+
+\subsection{Two walks}
+New following rules are added to an \emph{extended} walk that runs after the older one, and the union of both is
+kept. A newly followable function therefore never consumes the older walk's budget, so a change can add facts but
+cannot push an old fact out of the budget. This made it safe to add many small rules in sequence.
+
+\section{Review as a fact delta}\label{sec:review}
+
+A review runs the engine on the base and head commits of a change and compares endpoints by route and handler.
+Each difference becomes an item: a new endpoint, a removed one, a weakened or changed login rule, a new write,
+read, outside call, task or personal-data flow, or a fact no longer seen. Items are graded:
+\begin{itemize}
+\item \textbf{Critical:} a new or changed write, or new personal data sent outside, on an endpoint whose
+      authentication is open, or a login check removed.
+\item \textbf{High:} the same on an endpoint whose login default could not be read (middleware under an
+      \texttt{if}, settings built at runtime): ``verify'', not ``broken''.
+\item \textbf{Medium/Low:} new behaviour on protected endpoints; facts no longer seen, reported as low with the
+      wording ``removed, or moved where the engine cannot follow'', never as a confirmed removal.
+\end{itemize}
+The verdict comment groups items by severity and by the fact that triggered them, and lists changed files the
+engine could not parse rather than claiming ``nothing changed'' for them. Because every item cites a line, the
+comment is reproducible: the same commits always give the same comment.
+
+\section{No-harm: evolving a heuristic analyzer}\label{sec:noharm}
+
+A heuristic analyzer improves by adding rules, and every rule can break something elsewhere. We found this the hard
+way: of eleven consecutive first versions of engine changes in the final week before release 5.0, five needed a
+follow-up because they were too broad or too narrow. Lenscheck's development therefore uses a fixed gate for every
+change:
+\begin{enumerate}
+\item \textbf{Pre-flight.} Before coding, count the pattern's sites in the corpus and read a sample, so the first
+      version fits the variants that exist.
+\item \textbf{No-harm diff.} Snapshot the facts of every endpoint in a corpus of 28 public and several private
+      repositories before and after the change. Endpoints lost, facts lost and gained, authentication changes and
+      outside-call or personal-data status changes are listed per repository.
+\item \textbf{Every lost fact is explained} at file and line. A false fact removed is a gain; a real fact removed
+      is a regression, logged with its fix path, and the change is kept only if its gain clearly outweighs it.
+      Gains are sampled too: a rule that adds false facts looks like a gain until someone reads them.
+\item \textbf{Blind labels.} Every labelled endpoint whose result changes is adjudicated: the engine is right and
+      the label missed the fact, the labelling rules exclude it, or the engine is wrong.
+\item \textbf{Cost.} The number of functions walked across the corpus must not grow by more than 10\%. We first
+      measured wall-clock time and found it unusable: other work on the same machine moved it by 37\% while the
+      number of functions walked did not change at all.
+\item \textbf{Tests} pass, and the new test fails with the change turned off.
+\end{enumerate}
+Each change is recorded in a ledger with its gain, its cost and its verdict. Two of the last nineteen changes were
+reverted: one (summaries of outside calls below the point where the walk stops) changed none of the fourteen cases
+it targeted, because its premise was wrong; another (walking a repository's \texttt{dispatch()} override) found one
+real outside call and six false facts, because the override branches on the HTTP method and the walk is
+path-insensitive.
+
+Examples of what the gate caught, all on public repositories:
+\begin{itemize}
+\item Resolving \texttt{list(filter(...))} to a repository view named \texttt{list} gave kitsune endpoints 118
+      false reads; the builtin guard removed them.
+\item A rule that ran a generic view's \texttt{create()} when \texttt{post()} calls \texttt{super().post()} gave awx
+      46 false writes, because awx's base \texttt{post()} hands \texttt{super()} to another repository
+      \texttt{post()} that only attaches existing rows. The rule now requires every repository \texttt{post()} up the
+      chain to call \texttt{super()}.
+\item Skipping \texttt{typing.overload} stubs moved 21 zulip views from unknown to login (the real decorator body
+      calls \texttt{user\_passes\_test}), but displaced one fact on a budget-capped command; the stubs are now
+      skipped by the extended walk only.
+\end{itemize}
+
+\section{Evaluation}\label{sec:eval}
+
+\subsection{Method}
+\paragraph{Blind labels.} We sampled endpoints with a fixed seed from 28 public applications in five rounds (8, 8,
+4, 4 and 4 repositories), from those whose handler the engine resolves; route discovery is measured separately.
+Labels were written by reading the code before looking at the engine's output, following written rules: which
+models the handler and the repository code it calls read and write (resource loaders count; authentication plumbing,
+signal receivers and Celery task bodies do not), its outside calls, and whether a caller must be logged in. Rounds
+1--4 used one labeler; round 6 used model-based labelers instructed not to run any analyzer, with a second labeler
+and a reconciler or an adversarial verifier where the budget allowed. Labels marked ``unsure'' (deep or dynamic
+paths) are scored separately. 311 endpoints remain after removing routes that are not served.
+
+\paragraph{Same labels, every release.} Each release is extracted from version control and scored on the same
+labels, so columns can be compared across releases.
+
+\paragraph{Adjudication.} Labels are shallower than the engine in places. Where the engine reported a fact the label
+did not list, we read the cited line. In round~1, 49 of 50 such facts were real code paths; in round~2, 99 of 100
+claims were real after adjudication. The precision figures below are \emph{raw} (before adjudication) and
+therefore understate the engine.
+
+\subsection{Results across releases}
+Table~\ref{tab:versions} shows four releases on the 311 labelled endpoints (confident labels only).
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrrrrrr}
+\hline
+release & missed & read P & read R & write P & write R & open shown & outside calls\\
+        & endpoints &      &        &         &         & as login   & found\\
+\hline
+1.0 (Sep)   & 146 & 59\% & 19\% & 71\% & 17\% & 11 & 0/20\\
+4.1 (Dec)   & 46  & 53\% & 31\% & 60\% & 26\% & 16 & 4/31\\
+4.2.2 (Dec) & 2   & 58\% & 38\% & 72\% & 42\% & 1  & 5/32\\
+5.0 (Dec)   & 0   & 60\% & 43\% & 73\% & 44\% & 1  & 7/33\\
+\hline
+\end{tabular}
+\caption{Blind-labelled endpoints (311, 28 public applications). ``Missed endpoints'': labelled endpoints the release
+did not report; its other columns cover only the ones it found. Precision is raw (see Adjudication).}
+\label{tab:versions}
+\end{table}
+
+Three steps explain most of the change. Discovering DRF routers and Flask-RESTful resources cut missed endpoints
+from 46 to 2. Reading the model of generic views and viewsets (what DRF and Django do for actions the repository
+does not write) raised write recall from 26\% to 42\%. Together with route discovery, treating DRF \texttt{authentication\_classes} as
+identification rather than permission cut the open endpoints shown as protected from 16 to 1. Release 5.0's
+resolution rules (service objects on \texttt{self}, threads, builtins, library imports, overload stubs) raised read
+recall from 38\% to 43\% with no loss of precision.
+
+\paragraph{Authentication.} Release 5.0 classifies 198 of 297 labelled endpoints correctly; most of the rest are
+reported as unknown. It shows one open endpoint as protected and two protected endpoints as open (Jira webhooks that
+verify a token inside the handler). We consider the unknowns honest: the engine could not find evidence, and says so.
+
+\paragraph{Large frameworks.} The fifth round used four large applications (Label Studio, Saleor, Sentry, Wagtail).
+There, reads had 95\% raw precision but 23\% recall. Recall is low because behaviour sits behind deep service
+layers, plugin managers that pick code at runtime, and URL-level decoration helpers the engine does not model.
+
+\subsection{Pull-request change detection}
+We took 19 recent commits from four public repositories that touch one to eight non-test Python files and reviewed
+each against its parent, then read every diff for changes to authentication, database access, outside calls, tasks
+and entrypoints. Thirteen commits change no such behaviour (validation messages, constants, refactors); Lenscheck
+reported no behaviour change on twelve and was unclear on one, with \textbf{no false alarm}. Six commits do change
+behaviour; Lenscheck flagged four (two only partly) and missed two: one reached through a dispatch table built at
+runtime, and one task enqueued from a Celery signal hook that was not yet an entrypoint (added since). Every flagged
+commit was a real change.
+
+\subsection{Cost}
+The engine analyzes the corpus's largest application (Sentry, about 1{,}050 endpoints) in about one minute on a
+laptop and most applications in seconds; a review runs it twice. No code leaves the machine.
+
+\section{Limits}
+\begin{itemize}
+\item \textbf{Path-insensitivity.} The walk treats every branch as taken. A helper that logs to one of two tables
+      depending on the object's type is reported as writing both. This is the main source of remaining false
+      facts, and the reason a repository \texttt{dispatch()} that branches on the HTTP method cannot be followed.
+\item \textbf{Dynamic dispatch.} Code chosen at runtime (plugin managers, registries, \texttt{getattr} tables) is
+      not followed. Recall on frameworks built that way is low.
+\item \textbf{Authentication inside the handler.} A handler that verifies a token itself reads as open. Reading any
+      call named like authentication as a login would risk the opposite, more dangerous error, so we do not.
+\item \textbf{Labels.} Labels were written by one person or by model-based labelers, not by the applications'
+      developers, and the samples are small (311 endpoints). Percentages move by several points with one
+      endpoint. The numbers show direction, not a benchmark.
+\end{itemize}
+
+\section{Related work}
+Rule-based analyzers such as CodeQL~\cite{avgustinov2016ql} and Semgrep let users query code for patterns,
+including taint flows; they answer the questions their rule authors wrote and do not, by default, produce a
+per-endpoint model of a web application. Taint analyses for Android~\cite{arzt2014flowdroid} and for Python at scale
+(Pysa) track data from sources to sinks with stronger guarantees, at the cost of configuration and analysis time.
+Call-graph construction for Python~\cite{salis2021pycg} addresses the resolution problem Lenscheck solves
+heuristically. Studies of static analysis in practice~\cite{johnson2013why, sadowski2018lessons,
+christakis2016what} report that developers abandon tools with many false positives, which motivates our
+precision-first design. Modern code review is mostly about understanding a change~\cite{bacchelli2013expectations};
+learned reviewers~\cite{li2022codereviewer} generate comments, but not traceable, stable facts.
+
+\section{Future work}
+A direct comparison is still missing: the same labelled endpoints and commits reviewed by CodeQL or Semgrep queries
+written for the same facts, and by a language-model reviewer across repeated runs (precision, stability and cost).
+We also plan labels written by the applications' own developers, and a path-sensitive treatment of conditions on the
+HTTP method and on object types, which would remove the largest class of remaining false facts.
+
+\section{Availability}
+Lenscheck is open source under the Apache License 2.0: \url{https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer}
+(release 5.0.0; \url{https://lenscheck.dev}). The public application list and commits used in the evaluation are in
+its \texttt{COVERAGE.md}.
+
+\begin{thebibliography}{9}
+\bibitem{livshits2015soundiness} B.~Livshits et al. In defense of soundiness: a manifesto. \emph{Communications of
+the ACM}, 58(2), 2015.
+\bibitem{avgustinov2016ql} P.~Avgustinov, O.~de~Moor, M.~Peyton~Jones, M.~Sch\"afer. QL: Object-oriented queries on
+relational data. In \emph{ECOOP}, 2016.
+\bibitem{arzt2014flowdroid} S.~Arzt et al. FlowDroid: precise context, flow, field, object-sensitive and
+lifecycle-aware taint analysis for Android apps. In \emph{PLDI}, 2014.
+\bibitem{salis2021pycg} V.~Salis, T.~Sotiropoulos, P.~Louridas, D.~Spinellis, D.~Mitropoulos. PyCG: Practical call
+graph generation in Python. In \emph{ICSE}, 2021.
+\bibitem{johnson2013why} B.~Johnson, Y.~Song, E.~Murphy-Hill, R.~Bowdidge. Why don't software developers use static
+analysis tools to find bugs? In \emph{ICSE}, 2013.
+\bibitem{sadowski2018lessons} C.~Sadowski, E.~Aftandilian, A.~Eagle, L.~Miller-Cushon, C.~Jaspan. Lessons from
+building static analysis tools at Google. \emph{Communications of the ACM}, 61(4), 2018.
+\bibitem{christakis2016what} M.~Christakis, C.~Bird. What developers want and need from program analysis: an
+empirical study. In \emph{ASE}, 2016.
+\bibitem{bacchelli2013expectations} A.~Bacchelli, C.~Bird. Expectations, outcomes, and challenges of modern code
+review. In \emph{ICSE}, 2013.
+\bibitem{li2022codereviewer} Z.~Li et al. Automating code review activities by large-scale pre-training. In
+\emph{ESEC/FSE}, 2022.
+\end{thebibliography}
+
+\end{document}
