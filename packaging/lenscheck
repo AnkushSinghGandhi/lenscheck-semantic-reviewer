@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lenscheck from the .deb / .rpm: the code sits in /usr/lib/lenscheck and runs on the system python3. PYTHONPATH is
+# exported, so the dashboard's child processes (python3 -m lenscheck.server.jobrun) find the same code.
+PYTHONPATH="/usr/lib/lenscheck${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -m lenscheck "$@"
