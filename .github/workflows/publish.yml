@@ -7,6 +7,7 @@ name: publish
 # - pypi.org: project → Publishing → add a trusted publisher (owner: AnkushSinghGandhi, repo: this repo,
 #   workflow: publish.yml). No API token anywhere.
 # - ghcr.io: after the first image is pushed, set the package's visibility to public (Package settings).
+# - Docker Hub (optional): repo secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN; without them only ghcr.io gets it.
 on:
   release:
     types: [published]
@@ -17,6 +18,7 @@ on:
 env:
   NFPM_VERSION: 2.48.0
   IMAGE: ghcr.io/ankushsinghgandhi/lenscheck
+  DOCKERHUB_IMAGE: docker.io/ankushsinghgandhi/lenscheck
 
 jobs:
   version:
@@ -24,7 +26,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         name: Version from pyproject.toml (a release tag must match it)
         run: |
@@ -42,8 +44,8 @@ jobs:
     permissions:
       id-token: write        # required for Trusted Publishing
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - run: python -m pip install --upgrade build
@@ -58,8 +60,8 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Stage the code
@@ -99,8 +101,12 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.deb dist/*.rpm --clobber
-      - uses: actions/upload-artifact@v4
+        run: |
+          # also under version-free names, so releases/latest/download/<name> is a link that never breaks
+          cp "dist/lenscheck_${VERSION}_all.deb" dist/lenscheck_latest_all.deb
+          cp "dist/lenscheck-${VERSION}-1.noarch.rpm" dist/lenscheck-latest.noarch.rpm
+          gh release upload "${{ github.event.release.tag_name }}" dist/*.deb dist/*.rpm --clobber
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-packages
           path: dist/
@@ -111,8 +117,11 @@ jobs:
     permissions:
       contents: read
       packages: write        # push to ghcr.io with the workflow's own token
+    env:
+      # Docker Hub too, once the repo has the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (Read & Write token)
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build for the smoke test
         run: docker build -t lenscheck:test .
       - name: Smoke test
@@ -125,24 +134,31 @@ jobs:
           curl -fsS http://127.0.0.1:8765/healthz
           docker run --rm -v "$PWD/tests/fixtures/blog:/blog:ro" lenscheck:test lenscheck map /blog --json /tmp/m.json
           docker rm -f lc
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         if: github.event_name == 'release'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - id: meta
-        uses: docker/metadata-action@v5
+      - uses: docker/login-action@v4
+        if: github.event_name == 'release' && env.DOCKERHUB_USERNAME != ''
         with:
-          images: ${{ env.IMAGE }}
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.IMAGE }}
+            ${{ env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_IMAGE || '' }}
           tags: |
             type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }}
             type=semver,pattern={{major}},value=v${{ needs.version.outputs.version }}
             type=raw,value=latest
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64

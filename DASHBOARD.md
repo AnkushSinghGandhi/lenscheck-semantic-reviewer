@@ -330,15 +330,15 @@ jobs:
   worker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: '3.11' }
       - run: pip install lenscheck-semantic-reviewer
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: data, key: "lenscheck-${{ github.run_id }}", restore-keys: lenscheck- }
       - run: lenscheck dashboard worker --once --policy file:lenscheck-policy.json --clone-dir data/repos --out data/dashboard
         env: { GITHUB_TOKEN: "${{ secrets.LENSCHECK_REPOS_TOKEN }}" }   # Contents: read on the monitored repos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: dashboard, path: data/dashboard }
 ```
 
@@ -379,7 +379,7 @@ the server strips the per-endpoint PII detail from the JSON for everyone else; c
 
 ## Running it in Docker
 
-Each release publishes `ghcr.io/ankushsinghgandhi/lenscheck` (tags `latest`, the major `5`, `5.0` and the full version; amd64 and arm64)
+Each release publishes `ghcr.io/ankushsinghgandhi/lenscheck`, also on Docker Hub as `ankushsinghgandhi/lenscheck` (tags `latest`, the major `5`, `5.0` and the full version; amd64 and arm64)
 with Python, `git` and `gh` inside. It serves the dashboard by default and keeps everything in `/data`:
 
 ```bash

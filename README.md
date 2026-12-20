@@ -80,8 +80,8 @@ Needs **Python 3.9+**, plus `git` and `tar` on the PATH. No other dependencies.
 Other ways to get it, from each [release](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases):
 
 ```bash
-sudo apt install ./lenscheck_*_all.deb             # Debian, Ubuntu: runs on the system python3
-sudo dnf install ./lenscheck-*.noarch.rpm          # Fedora, RHEL
+curl -LO https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb && sudo apt install ./lenscheck_latest_all.deb        # Debian, Ubuntu
+curl -LO https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm && sudo dnf install ./lenscheck-latest.noarch.rpm   # Fedora, RHEL
 docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
 ```
 
@@ -193,7 +193,7 @@ grandfathered; only **new** breaks fail. Then point the workflow at the file:
 
 ```yaml
     steps:
-      - uses: actions/checkout@v4                 # so the Action can read your rules file
+      - uses: actions/checkout@v7                 # so the Action can read your rules file
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           invariants: .lenscheck/invariants.json
