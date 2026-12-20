@@ -45,7 +45,7 @@ About five minutes, nothing to configure. Needs Python 3.9+, plus `git` and `tar
 **1. Start it in your repo.**
 
 ```bash
-pip install lenscheck-semantic-reviewer
+pip install lenscheck-semantic-reviewer    # or the .deb / .rpm from the latest release
 cd ~/code/shop
 lenscheck serve                 # opens http://127.0.0.1:8765/dashboard
 ```
