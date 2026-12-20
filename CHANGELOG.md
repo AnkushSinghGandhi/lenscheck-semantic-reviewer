@@ -11,6 +11,10 @@
 
 ### Changed
 
+- **🔴 means confirmed open.** A new write or personal data on an endpoint whose login Lenscheck could not find is now
+  🟠 "verify it needs a login" instead of 🔴: the login may sit in a URL wrapper, middleware or a custom decorator it
+  doesn't read. It is still never shown as safe. Measured on 60 🔴/🟠 findings in 28 open-source apps, half of the
+  🔴 that rested on an unknown login were wrong.
 - The Action and the workflows run on the current majors of `actions/*` and `docker/*` (Node 24): no more Node 20
   deprecation warnings in your runs.
 

@@ -32,8 +32,8 @@ def test_blast_radius_counts_other_routes_sharing_a_resource():
 
 def test_diff_breaks_severity_ties_by_blast():
     shared = [mk(f"/read{i}", f"R{i}", auth="IsAuthenticated", tables=["User:read"]) for i in range(5)]
-    hot = mk("/hot", "Hot", auth="?", tables=["User:write"])     # 🔴 unauth write to a hot table
-    cold = mk("/cold", "Cold", auth="?", tables=["Log:write"])   # 🔴 unauth write to an isolated one
+    hot = mk("/hot", "Hot", auth="AllowAny", tables=["User:write"])     # 🔴 open write to a hot table
+    cold = mk("/cold", "Cold", auth="AllowAny", tables=["Log:write"])   # 🔴 open write to an isolated one
     base = shared
     head = shared + [hot, cold]
     changes = diff_pr.diff(base, head)
@@ -46,8 +46,8 @@ def test_diff_breaks_severity_ties_by_blast():
 def test_blast_does_not_cross_severity_tiers():
     # a low-severity but high-blast change must never outrank a high-severity one
     shared = [mk(f"/read{i}", f"R{i}", auth="IsAuthenticated", tables=["User:read"]) for i in range(9)]
-    crit = mk("/danger", "D", auth="?", tables=["Log:write"])            # 🔴, blast 0
+    crit = mk("/danger", "D", auth="AllowAny", tables=["Log:write"])     # 🔴, blast 0
     base = shared
-    head = shared + [crit, mk("/danger2", "D2", auth="?", tables=["User:write"])]
+    head = shared + [crit, mk("/danger2", "D2", auth="AllowAny", tables=["User:write"])]
     changes = diff_pr.diff(base, head)
     assert changes[0]["sev"] == diff_pr.CRIT                    # severity still leads the whole list

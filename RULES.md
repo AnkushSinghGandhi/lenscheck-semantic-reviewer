@@ -32,9 +32,10 @@ stays the same alert (fingerprint `inv::<id>::<route>`).
 **What:** a route, management command, Celery task or signal handler that did not exist on the base branch.
 
 **Why it matters:** a new entrypoint is new attack surface and new data access. 🔴 when it writes to the
-database or touches personal data without authentication (no login check at all counts as none). 🟠 instead when
-its login default could not be read (login middleware added under an `if`, DRF settings built at runtime, a
-permission constant it could not resolve): verify it needs a login.
+database or touches personal data and is confirmed open (`AllowAny`, `@login_not_required`, a public route). 🟠
+instead when its login is unknown: no login check was found (one may sit in a URL wrapper, middleware or a custom
+decorator Lenscheck doesn't read) or the login default could not be read (login middleware added under an `if`, DRF
+settings built at runtime, a permission constant it could not resolve): verify it needs a login.
 
 **How to fix:** check the auth decorator/permission class is there, and that what it writes and sends
 (the `investigate` lines) is what the PR meant to add.
@@ -44,9 +45,9 @@ permission constant it could not resolve): verify it needs a login.
 **What:** an existing entrypoint gained or lost behavior: an auth change, a DB read/write, an external
 call, personal data, async dispatch or cache use.
 
-**Why it matters:** the same URL now does more, or less. 🔴 when auth got weaker or an unauthenticated
-endpoint starts writing or handling personal data; 🟠 for a new external call on a money path, or a new write
-where the login default could not be read. What lenscheck no longer sees it do ("no longer seen writing …",
+**Why it matters:** the same URL now does more, or less. 🔴 when auth got weaker or an endpoint confirmed open
+starts writing or handling personal data; 🟠 for a new external call on a money path, or a new write where the login
+is unknown. What lenscheck no longer sees it do ("no longer seen writing …",
 "no longer seen calling …") is listed as 🟢, not as a thing to check: it was removed, or moved somewhere lenscheck
 can't follow (a new helper), so read it as a hint, not a fact.
 
