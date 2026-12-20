@@ -28,7 +28,7 @@ def _shop(root, with_view=True):
            "class Command(BaseCommand):\n    def handle(self, *a, **k):\n"
            "        print(Order.objects.filter(email='x').count())\n")
     if with_view:
-        _write(root, "orders/views.py", "from .models import Order\ndef create(request):\n"
+        _write(root, "orders/views.py", "from django.contrib.auth.decorators import login_not_required\nfrom .models import Order\n@login_not_required\ndef create(request):\n"
                "    Order.objects.create(email=request.POST['email'])\n")
         _write(root, "urls.py", "from django.urls import path\nfrom orders import views\n"
                "urlpatterns = [path('orders/', views.create)]\n")

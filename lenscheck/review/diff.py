@@ -319,8 +319,10 @@ def endpoint_risk(ep):
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
     money = any(k in route for k in ("payment", "order", "recharge", "invoice", "coupon"))
-    unread = _auth_unread(ep)
-    open_ = is_open(ep) and not unread                 # open, or no auth marker at all (a plain Django view is open)
+    # a login no one found may still sit where Lenscheck can't see (URL wrapper, middleware, custom decorator):
+    # 🔴 only for an endpoint confirmed open, 🟠 "verify" when the login is unknown — never shown as safe
+    unread = ep.e2_auth.status == "?"
+    open_ = is_open(ep) and not unread
     if not resolved:
         return MED, "new endpoint — handler not resolved in repo (library/external view)"
     if pii and open_:
@@ -330,8 +332,9 @@ def endpoint_risk(ep):
     if pii and ep.e6_pii.status == "✓":              # ✓ = a field traced to an outside call / log / queue
         return CRIT, "new endpoint sends PII off-platform (outside call / log / queue)"
     if unread and (pii or writes):
-        return HIGH, "new endpoint " + ("reads PII" if pii else "performs DB writes") + \
-            " and its login default could not be read: verify it needs a login"
+        why = "its login default could not be read" if _auth_unread(ep) else \
+            "no login check was found, but one may sit in a URL wrapper, middleware or custom decorator"
+        return HIGH, "new endpoint " + ("reads PII" if pii else "performs DB writes") + f" and {why}: verify it needs a login"
     if money:
         return HIGH, "new endpoint on a money/payment path"
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
@@ -438,7 +441,7 @@ def diff(base_eps, head_eps):
                 writes = sorted(t for t in new if ":write" in t)
                 reads = sorted(new - set(writes))
                 if writes:                              # red on an open endpoint, 🟠 when its login default is unread
-                    sev_w = (HIGH if _auth_unread(h) else CRIT) if is_open(h) else MED
+                    sev_w = (HIGH if h.e2_auth.status == "?" else CRIT) if is_open(h) else MED
                     sub.append((sev_w, f"new DB write: {', '.join(writes)}"))
                 if reads:
                     sub.append((MED, f"new DB access: {', '.join(reads)}"))

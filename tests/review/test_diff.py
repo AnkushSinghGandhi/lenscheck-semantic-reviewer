@@ -308,8 +308,9 @@ def test_what_a_pr_removes_is_shown_low_and_in_the_summary():
         "lenscheck can't follow).")
 
 
-def test_a_new_write_is_red_only_where_the_endpoint_is_open_or_unmarked():
-    # unknown because the login default could not be read (weblate's `if REQUIRE_LOGIN:`) → verify, not red
+def test_a_new_write_is_red_only_where_the_endpoint_is_confirmed_open():
+    # unknown auth → 🟠 verify, never red: the login default could not be read (weblate's `if REQUIRE_LOGIN:`), or no
+    # login was found but may sit in a URL wrapper, middleware or custom decorator (half such 🔴 were wrong, 12-20)
     from lenscheck.engine.analyzer import Edge
     from lenscheck.review.diff import CRIT, HIGH, MED, endpoint_risk
     unread = Edge("?", [], note="login only if REQUIRE_LOGIN: settings add LoginRequiredMiddleware under that condition")
@@ -317,9 +318,12 @@ def test_a_new_write_is_red_only_where_the_endpoint_is_open_or_unmarked():
     write = dict(e3_db_tables=Edge("✓", ["Order:write"]))
     sev = lambda auth: diff([_view(e2_auth=auth)], [_view(e2_auth=auth, **write)])[0]["sev"]   # noqa: E731
     assert (sev(unread), sev(unmarked), sev(Edge("✓", ["AllowAny"])), sev(Edge("✓", ["IsAuthenticated"]))) == \
-        (HIGH, CRIT, CRIT, MED)
+        (HIGH, HIGH, CRIT, MED)
     assert endpoint_risk(_view(e2_auth=unread, **write))[0] == HIGH
-    assert endpoint_risk(_view(e2_auth=unmarked, **write))[0] == CRIT
+    assert endpoint_risk(_view(e2_auth=unmarked, **write)) == (
+        HIGH, "new endpoint performs DB writes and no login check was found, but one may sit in a URL wrapper, "
+              "middleware or custom decorator: verify it needs a login")
+    assert endpoint_risk(_view(e2_auth=Edge("✓", ["AllowAny"]), **write))[0] == CRIT
     leak = dict(e6_pii=Edge("✓", ["email → requests.post"]))     # PII leaving the app is red whatever the auth
     assert endpoint_risk(_view(e2_auth=unread, **leak))[0] == CRIT
 
