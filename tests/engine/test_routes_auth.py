@@ -380,3 +380,25 @@ def test_an_authenticator_that_refuses_anonymous_callers_is_a_login_gate(tmp_pat
     assert g.e2_auth.status == "✓" and not is_open(g), g.e2_auth
     assert eps[("n/", "NoComma")].e2_auth.status == "?"
     assert is_open(eps[("w/", "Who")])            # built-in SessionAuthentication lets anonymous callers through
+
+
+
+def test_annotated_permission_classes_are_read(tmp_path):
+    # django-helpdesk / sentry style: `permission_classes: ClassVar[list] = [IsAdminUser]` is still the view's gate
+    eps = _repo(tmp_path, {
+        "app/views.py": "from typing import ClassVar\nfrom rest_framework import viewsets\n"
+                        "from rest_framework.permissions import IsAdminUser, IsAuthenticated\n"
+                        "class Admin(viewsets.ViewSet):\n    permission_classes: ClassVar[list] = [IsAdminUser]\n"
+                        "    def list(self, request):\n        return None\n"
+                        "class Typed(viewsets.ViewSet):\n    permission_classes: tuple = (IsAuthenticated,)\n"
+                        "    def list(self, request):\n        return None\n"
+                        "class Bare(viewsets.ViewSet):\n    permission_classes: ClassVar[list]\n"
+                        "    def list(self, request):\n        return None\n",
+        "app/urls.py": "from rest_framework.routers import DefaultRouter\nfrom . import views\n"
+                       "router = DefaultRouter()\nrouter.register('admin', views.Admin, basename='a')\n"
+                       "router.register('typed', views.Typed, basename='t')\nrouter.register('bare', views.Bare, basename='b')\n"
+                       "urlpatterns = router.urls\n"})
+    auth = {h: e.e2_auth for (r, h), e in eps.items() if r.endswith("/") and "{" not in r and "<" not in r}
+    assert any("IsAdminUser" in x for x in auth["Admin"].items), auth["Admin"]
+    assert any("IsAuthenticated" in x for x in auth["Typed"].items), auth["Typed"]
+    assert auth["Bare"].status == "?", auth["Bare"]            # declared, never set: nothing to read

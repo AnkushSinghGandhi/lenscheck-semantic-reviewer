@@ -18,6 +18,10 @@
 - The Action and the workflows run on the current majors of `actions/*` and `docker/*` (Node 24): no more Node 20
   deprecation warnings in your runs.
 
+### Fixed
+
+- Annotated permission classes are read: `permission_classes: ClassVar[list] = [IsAdminUser]` (and `authentication_classes: tuple[...] = (...)`) guard the view like a plain assignment; such views showed their login as unknown before.
+
 ## 5.1.0 (2026-12-20)
 
 ### Changed

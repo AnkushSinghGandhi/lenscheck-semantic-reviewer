@@ -2860,8 +2860,10 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     for n in cls.body:
         if isinstance(n, ast.FunctionDef) and n.name == "dispatch":
             hits += _deco_auth(n.decorator_list, index)
-        if isinstance(n, ast.Assign):
-            for t in n.targets:
+        # `permission_classes = [...]`, or annotated: `permission_classes: ClassVar[list] = [IsAdminUser]`
+        targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) and n.value else []
+        if targets:
+            for t in targets:
                 if isinstance(t, ast.Name) and t.id in {"permission_classes", "authentication_classes"}:
                     lst = _perm_list_of(n.value)                       # a literal [Perm, …]
                     if lst is None and isinstance(n.value, ast.Name) and index is not None:
