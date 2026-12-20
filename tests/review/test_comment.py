@@ -256,6 +256,6 @@ def test_the_bot_posts_the_short_comment(monkeypatch):
 def test_the_action_posts_the_comment_and_publishes_the_full_report():
     a = open(os.path.join(ROOT, "action.yml"), encoding="utf-8").read()
     assert "--comment pr_comment.md" in a and "LENSCHECK_REPORT_URL" in a
-    assert "actions/upload-artifact@v4" in a
+    assert "actions/upload-artifact@v7" in a
     assert "GITHUB_STEP_SUMMARY" in a.split("Run Lenscheck review", 1)[1]
     assert 'POST_ARGS="${{ github.event.pull_request.number }} pr_comment.md"' in a
