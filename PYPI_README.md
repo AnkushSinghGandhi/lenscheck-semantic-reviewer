@@ -63,9 +63,7 @@ Needs Python 3.9+, plus `git` and `tar` on the PATH. No other dependencies.
 lenscheck init            # writes .github/workflows/lenscheck.yml (comments only, never blocks)
 ```
 
-Every PR then gets one sticky comment (updated on each push), one `lenscheck:*` label and
-SARIF findings in the Security tab. On a private repo without GitHub Advanced Security, add
-`upload_sarif: 'false'` to the Action's `with:`.
+Every PR then gets one sticky comment (updated on each push) and one `lenscheck:*` label.
 
 **3. Lock in your rules** — learn the rules your git history has kept, and fail PRs that break one:
 
@@ -122,7 +120,7 @@ Deployment guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-
 | `lenscheck post` | post a review to a GitHub PR |
 | `lenscheck digest` | open PRs across an org by `lenscheck:*` label |
 
-Output formats: Markdown, JSON, HTML, SARIF (`--out`, `--json`, `--html`, `--sarif`). Set `GITHUB_TOKEN`
+Output formats: Markdown, JSON, HTML (`--out`, `--json`, `--html`). Set `GITHUB_TOKEN`
 for private repos. Every rule is explained in
 [RULES.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md), with its CWE / OWASP tag.
 

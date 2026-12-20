@@ -1,15 +1,43 @@
 name: publish
 
-# Publish to PyPI via Trusted Publishing (OIDC) when a GitHub release is published.
-# No API token anywhere — PyPI verifies this workflow's identity. One-time setup on pypi.org:
-# project → Publishing → add a trusted publisher (owner: AnkushSinghGandhi, repo: this repo,
-# workflow: publish.yml).
+# On a published GitHub release: PyPI (Trusted Publishing), the .deb and .rpm (attached to the release), and the
+# image on ghcr.io. A pull request that touches the packaging builds and tests all of it but publishes nothing.
+#
+# One-time setup:
+# - pypi.org: project → Publishing → add a trusted publisher (owner: AnkushSinghGandhi, repo: this repo,
+#   workflow: publish.yml). No API token anywhere.
+# - ghcr.io: after the first image is pushed, set the package's visibility to public (Package settings).
 on:
   release:
     types: [published]
+  pull_request:
+    paths: [Dockerfile, .dockerignore, packaging/**, .github/workflows/publish.yml, pyproject.toml]
+  workflow_dispatch:
+
+env:
+  NFPM_VERSION: 2.48.0
+  IMAGE: ghcr.io/ankushsinghgandhi/lenscheck
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Version from pyproject.toml (a release tag must match it)
+        run: |
+          v=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          tag="${{ github.event.release.tag_name }}"
+          if [ -n "$tag" ] && [ "$tag" != "v$v" ]; then
+            echo "::error::release tag $tag does not match pyproject version $v"; exit 1
+          fi
+
   pypi:
+    if: github.event_name == 'release'
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       id-token: write        # required for Trusted Publishing
@@ -21,3 +49,103 @@ jobs:
       - run: python -m pip install --upgrade build
       - run: python -m build
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  packages:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # attach the packages to the release
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage the code
+        run: |
+          rm -rf build stage             # setuptools reuses an old build/lib: never stage stale modules
+          python -m pip install --no-deps --no-compile --target stage .
+          rm -rf stage/bin
+      - name: Get nfpm (checksum verified)
+        run: |
+          base="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          tgz="nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"     # the name checksums.txt lists: sha256sum -c opens it
+          curl -fsSL -o "$tgz" "$base/$tgz"
+          curl -fsSL -o checksums.txt "$base/checksums.txt"
+          grep " $tgz$" checksums.txt | sha256sum -c -
+          tar -xzf "$tgz" nfpm
+      - name: Build .deb and .rpm
+        run: |
+          mkdir -p dist
+          ./nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+          ./nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+          ls -l dist
+      - name: Install and run on Debian (.deb)
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests/fixtures/blog:/blog:ro" debian:stable-slim sh -euc '
+            apt-get update -qq && apt-get install -y -qq /dist/*.deb >/dev/null
+            lenscheck --help | head -1
+            lenscheck map /blog --json /tmp/map.json
+            python3 -c "import json; assert json.load(open(\"/tmp/map.json\")), \"empty map\""'
+      - name: Install and run on Fedora (.rpm)
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests/fixtures/blog:/blog:ro" fedora:latest sh -euc '
+            dnf install -y -q /dist/*.rpm
+            lenscheck --help | head -1
+            lenscheck map /blog --json /tmp/map.json
+            python3 -c "import json; assert json.load(open(\"/tmp/map.json\")), \"empty map\""'
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.deb dist/*.rpm --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/
+
+  image:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write        # push to ghcr.io with the workflow's own token
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the smoke test
+        run: docker build -t lenscheck:test .
+      - name: Smoke test
+        run: |
+          # no login: it must refuse to serve on 0.0.0.0 (exit 2), not hang serving
+          code=0; timeout 30 docker run --rm lenscheck:test || code=$?
+          if [ "$code" != 2 ]; then echo "::error::expected a refusal (exit 2) with no login, got $code"; exit 1; fi
+          docker run -d --name lc -p 8765:8765 -e LENSCHECK_TOKEN=smoke lenscheck:test
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:8765/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8765/healthz
+          docker run --rm -v "$PWD/tests/fixtures/blog:/blog:ro" lenscheck:test lenscheck map /blog --json /tmp/m.json
+          docker rm -f lc
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name == 'release'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }}
+            type=semver,pattern={{major}},value=v${{ needs.version.outputs.version }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'release' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

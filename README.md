@@ -38,7 +38,7 @@ that got weaker, or a rule your team has always followed that this PR breaks.
 
 ## How it works
 
-![How Lenscheck works: it reads your backend, records facts per endpoint, and shows them in a PR comment, a CI gate, a dashboard and SARIF](docs/images/readme/diagram-how.png)
+![How Lenscheck works: it reads your backend, records facts per endpoint, and shows them in a PR comment, a CI gate and a dashboard](docs/images/readme/diagram-how.png)
 
 - **It reads, never runs.** Lenscheck parses the source. Nothing executes, so it is safe on any branch.
 - **It is honest.** Every fact is `✓ verified`, `⚠ potential` or `? unknown`. It never says "safe" about
@@ -76,6 +76,16 @@ lenscheck serve                              # the same review in your browser �
 ```
 
 Needs **Python 3.9+**, plus `git` and `tar` on the PATH. No other dependencies.
+
+Other ways to get it, from each [release](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases):
+
+```bash
+sudo apt install ./lenscheck_*_all.deb             # Debian, Ubuntu: runs on the system python3
+sudo dnf install ./lenscheck-*.noarch.rpm          # Fedora, RHEL
+docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
+```
+
+The image runs the team dashboard by default; see [DASHBOARD.md](DASHBOARD.md#running-it-in-docker).
 
 `lenscheck serve` opens the dashboard on your repo. Its **Impact report** gives the verdict, the team rules the
 change breaks and the other repos it reaches, and opens every finding into its flow graph, its lines in the diff
@@ -127,8 +137,7 @@ That's it. The next PR gets:
   full analysis folded underneath. It updates in place on every push;
 - **inline comments** pinned to the exact changed lines, off by default (add `inline: 'true'` to opt in);
 - one **triage label**: `lenscheck:🔴security`, `lenscheck:🟠payment`, `lenscheck:🟡new-write` or
-  `lenscheck:🟢safe-refactor`;
-- findings in the **GitHub Security tab** (SARIF).
+  `lenscheck:🟢safe-refactor`.
 
 It never blocks a merge in this mode. The workflow `lenscheck init` writes:
 
@@ -139,7 +148,6 @@ permissions:
   contents: read
   pull-requests: write     # post the review comment
   issues: write            # apply the lenscheck:* label
-  security-events: write   # upload SARIF (needs GitHub Advanced Security on private repos)
 jobs:
   lenscheck:
     runs-on: ubuntu-latest
@@ -148,9 +156,6 @@ jobs:
         with:
           fail_on: none
 ```
-
-> **Private repo without GitHub Advanced Security?** Add `upload_sarif: 'false'` under `with:` so the
-> SARIF upload is skipped and the check stays green.
 
 <details>
 <summary><b>All Action inputs</b></summary>
@@ -162,7 +167,6 @@ jobs:
 | `comment` | `true` | post / update the sticky PR comment |
 | `inline` | `true` | pin each finding to its changed line |
 | `label` | `true` | apply one `lenscheck:*` label |
-| `upload_sarif` | `true` | send findings to the Security tab |
 | `scan_deps` | `true` | look up bumped dependencies on PyPI (off = no network, shown as ⚠) |
 | `policy` | — | branch rules file: `github:OWNER/REPO/PATH@REF` or a path ([branch rules](#branch-rules)) |
 | `policy_token` | `github_token` | token that can read the policy repo |
@@ -354,7 +358,7 @@ lenscheck review <repo> --merge <merge-sha>         # a merge commit (^1..merge)
 lenscheck review <repo> --base main --head feature  # any two refs
 
 # outputs (Markdown is always written, for CI comments)
-lenscheck review <repo> --pr 481 --out review.md --json review.json --html review.html --sarif review.sarif
+lenscheck review <repo> --pr 481 --out review.md --json review.json --html review.html
 
 # enforce your rules and gate CI
 lenscheck review <repo> --pr 481 --invariants .lenscheck/invariants.json --fail-on violation   # or: crit
@@ -445,16 +449,9 @@ lenscheck digest --org acme --slack "$SLACK_WEBHOOK"               # open PRs by
 ### Already on SonarQube or code scanning?
 
 Lenscheck adds the layer those tools don't see — which endpoints share a table, auth before write, where
-personal data goes — and shows up inside them:
-
-```bash
-lenscheck review . --sarif lenscheck.sarif
-sonar-scanner -Dsonar.sarifReportPaths=lenscheck.sarif
-```
-
-Security rules carry their CWE and OWASP category (`auth-before-write` → CWE-306 / A07:2021,
-`pii-egress-authed` → CWE-359 / A01:2021, `external-egress-allowlist` → CWE-201 / A01:2021). SonarQube
-can't mark imported issues as false positives, so accept those in Lenscheck instead.
+personal data goes. Run it next to them on the same PR. Security rules carry their CWE and OWASP category
+(`auth-before-write` → CWE-306 / A07:2021, `pii-egress-authed` → CWE-359 / A01:2021,
+`external-egress-allowlist` → CWE-201 / A01:2021).
 
 ---
 
@@ -508,7 +505,7 @@ lenscheck/
 ├── cli.py              `lenscheck <command>` router (also `python -m lenscheck`)
 ├── gitutil.py          shared git helpers
 ├── engine/             reads code → facts: analyzer, frameworks (Flask/FastAPI), trace
-├── review/             lenscheck review: diff (semantic diff, JSON / SARIF / HTML), report (Markdown report
+├── review/             lenscheck review: diff (semantic diff, JSON / HTML), report (Markdown report
 │                       and PR comment), guards, deps, runtime, post (sticky comment, inline comments, label)
 ├── rules/              invariants (discover rules from history), enforce (check a PR),
 │                       policy (branch rules; stdlib only, runs before install in the Action)

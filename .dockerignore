@@ -1,0 +1,8 @@
+# only what the image installs
+*
+!pyproject.toml
+!LICENSE
+!NOTICE
+!PYPI_README.md
+!lenscheck
+**/__pycache__
