@@ -1,8 +1,3 @@
-# only what the image installs
+# only the .deb the image installs (the publish workflow builds it first)
 *
-!pyproject.toml
-!LICENSE
-!NOTICE
-!PYPI_README.md
-!lenscheck
-**/__pycache__
+!dist/lenscheck_*_all.deb

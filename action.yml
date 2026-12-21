@@ -84,9 +84,20 @@ runs:
     - name: Install Lenscheck
       if: ${{ steps.policy.outputs.run != 'false' }}
       shell: bash
-      # from this Action's own checkout, so the package always matches the tag/SHA you pinned
-      # (and lenscheck/review/post.py below) instead of whatever is newest on PyPI
-      run: pip install "${GITHUB_ACTION_PATH}"
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+      # A release tag (v5, v5.1.1): the .deb of that release, the same file the release page offers. Any other ref
+      # (a branch or SHA), no apt, or no .deb yet: install from this Action's own checkout, so the code always
+      # matches lenscheck/review/post.py below.
+      run: |
+        version=$(sed -n 's/^version = "\(.*\)"/\1/p' "${GITHUB_ACTION_PATH}/pyproject.toml" | head -1)
+        deb="${RUNNER_TEMP}/lenscheck_${version}_all.deb"
+        if [[ "$ACTION_REF" =~ ^v[0-9]+(\.[0-9]+\.[0-9]+)?$ ]] && command -v apt-get >/dev/null &&
+           curl -fsSL -o "$deb" "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/download/v${version}/lenscheck_${version}_all.deb"; then
+          sudo apt-get install -y -qq "$deb"
+        else
+          pip install "${GITHUB_ACTION_PATH}"
+        fi
 
     - name: Run Lenscheck review
       if: ${{ steps.policy.outputs.run != 'false' }}
