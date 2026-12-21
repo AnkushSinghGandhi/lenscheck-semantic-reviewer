@@ -85,6 +85,10 @@ SENSITIVE = {"email", "phone", "mobile", "password", "ssn", "aadhaar", "aadhar",
              "pan", "card", "card_number", "address", "dob", "date_of_birth",
              "contact", "contact_number", "user_email", "billing_email"}
 
+# a one-time code is a secret, not personal data: sending it by SMS/mail is its job, returning it to the caller
+# defeats the check. So it only counts at a response sink.
+SECRET_KEYS = {"otp", "otp_code", "one_time_password"}
+
 # taint sinks (feature #9): where a tainted value "leaves". Egress to a third party / log / client.
 LOG_ROOTS = {"logger", "logging", "log", "LOG", "logfire"}
 LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical"}
@@ -123,6 +127,9 @@ class Endpoint:
     follow_stop: str = ""     # why it stopped: 'dried_out' (complete) / 'ceiling' / 'budget' (⚠ maybe more)
     kind: str = "http"        # what triggers it: http | task (celery) | command (manage.py) | signal (Django)
     writes_cols: list = field(default_factory=list)   # [{model, cols (list|None=unknown), loc}] per ORM write
+    # "Model:write via task t": what the repo tasks it enqueues write. Not a fact of its own (labels don't count a
+    # Celery task, D12), but an open endpoint that starts one is as exposed as one that writes (severity only)
+    task_writes: list = field(default_factory=list)
 
 
 # ---- repo index ----------------------------------------------------------------------
@@ -620,6 +627,29 @@ def _resolve_route(node, str_consts: dict) -> str:
     return "?"
 
 
+LIBRARY_VIEW = "<library>"     # `near` for a view a library module defines: never looked up by name in the repo
+
+
+def _view_home(index, urls_path, view):
+    """Where a URL's handler is defined, from how the urls file names it: `views.translate` → the file `views` is
+    imported from, so a same-named Celery task elsewhere is not picked; a library module (`admin.site.urls`,
+    `allauth_mfa_views.authenticate`) → LIBRARY_VIEW; a bare name → the urls file (nearest def), as before."""
+    base = view.func.value if isinstance(view, ast.Call) and isinstance(view.func, ast.Attribute) \
+        and view.func.attr == "as_view" else view
+    root = base
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    if base is root or not isinstance(root, ast.Name):
+        return urls_path
+    home = index.imports_for(urls_path).get(root.id) or index.far_imports.get(urls_path, {}).get(root.id)
+    if home:
+        return home
+    src = index.from_imports.get(urls_path, {}).get(root.id)
+    if src and all(not lvl and mod and not index.is_repo_module(mod) for mod, _o, lvl in src):
+        return LIBRARY_VIEW
+    return urls_path
+
+
 def _handler_name(node) -> Optional[str]:
     """From `X.as_view()` or `mod.Cls.as_view()` or bare `view` return the class/func name."""
     if isinstance(node, ast.Call):
@@ -687,13 +717,61 @@ def _route_wrapper(index, name):
     return memo[name]
 
 
+def _decorates_patterns(index, name):
+    """True when repo function `name(patterns, decorator)` sets each pattern's `.callback = …decorator(…)…`
+    (wagtail's `decorate_urlpatterns`). Memoized."""
+    memo = index.__dict__.setdefault("_decorates_patterns_memo", {})
+    if name not in memo:
+        fn, _ = index.find_func(name, toplevel_only=True)
+        deco = fn.args.args[1].arg if fn is not None and len(fn.args.args) >= 2 else None
+        memo[name] = deco is not None and any(
+            isinstance(n, ast.Assign) and any(isinstance(t, ast.Attribute) and t.attr == "callback" for t in n.targets)
+            and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == deco for c in ast.walk(n.value))
+            for n in ast.walk(fn))
+    return memo[name]
+
+
+def _url_level_wrappers(index, trees):
+    """{urls file: [(line, decorator)]} from `urlpatterns = decorate_urlpatterns(urlpatterns, require_admin_access)`:
+    the auth decorator wraps every pattern written above that line, and every pattern of a module included there
+    (`include(pages_urls)`, recursively). Patterns added after it stay unwrapped (wagtail's `login/`).
+    shortcut: module-object includes only (not dotted strings) and no hook-added urls (`hooks.get_hooks`); upgrade
+    when a repo needs them."""
+    out = {}
+    for path, tree in trees.items():
+        for st in tree.body:
+            v = st.value if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) else None
+            if not (isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and len(v.args) == 2
+                    and isinstance(v.args[0], ast.Name) and v.args[0].id == st.targets[0].id
+                    and _deco_auth([v.args[1]], index) and _decorates_patterns(index, v.func.id)):
+                continue
+            todo, seen = [(path, st.lineno)], set()
+            while todo:
+                f, line = todo.pop()
+                if f in seen or f not in trees:
+                    continue
+                seen.add(f)
+                out.setdefault(f, []).append((line, v.args[1]))
+                for c in ast.walk(trees[f]):
+                    if isinstance(c, ast.Call) and _dotted(c.func).split(".")[-1] == "include" and c.args \
+                            and isinstance(c.args[0], ast.Name) and c.lineno < line:
+                        a = c.args[0].id
+                        inc = index.imports_for(f).get(a) or index.far_imports.get(f, {}).get(a)
+                        if inc:
+                            todo.append((inc, float("inf")))
+    return out
+
+
 def parse_endpoints(index: RepoIndex) -> list:
     endpoints = []
+    trees = {}
     for path in index.url_files:
         try:
-            tree = parse_source(open(path, encoding="utf-8").read())
+            trees[path] = parse_source(open(path, encoding="utf-8").read())
         except Exception:
             continue
+    url_wraps = _url_level_wrappers(index, trees)
+    for path, tree in trees.items():
         # module-level string consts (for f-string route prefixes)
         str_consts = {}
         for n in tree.body:
@@ -711,18 +789,19 @@ def parse_endpoints(index: RepoIndex) -> list:
                         v = v.elts[0] if isinstance(v, (ast.Tuple, ast.List)) and v.elts else v
                         h = _handler_name(v)
                         if h:
-                            endpoints.append((route, h, path, ()))
+                            endpoints.append((route, h, _view_home(index, path, v), ()))
                     continue
                 if fname not in _URL_FUNCS or len(node.args) < 2:
                     continue
                 route = _resolve_route(node.args[0], str_consts)
                 view, wraps = _unwrap_view(node.args[1])
                 handler = _handler_name(view)
+                outer = [d for line, d in url_wraps.get(path, ()) if node.lineno < line]
                 if wraps and handler and not isinstance(view, ast.Call) and index.find_class(handler)[0] is not None:
                     handler = None      # a class handed to a call without .as_view() is a factory's argument, not a view
                 if handler:
-                    endpoints.append((route, handler, path, tuple(wraps)))
-    # dedupe, preserve order; the urls file rides along to disambiguate same-named views, and the URL-level
+                    endpoints.append((route, handler, _view_home(index, path, view), tuple(outer + wraps)))
+    # dedupe, preserve order; where the view is defined rides along to pick among same-named defs, and the URL-level
     # wrappers (`login_required(view)`) to read like the view's decorators
     seen, out = set(), []
     for r, h, u, w in endpoints:
@@ -909,6 +988,7 @@ class FactCollector(ast.NodeVisitor):
         # module/repo-level URL constants so an imported `requests.post(LEARN_API)` resolves too.
         self.str_vars = dict(consts or {})
         self.tainted = {}      # local var name -> {sensitive field labels it carries}
+        self.secrets = {}      # local var name -> {SECRET_KEYS it carries}
         self.leaks = []        # (field, sink, file, line): a tainted field that reaches an egress sink
         self.local_names = set()  # names bound *inside* this fn (nested defs/closures, params) —
                                   # a call to one of these must never resolve to a module-level helper
@@ -1078,6 +1158,12 @@ class FactCollector(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call):
         f = node.func
         fl, ln = self._loc(node)
+        # `.values_list('user_email')` / `.only('phone')`: the query reads that column, the ORM's way to read PII
+        if isinstance(f, ast.Attribute) and f.attr in ("values", "values_list", "only"):
+            for a in node.args:
+                col = (_const_str(a) or "").split("__")[-1].lower()
+                if any(col == c or col.endswith("_" + c) for c in _SQL_PII_COLS):
+                    self.pii.append((col, fl, ln))
         cur = f.value if isinstance(f, ast.Attribute) else None
         while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):   # visited before its receivers
             self._chained.add(id(cur))
@@ -1398,7 +1484,7 @@ class FactCollector(ast.NodeVisitor):
         sink = _sink_label(f)
         if sink:
             for arg in list(node.args) + [kw.value for kw in node.keywords]:
-                for label in self._taint_labels(arg):
+                for label in self._taint_labels(arg) | (self._secret_labels(arg) if sink == "response" else set()):
                     self.leaks.append((label, sink, fl, ln))
         self.generic_visit(node)
 
@@ -1529,6 +1615,12 @@ class FactCollector(ast.NodeVisitor):
             labels = self._taint_labels(node.value)          # `email = user.email` → var is tainted
             if labels:
                 self.tainted[name] = set(labels)
+            sec = self._secret_labels(node.value)
+            if sec:
+                self.secrets.setdefault(name, set()).update(sec)
+        for t in node.targets:                               # `return_json['otp'] = code`
+            if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) and _subscript_key(t) in SECRET_KEYS:
+                self.secrets.setdefault(t.value.id, set()).add(_subscript_key(t))
         self.generic_visit(node)
 
     def visit_FunctionDef(self, node):
@@ -1604,7 +1696,7 @@ class FactCollector(ast.NodeVisitor):
         # returning a tainted value → it leaves via the HTTP response
         if node.value is not None:
             fl, ln = self._loc(node)
-            for label in self._taint_labels(node.value):
+            for label in self._taint_labels(node.value) | self._secret_labels(node.value):
                 self.leaks.append((label, "response", fl, ln))
         self.generic_visit(node)
 
@@ -1617,6 +1709,19 @@ class FactCollector(ast.NodeVisitor):
                 self.leaks.append((label, "response", fl, ln))
         self.generic_visit(node)
     visit_YieldFrom = visit_Yield
+
+    def _secret_labels(self, node) -> set:
+        """SECRET_KEYS a response value carries: a dict literal with such a key, a variable that got one, or either
+        through a serialize-only wrapper (`json.dumps(d)`)."""
+        if isinstance(node, ast.Dict):
+            return {k for k in map(_const_str, node.keys) if k in SECRET_KEYS}
+        if isinstance(node, ast.Name):
+            return set(self.secrets.get(node.id, ()))
+        if isinstance(node, ast.Call):
+            f = node.func
+            if (f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")) in TAINT_WRAPPERS:
+                return set().union(*(self._secret_labels(a) for a in node.args))
+        return set()
 
     def _taint_labels(self, node) -> set:
         """Sensitive field labels an expression carries — the taint half of the flow. Conservative:
@@ -2548,11 +2653,42 @@ def _fold_str(node, str_vars: dict) -> Optional[str]:
     return None
 
 
+def allows_anyone(item):
+    """Does this auth item let anyone in? DRF ANDs a permission list: `[IsAuthenticated, AllowAnyOrReadScope]` still
+    needs a login, so a list is open only when every class in it is an AllowAny (or it is empty)."""
+    if item == "@login_not_required":
+        return True
+    key, _, rest = item.partition("=")
+    if key in ("permission_classes", "DEFAULT_PERMISSION_CLASSES") and rest.startswith("[") and "]" in rest:
+        try:                                                    # "[...] (inherited from Base)": the list only
+            classes = ast.literal_eval(rest[:rest.index("]") + 1])
+        except (ValueError, SyntaxError):
+            return "AllowAny" in rest
+        return all("AllowAny" in c for c in classes)            # [] is open too
+    return "AllowAny" in item and not rest
+
+
 def _perm_list_of(node):
     """`[Perm1, Perm2]` / `(Perm1,)` → ['Perm1', 'Perm2']; None if not a list/tuple of names."""
     if isinstance(node, (ast.List, ast.Tuple)):
         return [e.id if isinstance(e, ast.Name) else _dotted(e) for e in node.elts]
     return None
+
+
+def _perm_expr(node, index):
+    """A permission list: a literal `[Perm, …]`, `SOME_CONSTANT`, the settings default
+    (`api_settings.DEFAULT_PERMISSION_CLASSES`) and `a + b` of those (label-studio); None if any part can't be read."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        a, b = _perm_expr(node.left, index), _perm_expr(node.right, index)
+        return a + b if a is not None and b is not None else None
+    lst = _perm_list_of(node)                                    # a literal [Perm, …]
+    if lst is None and index is not None:
+        if isinstance(node, ast.Name):
+            lst = index.perm_consts.get(node.id)                 # resolve `= SOME_CONSTANT`
+        elif isinstance(node, ast.Attribute) and node.attr == "DEFAULT_PERMISSION_CLASSES" \
+                and index.default_permissions is not None and not index.drf_unreadable:
+            lst = list(index.default_permissions)
+    return lst
 
 
 def _module_perm_consts(tree):
@@ -2849,6 +2985,27 @@ def _deco_auth(decos, index=None):
     return out
 
 
+def _check_permissions_gate(cls):
+    """DRF `check_permissions()` overridden to reject anonymous callers before any branch on the method:
+    `if not request.user.is_authenticated: raise PermissionDenied()` (awx). One that denies only on POST is not a
+    login (D9: which method runs can't be read).
+    shortcut: the class's own override only, not a base's; upgrade when a repo puts it on a base view."""
+    fn = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "check_permissions"), None)
+    for st in fn.body if fn is not None else ():
+        if not isinstance(st, ast.If) or st.orelse or any(
+                isinstance(n, ast.Attribute) and n.attr == "method" for n in ast.walk(st.test)):
+            continue
+        t = st.test
+        anon = (isinstance(t, ast.UnaryOp) and isinstance(t.op, ast.Not) and isinstance(t.operand, ast.Attribute)
+                and t.operand.attr == "is_authenticated") or (isinstance(t, ast.Attribute) and t.attr == "is_anonymous")
+        denies = any(isinstance(n, ast.Raise) and n.exc is not None and _DENY.search(_dotted(getattr(n.exc, "func", n.exc)))
+                     or isinstance(n, ast.Call) and _dotted(n.func) == "self.permission_denied"
+                     for b in st.body for n in ast.walk(b))
+        if anon and denies:
+            return True
+    return False
+
+
 def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
@@ -2865,9 +3022,7 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
         if targets:
             for t in targets:
                 if isinstance(t, ast.Name) and t.id in {"permission_classes", "authentication_classes"}:
-                    lst = _perm_list_of(n.value)                       # a literal [Perm, …]
-                    if lst is None and isinstance(n.value, ast.Name) and index is not None:
-                        lst = index.perm_consts.get(n.value.id)        # resolve `= SOME_CONSTANT`
+                    lst = _perm_expr(n.value, index)
                     if lst is not None:                                # resolved (possibly to empty)
                         found = (found or []) + [f"{t.id}={lst}"]
                         if t.id == "authentication_classes" and index is not None:
@@ -2877,6 +3032,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
     if hits:
         found = (found or []) + hits
+    if _check_permissions_gate(cls):        # it replaces the permission list's check, so an open list no longer opens it
+        found = [f for f in found or [] if not allows_anyone(f)] + ["check_permissions() rejects anonymous (custom)"]
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
     # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (an
@@ -2916,6 +3073,74 @@ def _authenticator_raises(index, name, file=None):
         if bn and bn != name and _authenticator_raises(index, bn, cfile):
             return True
     return False
+
+
+_CREDENTIAL = ("META", "headers", "GET", "query_params", "COOKIES")      # where a request carries a key
+
+
+def _key_check(index, name, file=None, _seen=()):
+    """True when repo permission class `name` only checks a key the request carries: its `has_permission()` (or a
+    repo base's) reads a header / query / cookie and never the user. An app key ships with the client, so it is no
+    login (D23). A `super()` call or anything that reads the user keeps it a login.
+    shortcut: follows one level of self./module helpers; a key check hidden deeper still reads as a login."""
+    memo = index.__dict__.setdefault("_key_check_memo", {})
+    if name not in memo:
+        memo[name] = _reads_only_a_key(index, name, file, _seen)
+    return memo[name]
+
+
+def _reads_only_a_key(index, name, file, _seen):
+    cls, cfile = index.find_class(name, near=file or "")
+    if cls is None or name in _seen:
+        return False
+    fn = next((m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "has_permission"), None)
+    if fn is None:
+        return any(_key_check(index, bn, cfile, _seen + (name,))
+                   for bn in (_base_id(b) for b in cls.bases) if bn)
+    bodies = [fn]
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call):
+            f = n.func
+            callee = f.attr if isinstance(f, ast.Attribute) and _dotted(f.value) == "self" else \
+                f.id if isinstance(f, ast.Name) else None
+            if callee:
+                bodies += [m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == callee] or \
+                    [index.find_func(callee, near=cfile, toplevel_only=True)[0]]
+    nodes = [n for b in bodies if b is not None for n in ast.walk(b)]
+    if any(isinstance(n, ast.Attribute) and (n.attr.endswith("user") or n.attr in ("is_authenticated", "has_perm", "auth"))
+           for n in nodes) or any(isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] == "super" for n in nodes):
+        return False
+    return any(isinstance(n, ast.Attribute) and n.attr in _CREDENTIAL for n in nodes)
+
+
+def _key_only(index, auth):
+    """The app-key permission classes when they are all that guards the endpoint (D23), else []: every permission
+    list holds only key checks (or AllowAny), and nothing else (a login decorator, a mixin, check_permissions) is
+    there. `authentication_classes` only say who the caller is, so they don't count either way."""
+    keys = []
+    for item in auth or []:
+        k, _, rest = item.partition("=")
+        if k == "authentication_classes":
+            continue
+        if k not in ("permission_classes", "DEFAULT_PERMISSION_CLASSES") or not rest.startswith("[") or "]" not in rest:
+            return []
+        try:
+            classes = ast.literal_eval(rest[:rest.index("]") + 1])
+        except (ValueError, SyntaxError):
+            return []
+        for c in classes:
+            c = c.split(".")[-1]
+            if "AllowAny" in c:
+                continue
+            if not _key_check(index, c):
+                return []
+            keys.append(c)
+    return sorted(set(keys))
+
+
+def _key_edge(auth, keys):
+    return Edge(UNKNOWN, auth, note=f"only an app key ({', '.join(keys)}): a key the client carries is no login — "
+                                    "verify who holds it")
 
 
 def _is_drf_class(index, cls, cfile, _stack=()):
@@ -3182,15 +3407,17 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     url_auth = [f"{a} (urls)" for a in _deco_auth(url_decos, index)]
     ep = Endpoint(route="", handler=name)
     implicit_db = []
-    cls, cfile = index.find_class(name)
+    library = near == LIBRARY_VIEW
+    cls, cfile = (None, None) if library else index.find_class(name, near=near)
     if cls is None:
         # a URL routes to a module-level view (`views.ping`), never to a same-named model/class method
-        # (`Check.ping`); `near` (the urls file) picks the right app when two apps share a view name
-        fn, ffile = index.find_func(name, near=near, toplevel_only=True)
-        if fn is None:
+        # (`Check.ping`); `near` (the view's module, else the urls file) picks among same-named defs
+        fn, ffile = (None, None) if library else index.find_func(name, near=near, toplevel_only=True)
+        if fn is None and not library:
             fn, ffile = index.find_func(name, near=near)
         if fn is None:
-            ep.e1_route_handler = Edge(UNKNOWN, note="handler not found in repo")
+            ep.e1_route_handler = Edge(UNKNOWN, note="a library's view, not in the repo" if library
+                                       else "handler not found in repo")
             for a in ("e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
                 setattr(ep, a, Edge(UNKNOWN))
             if url_auth:                                # a package's view guarded in the URLconf
@@ -3263,9 +3490,12 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     if auth is not None:
         unresolved = any("unresolved" in a for a in auth)
         open_empty = any(a.startswith("permission_classes=[]") for a in auth)   # no perms → open
-        allow_all = any("AllowAny" in a for a in auth) or open_empty
+        allow_all = any(allows_anyone(a) for a in auth)
+        keys = [] if unresolved or allow_all else _key_only(index, auth)
         if unresolved:
             ep.e2_auth = Edge(UNKNOWN, auth, note="permission_classes set to an unresolved constant — verify")
+        elif keys:
+            ep.e2_auth = _key_edge(auth, keys)
         else:
             ep.e2_auth = Edge(VERIFIED, auth, note="open — no permission classes" if open_empty
                               else ("explicitly open" if allow_all else ""))
@@ -3278,8 +3508,10 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
                                         "default permission does not apply to it — verify")
     elif index.default_permissions is not None:
         dp = index.default_permissions
-        ep.e2_auth = Edge(VERIFIED, [f"DEFAULT_PERMISSION_CLASSES={dp}"],
-                          note="DRF settings default" + (" — open" if any("AllowAny" in x for x in dp) else ""))
+        item = f"DEFAULT_PERMISSION_CLASSES={dp}"
+        keys = _key_only(index, [item])
+        ep.e2_auth = _key_edge([item], keys) if keys else Edge(
+            VERIFIED, [item], note="DRF settings default" + (" — open" if allows_anyone(item) else ""))
     elif index.drf_present:
         # DRF with no DEFAULT_PERMISSION_CLASSES → framework default is AllowAny (open)
         ep.e2_auth = Edge(VERIFIED, ["AllowAny"],
@@ -4059,7 +4291,34 @@ def analyze_repo(root: str, index=None):
         if key not in seen:
             seen.add(key)
             out.append(ep)
+    _link_task_writes(out)
     return out
+
+
+def enqueued_task(item):
+    """The task a `celery.…` async fact enqueues (`celery.delay -> process_csv_chunk @ f:12` → process_csv_chunk), else
+    None."""
+    if not item.startswith("celery.") or " -> " not in item:
+        return None
+    t = item.split(" -> ", 1)[1].rsplit(" @ ", 1)[0].replace(" (via call)", "").strip().strip("'\"")
+    return t.split(".")[-1]
+
+
+def _link_task_writes(eps):
+    """Each endpoint's `task_writes`, from the facts of the repo tasks it enqueues.
+    shortcut: one hop (a task that enqueues another is not followed), and a same-named task takes the first one."""
+    writes = {}
+    for ep in eps:
+        if ep.kind == "task" and ep.e3_db_tables:
+            w = sorted({i.split(" @ ")[0].replace(" (via call)", "").split(":")[0]
+                        for i in ep.e3_db_tables.items or [] if ":write" in i and not i.startswith("<instance>")})
+            if w:
+                writes.setdefault(ep.handler, w)
+    for ep in eps:
+        if ep.kind == "http" and ep.e5_async:
+            for t in filter(None, map(enqueued_task, ep.e5_async.items or [])):
+                ep.task_writes += [f"{m}:write via task {t}" for m in writes.get(t, ()) if
+                                   f"{m}:write via task {t}" not in ep.task_writes]
 
 
 def to_dict(ep: Endpoint) -> dict:

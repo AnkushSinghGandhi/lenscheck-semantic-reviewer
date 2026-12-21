@@ -39,7 +39,7 @@ from lenscheck.repo import map as map_repo
 from lenscheck.rules import policy as policy_mod
 from lenscheck.repo import provenance
 from lenscheck.review import post as post_review
-from lenscheck.review.diff import CRIT, HIGH, MED, LOW
+from lenscheck.review.diff import CRIT, HIGH, MED, LOW, resolve_mode, severity_mode
 from lenscheck.engine import analyze_repo
 from lenscheck.repo.map import SEV_ORDER
 
@@ -111,11 +111,11 @@ def _is_accepted_write(slim):
     return (slim.get("accepted") or {}).get("rule") == "auth-before-write"
 
 
-def repo_summary(name, path, accepted=None):
+def repo_summary(name, path, accepted=None, mode="balanced"):
     """One repo → its dashboard entry, the analysis endpoints (egress) and slim records (pii)."""
     acc = accepted or {}
     eps = analyze_repo(path)
-    m = map_repo.build_map(path, eps=eps)
+    m = map_repo.build_map(path, eps=eps, mode=mode)
 
     recs, risky_pairs, apps = [], [], []
     for a in m["apps"]:
@@ -158,6 +158,7 @@ def repo_summary(name, path, accepted=None):
         "risky_total": len(risky),
         "egress_count": len({d for e in eps for d in invariants.ext_dests(e)}),
         "invariants": _invariants(path, eps, acc),
+        "mode": mode,
         "error": None,
     }
     return rec, eps, recs
@@ -193,14 +194,15 @@ def tables_by_repo(paths):
     return tables, x["api_links"], x["task_links"]
 
 
-def snapshot_counts(path, ref):
+def snapshot_counts(path, ref, mode="balanced"):
     """Severity counts at a git ref — the trend's one data point."""
-    m = map_repo.build_map(path, ref=ref)
+    m = map_repo.build_map(path, ref=ref, mode=mode)
     return _counts([e for a in m["apps"] for e in a["endpoints"]])
 
 
-def backfill(repos, out, weeks, today):
-    """Fill past weekly trend points from git history; disk cache means a point is never recomputed."""
+def backfill(repos, out, weeks, today, modes=None):
+    """Fill past weekly trend points from git history; disk cache means a point is never recomputed, unless it was
+    counted in another severity mode than the repo's (`modes`: name → mode) now."""
     written, memo = 0, {}
     for k in range(1, weeks + 1):
         d = today - datetime.timedelta(days=7 * k)
@@ -212,15 +214,16 @@ def backfill(repos, out, weeks, today):
             snap = {"date": d.isoformat(), "repos": {}}
         changed = False
         for name, repo_path in repos:
-            if name in snap["repos"]:
+            mode = (modes or {}).get(name) or "balanced"
+            if name in snap["repos"] and severity_mode(snap["repos"][name].get("mode")) == severity_mode(mode):
                 continue
             sha = gitutil.sh("git", "-C", repo_path, "rev-list", "-1", "--first-parent",
                              f"--before={d.isoformat()}T23:59:59", "HEAD")
             if not sha:
                 continue
-            if sha not in memo:
-                memo[sha] = snapshot_counts(repo_path, sha)
-            snap["repos"][name] = {**memo[sha], "commit": sha}
+            if (sha, mode) not in memo:
+                memo[(sha, mode)] = snapshot_counts(repo_path, sha, mode)
+            snap["repos"][name] = {**memo[(sha, mode)], "commit": sha, "mode": severity_mode(mode)}
             changed = True
         if changed:
             _write_json(path, snap)
@@ -229,14 +232,21 @@ def backfill(repos, out, weeks, today):
 
 
 def load_trend(out):
-    """The last TREND_LIMIT dated snapshots, each with its per-key totals."""
+    """The last TREND_LIMIT dated snapshots, each with its per-key totals. A repo's points counted in another severity
+    mode than its latest are left out, so switching to strict restarts its line instead of showing a fake jump."""
     files = sorted(glob.glob(os.path.join(out, "snapshots", "*.json")))[-TREND_LIMIT:]
-    trend = []
+    snaps = []
     for fp in files:
         with open(fp, encoding="utf-8") as f:
-            snap = json.load(f)
-        snap["totals"] = {k: sum(p.get(k, 0) for p in snap.get("repos", {}).values())
-                          for k in ("crit", "high", "med", "low", "total")}
+            snaps.append(json.load(f))
+    latest = {}
+    for snap in snaps:
+        for name, p in snap.get("repos", {}).items():
+            latest[name] = severity_mode(p.get("mode"))
+    trend = []
+    for snap in snaps:
+        same = [p for name, p in snap.get("repos", {}).items() if severity_mode(p.get("mode")) == latest[name]]
+        snap["totals"] = {k: sum(p.get(k, 0) for p in same) for k in ("crit", "high", "med", "low", "total")}
         trend.append(snap)
     return trend
 
@@ -742,8 +752,10 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
             sha = (pr.get("head") or {}).get("sha")
             base = (pr.get("base") or {}).get("ref")
             key = f"{slug}#{number}"
-            eff = policy_mod.resolve(pol, slug, base)["fail_on"] if pol else fail_on
-            mark = f"{sha}|{base}|{eff}"
+            rule = policy_mod.resolve(pol, slug, base) if pol else {}
+            eff = rule.get("fail_on", fail_on)
+            mode = rule.get("mode")
+            mark = f"{sha}|{base}|{eff}" + (f"|{mode}" if mode else "")     # a new mode re-reviews the PR
             if state.get(key) == mark:
                 continue
             if eff == "off":
@@ -759,6 +771,8 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
                 continue
             acc = policy_mod.accepted_for(pol, slug) if pol else {}
             extra = {"accepted": acc} if acc else {}
+            if mode:
+                extra["mode"] = mode
             if os.environ.get("LENSCHECK_DASHBOARD_URL"):   # the comment links to this PR's Impact report
                 extra["report_url"] = (os.environ["LENSCHECK_DASHBOARD_URL"].split("#")[0]
                                        + "#impact?" + urllib.parse.urlencode({"repo": slug, "pr": number}))
@@ -877,7 +891,8 @@ def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=N
             # a managed clone (synced for this run): no job may move its working tree while it is analyzed
             with repo_lock(path) if sync else contextlib.nullcontext():
                 rec, eps, recs = repo_summary(
-                    rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {})
+                    rname, spec, accepted=policy_mod.accepted_for(pol, slug) if pol else {},
+                    mode=resolve_mode(policy_mod.resolve(pol, slug, None)["mode"] if pol else None))
         except Exception as e:                       # one bad repo never kills the run
             repos.append({"name": rname, "path": path, "error": f"{type(e).__name__}: {e}"})
             continue
@@ -955,11 +970,13 @@ def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=N
             snap = json.load(f)
     except (OSError, ValueError):
         snap = {"date": today.isoformat(), "repos": {}}
-    snap["repos"].update({r["name"]: {**r["counts"], "commit": r["commit"]} for r in ok})
+    snap["repos"].update({r["name"]: {**r["counts"], "commit": r["commit"], "mode": severity_mode(r.get("mode"))}
+                          for r in ok})
     if ok:
         _write_json(snap_path, snap)
     if backfill_weeks:
-        backfill([(r["name"], r["path"]) for r in ok], out, backfill_weeks, today)
+        backfill([(r["name"], r["path"]) for r in ok], out, backfill_weeks, today,
+                 modes={r["name"]: r.get("mode") for r in ok})
 
     dests = {}
     for rec, eps, _ in ok_eps:

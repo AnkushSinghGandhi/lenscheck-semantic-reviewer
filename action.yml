@@ -12,6 +12,10 @@ inputs:
     description: 'When to fail the build: violation, crit, or none'
     required: false
     default: 'none'
+  mode:
+    description: 'strict, balanced or quiet: how a finding with an unknown login is ranked (strict = 🔴, balanced = 🟠 verify) and how much the PR comment shows (quiet leaves out 🟡/🟢 and folds the "verify login" ones). A confirmed 🔴 is 🔴 in every mode. A policy with a mode wins over this input.'
+    required: false
+    default: 'balanced'
   invariants:
     description: 'Path to a confirmed invariants JSON file (optional)'
     required: false
@@ -108,6 +112,7 @@ runs:
         FAIL_ON: ${{ steps.policy.outputs.fail_on || inputs.fail_on }}   # the branch rule wins over the input
         LENSCHECK_POLICY: ${{ inputs.policy }}            # its accepted findings don't count as violations
         LENSCHECK_POLICY_TOKEN: ${{ inputs.policy_token || inputs.github_token }}
+        LENSCHECK_MODE: ${{ inputs.mode }}                # the policy's mode, when it sets one, wins
         LENSCHECK_REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --comment pr_comment.md --json pr_review.json --sarif pr_review.sarif"

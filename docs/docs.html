@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Docs — Lenscheck (reviewer + contract): every command, flag & CI recipe</title>
 <meta name="description" content="Full documentation for the Lenscheck ecosystem: lenscheck-semantic-reviewer and lenscheck-contract. Every CLI command, flag, GitHub Action input, decorator, and CI example.">
-<link rel="canonical" href="https://warriorwhocodes.com/lenscheck-semantic-reviewer/docs.html">
+<link rel="canonical" href="https://lenscheck.dev/docs.html">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF5A2B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='10.5' cy='10.5' r='7.5'/><path d='m21 21-5.2-5.2'/><path d='m7.5 10.8 2.2 2.2 4-4.5'/></svg>">
 <script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
 <style>
@@ -308,6 +308,7 @@ jobs:
     <tr><th>Input</th><th>Default</th><th>What it does</th></tr>
     <tr><td><code>github_token</code></td><td><code>${{ github.token }}</code></td><td>Token for PR data + posting the comment.</td></tr>
     <tr><td><code>fail_on</code></td><td><code>none</code></td><td><code>violation</code>, <code>crit</code>, or <code>none</code> — when to fail the build.</td></tr>
+    <tr><td><code>mode</code></td><td><code>balanced</code></td><td><code>strict</code> (an unknown login is 🔴, every item listed), <code>balanced</code> (🟠 “verify”), or <code>quiet</code> (the comment shows only 🔴/🟠). A confirmed 🔴 is 🔴 in every mode; the settings file’s mode wins.</td></tr>
     <tr><td><code>invariants</code></td><td>—</td><td>Path to a confirmed invariants JSON to enforce.</td></tr>
     <tr><td><code>comment</code></td><td><code>true</code></td><td>Post the review as a sticky PR comment.</td></tr>
     <tr><td><code>inline</code></td><td><code>true</code></td><td>Pin each finding on its exact changed line.</td></tr>

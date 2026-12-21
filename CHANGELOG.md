@@ -1,9 +1,41 @@
 # Changelog
 
-## Unreleased
+## 5.2.0 — 2026-12-21
+
+### Added
+
+- **Review modes: `strict`, `balanced` (default), `quiet`.** A mode changes how a finding is ranked when Lenscheck
+  could not see a login check (strict: 🔴, balanced and quiet: 🟠 "verify") and how much the PR comment shows
+  (strict: every item; quiet: only 🔴/🟠, with the "verify" ones folded and 🟡/🟢 left in the full report). A
+  confirmed 🔴 is 🔴 in every mode. Set it with `lenscheck review --mode`, `lenscheck map --mode`, the Action's
+  `mode` input, `LENSCHECK_MODE`, or per repo in the settings file and the dashboard's Settings page. The
+  dashboard's Audit, repo map and trend follow the repo's mode; switching to or from strict restarts the trend.
 
 ### Changed
 
+- **A permission class that only checks an app key is not a login.** When `has_permission()` compares a header,
+  query or cookie with a key and never looks at the user (a shared `X-API-KEY`), an endpoint guarded only by it is
+  shown as "verify": 🟠 when it writes or reads personal data (🔴 in strict mode). A key ships with a web or mobile
+  client, so anyone who has the client can call it. Together with a login class (`IsAuthenticated`) it stays a login.
+- **Personal-data columns read with `.values()`, `.values_list()` or `.only()` count as personal data**
+  (`values_list('user_email')`).
+- **An endpoint that returns a one-time code (`otp`) in its response is 🔴**, whatever its login: whoever asks for
+  the code can pass the check. Sending the code by SMS or mail is not flagged.
+- **An open endpoint that starts a background task which writes the database is 🔴**, like one that writes
+  itself. The task's writes are not added to the endpoint's own facts.
+- **A URL's view is found where the urls file imports it from.** `views.translate` is that module's `translate`,
+  not a Celery task with the same name; a view imported from a library (`admin.site.urls`, allauth's views) is shown
+  as a library's view instead of a same-named function of your repo. Class views pick the class nearest the urls
+  file when two share a name.
+- **A login decorator applied to a whole URLconf is read.** `urlpatterns = decorate_urlpatterns(urlpatterns,
+  require_admin_access)` (Wagtail's admin) now guards every pattern above it and the modules they include; patterns
+  added after it stay as they were.
+- **`permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [X]` is read** as your settings' default plus
+  `X`; it was shown as an unknown constant.
+- **An overridden `check_permissions()` that rejects anonymous callers is a login**, even with
+  `permission_classes = []`; one that denies only for some HTTP methods is not.
+- **A DRF permission list is open only when every class in it allows anyone.** DRF requires all of them, so
+  `[IsAuthenticated, AllowAnyOrReadScope]` needs a login; it was shown as open (and its new writes as 🔴).
 - **The image and the GitHub Action install the release .deb** instead of building from source or PyPI. The image is
   `debian:stable-slim` plus the `.deb` the same workflow built; the Action downloads the `.deb` of the release you
   pinned (`@v5`, `@v5.1.1`) and falls back to installing its own checkout for a branch or SHA, a runner without apt, or

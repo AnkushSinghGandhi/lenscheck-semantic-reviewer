@@ -23,6 +23,16 @@ came from: `NEW VIOLATION` (this PR added it), `WEAKENING` (this PR widens what 
 The status is not part of the identity: when a NEW VIOLATION is merged and becomes STILL-VIOLATING it
 stays the same alert (fingerprint `inv::<id>::<route>`).
 
+**Modes.** A mode changes two things only: how a finding is ranked when Lenscheck could not see a login check,
+and how much the PR comment shows. A confirmed 🔴 (an endpoint confirmed open that writes or exposes personal
+data, or personal data leaving the app) is 🔴 in every mode, and no mode drops a 🔴 or 🟠.
+
+| Mode | A finding whose login Lenscheck could not see (write or personal data) | The PR comment |
+|---|---|---|
+| `strict` | 🔴 | lists every item |
+| `balanced` (default) | 🟠 "verify it needs a login" | up to 10 items to check |
+| `quiet` | 🟠 "verify it needs a login" | only 🔴/🟠; the "verify" ones are folded, 🟡/🟢 are counted and stay in the full report |
+
 ---
 
 ## Semantic changes

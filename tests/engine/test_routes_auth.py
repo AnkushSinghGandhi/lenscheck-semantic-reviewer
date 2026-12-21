@@ -402,3 +402,213 @@ def test_annotated_permission_classes_are_read(tmp_path):
     assert any("IsAdminUser" in x for x in auth["Admin"].items), auth["Admin"]
     assert any("IsAuthenticated" in x for x in auth["Typed"].items), auth["Typed"]
     assert auth["Bare"].status == "?", auth["Bare"]            # declared, never set: nothing to read
+
+
+def test_drf_ands_a_permission_list(tmp_path):
+    # InvenTree: `[IsAuthenticated, AllowAnyOrReadScope]` needs a login (DRF requires every class), not "open"
+    from lenscheck.review.diff import auth_str, is_open
+    eps = _repo(tmp_path, {
+        "app/views.py": "from rest_framework.views import APIView\n"
+                        "from rest_framework.permissions import AllowAny, IsAuthenticated\n"
+                        "class AllowAnyOrReadScope(AllowAny):\n    pass\n"
+                        "class Both(APIView):\n    permission_classes = [IsAuthenticated, AllowAnyOrReadScope]\n"
+                        "    def get(self, request):\n        return None\n"
+                        "class Anyone(APIView):\n    permission_classes = [AllowAny]\n"
+                        "    def get(self, request):\n        return None\n"
+                        "class Nobody(APIView):\n    permission_classes = []\n"
+                        "    def get(self, request):\n        return None\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [\n"
+                       "    path('both/', views.Both.as_view()), path('anyone/', views.Anyone.as_view()),\n"
+                       "    path('nobody/', views.Nobody.as_view())]\n"})
+    by = {h: e for (r, h), e in eps.items()}
+    assert not is_open(by["Both"]) and by["Both"].e2_auth.note == "", (by["Both"].e2_auth, auth_str(by["Both"]))
+    assert is_open(by["Anyone"]) and auth_str(by["Anyone"]) == "open (AllowAny)"
+    assert is_open(by["Nobody"]) and by["Nobody"].e2_auth.note == "open — no permission classes"
+    from lenscheck.engine.analyzer import allows_anyone
+    assert allows_anyone("permission_classes=[] (inherited from JiraWebhookBase)")      # sentry's inherited lists
+    assert not allows_anyone("permission_classes=['IsAuthenticated', 'AllowAny'] (inherited from Base)")
+
+
+def test_a_url_handler_is_found_where_its_import_points(tmp_path):
+    # kitsune: `views.translate` is the view, not the Celery task `translate` in tasks.py; taiga/paperless: a library's
+    # view (`admin.site.urls`, `allauth_mfa_views.authenticate`) is not a same-named def of the repo
+    eps = _repo(tmp_path, {
+        "wiki/__init__.py": "",
+        "wiki/models.py": MODELS,
+        "wiki/tasks.py": "from wiki.models import Item\ndef translate(payload):\n    Item.objects.create()\n",
+        "wiki/views.py": "from django.contrib.auth.decorators import login_required\nfrom wiki.models import Item\n"
+                         "@login_required\ndef translate(request):\n    return Item.objects.count()\n",
+        "wiki/routers.py": "class BaseRouter:\n    @property\n    def urls(self):\n        return []\n",
+        "wiki/auth.py": "def authenticate(request, token):\n    return None\n",
+        "wiki/urls.py": "from django.urls import path\nfrom django.contrib import admin\n"
+                        "from allauth.mfa.base import views as allauth_mfa_views\nfrom wiki import views\n"
+                        "urlpatterns = [path('translate', views.translate), path('admin/', admin.site.urls),\n"
+                        "               path('2fa/authenticate/', allauth_mfa_views.authenticate)]\n"})
+    by = {r: e for (r, h), e in eps.items()}
+    assert by["translate"].file == "wiki/views.py" and by["translate"].e2_auth.status == "✓", by["translate"]
+    for r in ("admin/", "2fa/authenticate/"):
+        assert by[r].file == "" and by[r].e1_route_handler.note == "a library's view, not in the repo", by[r]
+
+
+def test_a_urlconf_wide_auth_decorator_wraps_the_patterns_above_it(tmp_path):
+    # wagtail: `urlpatterns = decorate_urlpatterns(urlpatterns, require_admin_access)` guards the patterns above it and
+    # the modules they include; `login/`, added after, stays open
+    eps = _repo(tmp_path, {
+        "admin/__init__.py": "",
+        "admin/models.py": MODELS,
+        "admin/auth.py": "from django.core.exceptions import PermissionDenied\n"
+                         "def require_admin_access(view):\n    def wrapped(request, *a):\n"
+                         "        if not request.user.is_staff:\n            raise PermissionDenied\n"
+                         "        return view(request, *a)\n    return wrapped\n",
+        "admin/patterns.py": "def decorate_urlpatterns(urlpatterns, decorator):\n    for p in urlpatterns:\n"
+                             "        p.callback = decorator(p.callback)\n    return urlpatterns\n",
+        "admin/views.py": "from admin.models import Item\n"
+                          "def account(request):\n    Item.objects.create()\n"
+                          "def edit(request):\n    Item.objects.create()\n"
+                          "def login(request):\n    Item.objects.create()\n",
+        "admin/urls/__init__.py": "from django.urls import include, path\nfrom admin import views\n"
+                                  "from admin.auth import require_admin_access\nfrom admin.patterns import decorate_urlpatterns\n"
+                                  "from admin.urls import pages as pages_urls\n"
+                                  "urlpatterns = [path('account/', views.account), path('pages/', include(pages_urls))]\n"
+                                  "urlpatterns = decorate_urlpatterns(urlpatterns, require_admin_access)\n"
+                                  "urlpatterns += [path('login/', views.login)]\n",
+        "admin/urls/pages.py": "from django.urls import path\nfrom admin import views\n"
+                               "urlpatterns = [path('<int:pk>/edit/', views.edit)]\n"})
+    by = {r: e for (r, h), e in eps.items()}
+    assert by["account/"].e2_auth.status == "✓", by["account/"].e2_auth
+    assert by["<int:pk>/edit/"].e2_auth.status == "✓", by["<int:pk>/edit/"].e2_auth
+    assert by["login/"].e2_auth.status != "✓", by["login/"].e2_auth
+
+
+def test_a_permission_list_built_on_the_drf_default_is_read(tmp_path):
+    # label-studio: `permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [ProjectImportPermission]`, the
+    # default set in a split settings module
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "core/settings/base.py": "REST_FRAMEWORK = {'DEFAULT_PERMISSION_CLASSES': "
+                                 "['rest_framework.permissions.IsAuthenticated']}\n",
+        "app/views.py": "from rest_framework.generics import CreateAPIView\nfrom rest_framework.settings import api_settings\n"
+                        "from .models import Item\n"
+                        "class ImportPermission:\n    pass\n"
+                        "class ImportAPI(CreateAPIView):\n"
+                        "    permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [ImportPermission]\n"
+                        "    def post(self, request):\n        Item.objects.create()\n",
+        "app/urls.py": "from django.urls import path\nfrom .views import ImportAPI\n"
+                       "urlpatterns = [path('import', ImportAPI.as_view())]\n"})
+    e = eps[("import", "ImportAPI")]
+    assert e.e2_auth.status == "✓", e.e2_auth
+
+
+def test_an_overridden_check_permissions_that_rejects_anonymous_is_a_login(tmp_path):
+    # awx: `permission_classes = []` but `check_permissions` raises for anonymous callers; one that denies only on POST
+    # is not a login for every method
+    view = ("    permission_classes = []\n"
+            "    def post(self, request):\n        Item.objects.create()\n"
+            "    def check_permissions(self, request):\n{}")
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/views.py": "from rest_framework.views import APIView\nfrom rest_framework.exceptions import PermissionDenied\n"
+                        "from .models import Item\n"
+                        "class Gated(APIView):\n" + view.format(
+                            "        if not request.user.is_authenticated:\n            raise PermissionDenied()\n") +
+                        "class PostOnly(APIView):\n" + view.format(
+                            "        if request.method == 'POST':\n            if request.user.is_anonymous:\n"
+                            "                self.permission_denied(request)\n"),
+        "app/urls.py": "from django.urls import path\nfrom .views import Gated, PostOnly\n"
+                       "urlpatterns = [path('gated', Gated.as_view()), path('post-only', PostOnly.as_view())]\n"})
+    gated, post_only = eps[("gated", "Gated")].e2_auth, eps[("post-only", "PostOnly")].e2_auth
+    assert gated.status == "✓" and gated.note == "" and gated.items == ["check_permissions() rejects anonymous (custom)"], gated
+    assert post_only.note == "open — no permission classes", post_only
+
+
+def test_an_app_key_permission_is_not_a_login(tmp_path):
+    # D23: a permission that only compares a header with the app's key lets in anyone who has the client; DRF ANDs a
+    # list, so the key plus IsAuthenticated is still a login, and a permission that reads the user stays one
+    perms = ("from django.conf import settings\nfrom rest_framework.permissions import BasePermission\n"
+             "class ApiKeyPermission(BasePermission):\n    def has_permission(self, request, view):\n"
+             "        return request.META.get('HTTP_X_API_KEY') == settings.WEB_API_KEY\n"
+             "class StaffKey(BasePermission):\n    def has_permission(self, request, view):\n"
+             "        return request.headers.get('X-Key') == 'k' and request.user.is_staff\n")
+    view = ("from rest_framework.views import APIView\nfrom rest_framework.permissions import IsAuthenticated\n"
+            "from .models import Item\nfrom .perms import ApiKeyPermission, StaffKey\n"
+            "class KeyOnly(APIView):\n    permission_classes = [ApiKeyPermission]\n"
+            "    def post(self, request):\n        Item.objects.create()\n"
+            "class KeyAndLogin(KeyOnly):\n    permission_classes = [ApiKeyPermission, IsAuthenticated]\n"
+            "class Staff(KeyOnly):\n    permission_classes = [StaffKey]\n")
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS, "app/perms.py": perms, "app/views.py": view,
+        "app/urls.py": "from django.urls import path\nfrom .views import KeyOnly, KeyAndLogin, Staff\n"
+                       "urlpatterns = [path('k', KeyOnly.as_view()), path('kl', KeyAndLogin.as_view()),"
+                       " path('s', Staff.as_view())]\n"})
+    from lenscheck.review.diff import CRIT, HIGH, endpoint_risk
+    key = eps[("k", "KeyOnly")]
+    assert key.e2_auth.status == "?" and "only an app key (ApiKeyPermission)" in key.e2_auth.note, key.e2_auth
+    assert endpoint_risk(key) == (HIGH, "new endpoint performs DB writes and its only check is an app key, which the "
+                                        "client carries: verify it needs a login")
+    assert endpoint_risk(key, "strict")[0] == CRIT
+    assert eps[("kl", "KeyAndLogin")].e2_auth.status == "✓" and eps[("s", "Staff")].e2_auth.status == "✓"
+
+
+def test_pii_columns_read_with_values_list_are_pii(tmp_path):
+    # c360: an open autocomplete returns `values_list('user_email')` / `('user_phone_number')` of every lead; a
+    # column that only ends like a PII word (`email_verified`) is not one
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS, "proj/settings.py": "REST_FRAMEWORK = {}\n",      # DRF, no default: open
+        "app/views.py": "from django.http import JsonResponse\nfrom .models import Item\n"
+                        "def search(request):\n"
+                        "    return JsonResponse(list(Item.objects.values_list('user_email', 'user_phone_number')), safe=False)\n"
+                        "def flags(request):\n"
+                        "    return JsonResponse(list(Item.objects.values_list('email_verified', flat=True)), safe=False)\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\n"
+                       "urlpatterns = [path('s', views.search), path('f', views.flags)]\n"})
+    from lenscheck.review.diff import CRIT, endpoint_risk
+    s = eps[("s", "search")]
+    assert {i.split(" @ ")[0] for i in s.e6_pii.items} >= {"user_email", "user_phone_number"}, s.e6_pii
+    assert not eps[("f", "flags")].e6_pii.items, eps[("f", "flags")].e6_pii
+    assert endpoint_risk(s)[0] == CRIT
+
+
+def test_a_one_time_code_returned_in_the_response_is_critical(tmp_path):
+    # c360 `adm/send-otp`: the code is sent by SMS and also returned to the caller; sending it out is its job, so
+    # `send_sms(..., otp)` alone is not a leak
+    send = ("import random\nimport requests\nfrom django.http import JsonResponse\n"
+            "def send_otp(request):\n    code = str(random.randint(1000, 9999))\n"
+            "    requests.post('https://sms.example/send', data={'otp': code})\n"
+            "BODY")
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/leaky.py": send.replace("BODY", "    out = {'status': 0}\n    out['otp'] = code\n    return JsonResponse(out)\n"),
+        "app/fine.py": send.replace("BODY", "    return JsonResponse({'status': 0})\n"),
+        "app/urls.py": "from django.urls import path\nfrom app import leaky, fine\n"
+                       "urlpatterns = [path('leaky', leaky.send_otp), path('fine', fine.send_otp)]\n"})
+    from lenscheck.review.diff import CRIT, endpoint_risk
+    leaky = next(e for (r, h), e in eps.items() if r == "leaky")
+    fine = next(e for (r, h), e in eps.items() if r == "fine")
+    assert endpoint_risk(leaky) == (CRIT, "new endpoint returns the one-time code (otp) in its response: whoever asks "
+                                          "for it can pass the check"), leaky.e6_pii
+    assert endpoint_risk(fine)[0] != CRIT and not any("otp" in i for i in fine.e6_pii.items), fine.e6_pii
+
+
+def test_an_open_endpoint_that_starts_a_writing_task_is_critical(tmp_path):
+    # c360 `dj-api/lead-push-upload/`: the view only calls `process.delay()`, the task copies users into the push
+    # queue. The task's writes stay off the endpoint's facts (D12) but rank it: open + a writing task = 🔴
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS, "proj/settings.py": "REST_FRAMEWORK = {}\n",
+        "app/tasks.py": "from celery import shared_task\nfrom .models import Item\n"
+                        "@shared_task\ndef process(uid):\n    Item.objects.create()\n"
+                        "@shared_task\ndef ping():\n    return 1\n",
+        "app/views.py": "from django.http import JsonResponse\nfrom .tasks import process, ping\n"
+                        "def upload(request):\n    process.delay(1)\n    return JsonResponse({})\n"
+                        "def poke(request):\n    ping.delay()\n    return JsonResponse({})\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\n"
+                       "urlpatterns = [path('up', views.upload), path('poke', views.poke)]\n"})
+    from lenscheck.review.diff import CRIT, diff, endpoint_risk
+    up, poke = eps[("up", "upload")], eps[("poke", "poke")]
+    assert up.task_writes == ["Item:write via task process"] and not any(":write" in i for i in up.e3_db_tables.items)
+    assert endpoint_risk(up) == (CRIT, "new *unauthenticated* endpoint starts a background task process that writes the DB")
+    assert not poke.task_writes and endpoint_risk(poke)[0] != CRIT
+    import copy
+    before = copy.deepcopy(poke)                 # the same open endpoint, which now also starts the writing task
+    after = copy.deepcopy(up)
+    after.route, after.handler, after.file = before.route, before.handler, before.file
+    assert diff([before], [after])[0]["sev"] == CRIT

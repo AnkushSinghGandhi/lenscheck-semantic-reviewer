@@ -22,6 +22,7 @@ jobs:
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           fail_on: {fail_on}          # none = comment only · violation = block on a broken confirmed rule · crit = block on any 🔴
+          mode: balanced          # strict = unknown login is 🔴 · balanced = 🟠 "verify" · quiet = only 🔴/🟠 in the comment
 """
 
 

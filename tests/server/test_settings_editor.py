@@ -39,3 +39,11 @@ def test_the_page_matches_branches_exactly_like_the_runners():
     got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
     want = [fnmatch.fnmatchcase(b, p) for b, p in cases]
     assert got == want, [c for c, g, w in zip(cases, got, want) if g != w]
+
+
+def test_the_mode_picker_offers_exactly_the_modes_the_settings_accept():
+    from lenscheck.rules.policy import MODES
+    m = re.search(r"const MODE_LABEL=\{(.*?)\};", _page())
+    assert m and tuple(re.findall(r"(\w+):", m.group(1))) == MODES
+    page = _page()
+    assert '"aria-label":"Mode"' in page and "delete DRAFT.mode" in page    # "same as default" saves no key

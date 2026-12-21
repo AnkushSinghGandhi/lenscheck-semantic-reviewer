@@ -46,6 +46,20 @@ that got weaker, or a rule your team has always followed that this PR breaks.
 - **One engine everywhere.** The PR comment, the web UI, the CI gate and the dashboard use the same
   analysis, so they never disagree.
 
+## Our rule: never hide a real critical
+
+**Lenscheck never hides a real critical or high finding, and is as precise as that allows.** A false alarm costs
+a reviewer a minute; a real critical shown as low can cost a breach. So:
+
+- When Lenscheck cannot see a login check, it says **"verify"**, never "safe" or "logged in".
+- Every engine change is measured on the open-source apps in [COVERAGE.md](COVERAGE.md#3-open-source-apps-it-is-measured-on)
+  before release, and one that lowers a 🔴 or 🟠 is held back until someone reads that code and agrees.
+- What it cannot see yet is listed as a known gap in the same file, not dropped silently.
+
+You choose how loud it is with a **mode**: `strict`, `balanced` (default) or `quiet`. A confirmed 🔴 is 🔴 in
+all three; the mode only changes how an unknown login is ranked and how much the PR comment shows
+([review modes](#review-modes)).
+
 ## What it catches
 
 | Finding | Example from the demo |
@@ -163,6 +177,7 @@ jobs:
 | Input | Default | What it does |
 |---|---|---|
 | `fail_on` | `none` | `none` = comment only · `violation` = fail on a broken confirmed rule · `crit` = fail on any 🔴 |
+| `mode` | `balanced` | `strict` · `balanced` · `quiet`: how a finding with an unknown login is ranked and how much the comment shows ([modes](#review-modes)) |
 | `invariants` | — | path to your confirmed rules file (step 3), e.g. `.lenscheck/invariants.json` |
 | `comment` | `true` | post / update the sticky PR comment |
 | `inline` | `true` | pin each finding to its changed line |
@@ -175,6 +190,23 @@ jobs:
 `@v5` always points at the latest 5.x release. Pin a full commit SHA if you need fully reproducible builds.
 
 </details>
+
+#### Review modes
+
+A mode only changes how a finding is ranked when Lenscheck could not see a login check, and how much the PR
+comment shows ([our rule](#our-rule-never-hide-a-real-critical)):
+
+| Mode | A finding whose login Lenscheck could not see (write or personal data) | The PR comment |
+|---|---|---|
+| `strict` | 🔴 | lists every item |
+| `balanced` (default) | 🟠 "verify it needs a login" | up to 10 items to check |
+| `quiet` | 🟠 "verify it needs a login" | only 🔴/🟠; the "verify" ones are folded, 🟡/🟢 are counted and stay in the full report |
+
+Set it with the Action's `mode` input, `lenscheck review --mode quiet`, `lenscheck map --mode strict`,
+`LENSCHECK_MODE`, or per repo in the settings file / the dashboard's Settings page (`"mode": "strict"` next to
+`"runner"`). The settings file wins over the input. The dashboard's Audit, repo map and trend follow the repo's
+mode too; switching to or from `strict` restarts the trend, since its counts are not comparable. With
+`fail_on: crit`, `strict` also fails the build on a finding whose login is unknown.
 
 ### Step 3 — Lock in your rules
 
