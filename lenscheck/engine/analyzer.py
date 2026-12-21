@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import json
 import os
 import re
 import sys
@@ -130,6 +131,52 @@ class Endpoint:
     # "Model:write via task t": what the repo tasks it enqueues write. Not a fact of its own (labels don't count a
     # Celery task, D12), but an open endpoint that starts one is as exposed as one that writes (severity only)
     task_writes: list = field(default_factory=list)
+    money_word: str = ""      # the repo config's money word in its route (a job's: route + handler), severity only
+
+
+# ---- repo config -----------------------------------------------------------------------
+
+CONFIG_PATH = os.path.join(".lenscheck", "config.json")
+AUTH_KINDS = ("login", "app-key")
+CONFIG_LOGIN = "login per your config"       # the note on an endpoint whose login only the config vouches for
+CONFIG_LISTS = ("pii_fields", "money_words")  # names that only add: more personal data, more money paths
+
+
+def load_config(root):
+    """The repo's `.lenscheck/config.json`: what the engine cannot always tell from the code. `auth` says what its own
+    auth classes and decorators are (`{"ApiKeyPermission": "app-key", "staff_only": "login"}`), `pii_fields` names
+    its personal-data fields (`["roll_number"]`), `money_words` the route words of its money paths (`["wallet"]`).
+    A missing file is {}; an unreadable or invalid one is {} with a warning, so a broken config never lowers a finding.
+    shortcut: `auth` covers Django/DRF permission classes and view decorators only; Flask/FastAPI decorators and
+    Depends() don't read it yet (frameworks.py), add it there when a Flask/FastAPI user needs it."""
+    path = os.path.join(root, CONFIG_PATH)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("it must be a JSON object")
+        auth = cfg.get("auth", {})
+        if not isinstance(auth, dict) or any(not isinstance(k, str) or v not in AUTH_KINDS for k, v in auth.items()):
+            raise ValueError('"auth" must map a class or decorator name to "login" or "app-key"')
+        for key in CONFIG_LISTS:
+            names = cfg.get(key, [])
+            if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
+                raise ValueError(f'"{key}" must be a list of names')
+        unknown = sorted(set(cfg) - {"auth", *CONFIG_LISTS})
+        if unknown:
+            print(f"warning: {CONFIG_PATH}: ignoring unknown keys {unknown}", file=sys.stderr)
+    except (OSError, ValueError) as e:
+        print(f"warning: {CONFIG_PATH} ignored: {e}", file=sys.stderr)
+        return {}
+    return {"auth": dict(auth), "pii_fields": [n.strip() for n in cfg.get("pii_fields", [])],
+            "money_words": [n.strip().lower() for n in cfg.get("money_words", [])]}
+
+
+def _config_auth(index, name):
+    """What the repo config says class/decorator `name` is ("login" | "app-key"), else None."""
+    return (getattr(index, "config", None) or {}).get("auth", {}).get(name) if index is not None else None
 
 
 # ---- repo index ----------------------------------------------------------------------
@@ -137,8 +184,16 @@ class Endpoint:
 class RepoIndex:
     """Parse every .py once; index class + function defs by name, and url path() calls."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, config=None):
         self.root = root
+        # a PR review passes the base's config, so a PR cannot change the rules it is checked by
+        self.config = load_config(root) if config is None else config
+        # personal data: the built-in names plus the config's `pii_fields` (read by every FactCollector)
+        extra = tuple(self.config.get("pii_fields", ()))
+        self.sensitive = SENSITIVE | set(extra)
+        self.sql_pii_cols = _SQL_PII_COLS + tuple(n.lower() for n in extra)
+        self.sql_pii_re = re.compile(r"\b(" + "|".join(map(re.escape, self.sql_pii_cols)) + r")\b", re.I) \
+            if extra else _SQL_PII_RE
         self.classes: dict[str, list] = {}     # name -> [(node, file)]
         self.funcs: dict[str, list] = {}       # name -> [(node, file, toplevel)]
         self.url_files: list[str] = []
@@ -1002,6 +1057,9 @@ class FactCollector(ast.NodeVisitor):
                                   # still be followed — only genuinely nested defs are closures)
         self.index = index        # attached while walking a followed frame → enables return-type inference
         self._ret_depth = ret_depth
+        self.sensitive = getattr(index, "sensitive", SENSITIVE)          # + the repo config's `pii_fields`
+        self.sql_pii_cols = getattr(index, "sql_pii_cols", _SQL_PII_COLS)
+        self.sql_pii_re = getattr(index, "sql_pii_re", _SQL_PII_RE)
 
     def _loc(self, node):
         return (self.file, getattr(node, "lineno", 0))
@@ -1162,7 +1220,7 @@ class FactCollector(ast.NodeVisitor):
         if isinstance(f, ast.Attribute) and f.attr in ("values", "values_list", "only"):
             for a in node.args:
                 col = (_const_str(a) or "").split("__")[-1].lower()
-                if any(col == c or col.endswith("_" + c) for c in _SQL_PII_COLS):
+                if any(col == c or col.endswith("_" + c) for c in self.sql_pii_cols):
                     self.pii.append((col, fl, ln))
         cur = f.value if isinstance(f, ast.Attribute) else None
         while isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute):   # visited before its receivers
@@ -1361,7 +1419,7 @@ class FactCollector(ast.NodeVisitor):
                 for tbl, kind in _sql_tables(sql):
                     self.db.append((tbl, kind, fl, ln))
                 # a sensitive column in the SQL (`SELECT u.email …`) is a PII read the ORM lens misses
-                pii_cols = {m.group(1).lower() for m in _SQL_PII_RE.finditer(sql)}
+                pii_cols = {m.group(1).lower() for m in self.sql_pii_re.finditer(sql)}
                 for col in pii_cols:
                     self.pii.append((col, fl, ln))
                 # taint the cursor so `rows = cursor.fetchall()` carries the PII and a later
@@ -1496,7 +1554,7 @@ class FactCollector(ast.NodeVisitor):
             rev = self.index.reverse_relation(owner, node.attr) if owner else None
             if rev and rev[1] == "o2o":                      # `user.profile` is a query on the profile table
                 self.db.append((rev[0], "read", self.file, getattr(node, "lineno", 0)))
-        if node.attr in SENSITIVE:
+        if node.attr in self.sensitive:
             self.pii.append((node.attr, self.file, getattr(node, "lineno", 0)))
         # SQLAlchemy declarative query: `Model.query.filter(...)` → a read of Model
         if node.attr == "query" and isinstance(node.value, ast.Name) and node.value.id[:1].isupper():
@@ -1732,7 +1790,7 @@ class FactCollector(ast.NodeVisitor):
             return set()
         labels = set()
         if isinstance(node, ast.Attribute):
-            if node.attr in SENSITIVE:
+            if node.attr in self.sensitive:
                 labels.add(node.attr)
             if isinstance(node.value, ast.Name) and node.value.id in self.tainted:
                 labels |= self.tainted[node.value.id]
@@ -1740,14 +1798,14 @@ class FactCollector(ast.NodeVisitor):
             labels |= self.tainted.get(node.id, set())
         elif isinstance(node, ast.Subscript):
             key = _subscript_key(node)
-            if key in SENSITIVE:
+            if key in self.sensitive:
                 labels.add(key)
             labels |= self._taint_labels(node.value)
         elif isinstance(node, ast.Call):
             f = node.func
             fname = f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
             if isinstance(f, ast.Attribute) and f.attr == "get" and node.args:
-                if _const_str(node.args[0]) in SENSITIVE:
+                if _const_str(node.args[0]) in self.sensitive:
                     labels.add(_const_str(node.args[0]))
             if fname in TAINT_WRAPPERS:
                 for a in list(node.args) + [k.value for k in node.keywords]:
@@ -1758,7 +1816,7 @@ class FactCollector(ast.NodeVisitor):
                     and isinstance(f.value, ast.Name):
                 labels |= self.tainted.get(f.value.id, set())
         elif isinstance(node, ast.Dict):
-            labels |= {_const_str(k) for k in node.keys if _const_str(k) in SENSITIVE}
+            labels |= {_const_str(k) for k in node.keys if _const_str(k) in self.sensitive}
             for v in node.values:
                 labels |= self._taint_labels(v)
         elif isinstance(node, (ast.List, ast.Tuple, ast.Set)):
@@ -2976,6 +3034,10 @@ def _deco_auth(decos, index=None):
             lst = _perm_list_of(call.args[0])
             if lst is not None:
                 out.append(f"permission_classes={lst}")
+        elif _config_auth(index, name) == "login":
+            out.append(f"@{name} (your config)")
+        elif _config_auth(index, name) == "app-key":
+            continue                    # an app key is no login (D23): the endpoint's login stays to be found
         elif name in DJANGO_AUTH_DECORATORS:
             out.append(f"@{name}")
         elif name and index is not None:
@@ -3083,6 +3145,8 @@ def _key_check(index, name, file=None, _seen=()):
     repo base's) reads a header / query / cookie and never the user. An app key ships with the client, so it is no
     login (D23). A `super()` call or anything that reads the user keeps it a login.
     shortcut: follows one level of self./module helpers; a key check hidden deeper still reads as a login."""
+    if _config_auth(index, name):
+        return _config_auth(index, name) == "app-key"
     memo = index.__dict__.setdefault("_key_check_memo", {})
     if name not in memo:
         memo[name] = _reads_only_a_key(index, name, file, _seen)
@@ -3113,7 +3177,7 @@ def _reads_only_a_key(index, name, file, _seen):
     return any(isinstance(n, ast.Attribute) and n.attr in _CREDENTIAL for n in nodes)
 
 
-def _key_only(index, auth):
+def _key_only(index, auth, also=()):
     """The app-key permission classes when they are all that guards the endpoint (D23), else []: every permission
     list holds only key checks (or AllowAny), and nothing else (a login decorator, a mixin, check_permissions) is
     there. `authentication_classes` only say who the caller is, so they don't count either way."""
@@ -3132,10 +3196,37 @@ def _key_only(index, auth):
             c = c.split(".")[-1]
             if "AllowAny" in c:
                 continue
-            if not _key_check(index, c):
+            if not (_key_check(index, c) or c in also):
                 return []
             keys.append(c)
     return sorted(set(keys))
+
+
+def _auth_names(item):
+    """The class or decorator names in one auth item: a permission list's classes, or `@name …`'s name."""
+    _k, _, rest = item.partition("=")
+    if rest.startswith("[") and "]" in rest:
+        try:
+            return [str(c).split(".")[-1] for c in ast.literal_eval(rest[:rest.index("]") + 1])]
+        except (ValueError, SyntaxError):
+            return []
+    return [item.split()[0].lstrip("@")] if item.startswith("@") else []
+
+
+def _config_logins(index, auth):
+    """The config "login" names an endpoint's login rests on: read as app keys, nothing in `auth` would be a login.
+    [] when the code alone shows one, so the note never blames the config for a login the code has."""
+    names = sorted({n for item in auth or [] for n in _auth_names(item) if _config_auth(index, n) == "login"})
+    if not names:
+        return []
+    for item in auth:
+        k = item.partition("=")[0]
+        if k == "authentication_classes" or "(your config)" in item:
+            continue
+        if k in ("permission_classes", "DEFAULT_PERMISSION_CLASSES") and _key_only(index, [item], also=names):
+            continue
+        return []                       # a login the code shows on its own (the lists and decorators are ANDed)
+    return names
 
 
 def _key_edge(auth, keys):
@@ -3497,8 +3588,10 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
         elif keys:
             ep.e2_auth = _key_edge(auth, keys)
         else:
+            cfg = [] if open_empty or allow_all else _config_logins(index, auth)
             ep.e2_auth = Edge(VERIFIED, auth, note="open — no permission classes" if open_empty
-                              else ("explicitly open" if allow_all else ""))
+                              else ("explicitly open" if allow_all
+                                    else f"{CONFIG_LOGIN}: {', '.join(cfg)}" if cfg else ""))
     elif drf is False and (public or index.login_middleware):
         ep.e2_auth = _plain_view_auth(index, public)      # DRF views keep their permissions: these only lift the middleware
     elif drf is False and index.default_permissions is not None:
@@ -3509,9 +3602,10 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     elif index.default_permissions is not None:
         dp = index.default_permissions
         item = f"DEFAULT_PERMISSION_CLASSES={dp}"
-        keys = _key_only(index, [item])
+        keys, cfg = _key_only(index, [item]), _config_logins(index, [item])
         ep.e2_auth = _key_edge([item], keys) if keys else Edge(
-            VERIFIED, [item], note="DRF settings default" + (" — open" if allows_anyone(item) else ""))
+            VERIFIED, [item], note=f"{CONFIG_LOGIN}: {', '.join(cfg)}" if cfg
+            else "DRF settings default" + (" — open" if allows_anyone(item) else ""))
     elif index.drf_present:
         # DRF with no DEFAULT_PERMISSION_CLASSES → framework default is AllowAny (open)
         ep.e2_auth = Edge(VERIFIED, ["AllowAny"],
@@ -4292,6 +4386,9 @@ def analyze_repo(root: str, index=None):
             seen.add(key)
             out.append(ep)
     _link_task_writes(out)
+    for ep in out:
+        text = (ep.route if ep.kind == "http" else ep.route + ep.handler).lower()
+        ep.money_word = next((w for w in index.config.get("money_words", ()) if w in text), "")
     return out
 
 

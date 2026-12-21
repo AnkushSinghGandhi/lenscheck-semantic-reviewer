@@ -208,6 +208,30 @@ Set it with the Action's `mode` input, `lenscheck review --mode quiet`, `lensche
 mode too; switching to or from `strict` restarts the trend, since its counts are not comparable. With
 `fail_on: crit`, `strict` also fails the build on a finding whose login is unknown.
 
+#### Tell it what your code means
+
+Lenscheck reads your permission classes, field names and routes, but it cannot always tell what a custom one means.
+Say it in `.lenscheck/config.json`:
+
+```json
+{"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"},
+ "pii_fields": ["roll_number", "guardian_mobile"],
+ "money_words": ["wallet", "payout"]}
+```
+
+- `"app-key"`: the class or decorator only checks a key the client carries. An endpoint guarded by nothing else is
+  "verify" (🟠 when it writes or reads personal data).
+- `"login"`: it checks the user. An endpoint whose login rests only on it says so in the PR comment ("only because
+  your Lenscheck config says so") in every mode, so a wrong entry is never silent.
+- `pii_fields`: your own personal-data fields, counted wherever a built-in one (`email`, `phone`…) is: read, sent
+  out, returned, in raw SQL or `values_list`.
+- `money_words`: route words that mean money in your app, ranked 🟠 like `payment` or `order`; the finding names the
+  word. Both lists only add findings, never remove one.
+
+A PR is always reviewed with its base branch's config, so a PR cannot change the rules it is checked by; a PR that
+changes the file is called out in the comment. An invalid file is ignored with a warning. `auth` covers Django and DRF
+permission classes and view decorators for now, not Flask/FastAPI decorators or `Depends()`.
+
 ### Step 3 — Lock in your rules
 
 Your codebase already follows rules nobody wrote down — "every DB write needs a logged-in user", "personal

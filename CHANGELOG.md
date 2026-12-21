@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`.lenscheck/config.json`: tell Lenscheck what your own auth classes and decorators are.**
+  `{"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"}}`. `app-key` means the class only checks a key
+  the client carries (the endpoint becomes "verify"); `login` means it checks the user. A finding that is lower only
+  because of a `login` entry says so in the PR comment, in every mode (quiet keeps it listed). A PR is reviewed with
+  its base branch's config, and a PR that changes the file is called out. An invalid file is ignored with a warning.
+- **`pii_fields` and `money_words` in the same file**: your own personal-data fields (counted like `email`, in code,
+  raw SQL and `values_list`) and the route words of your money paths (🟠 like `payment`, the finding names the word).
+  Both only add findings.
+
 ## 5.2.0 — 2026-12-21
 
 ### Added
