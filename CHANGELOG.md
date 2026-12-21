@@ -13,6 +13,8 @@
   added after it stay as they were.
 - **`permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [X]` is read** as your settings' default plus
   `X`; it was shown as an unknown constant.
+- **An overridden `check_permissions()` that rejects anonymous callers is a login**, even with
+  `permission_classes = []`; one that denies only for some HTTP methods is not.
 - **A DRF permission list is open only when every class in it allows anyone.** DRF requires all of them, so
   `[IsAuthenticated, AllowAnyOrReadScope]` needs a login; it was shown as open (and its new writes as 🔴).
 - **The image and the GitHub Action install the release .deb** instead of building from source or PyPI. The image is

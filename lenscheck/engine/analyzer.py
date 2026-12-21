@@ -2952,6 +2952,27 @@ def _deco_auth(decos, index=None):
     return out
 
 
+def _check_permissions_gate(cls):
+    """DRF `check_permissions()` overridden to reject anonymous callers before any branch on the method:
+    `if not request.user.is_authenticated: raise PermissionDenied()` (awx). One that denies only on POST is not a
+    login (D9: which method runs can't be read).
+    shortcut: the class's own override only, not a base's; upgrade when a repo puts it on a base view."""
+    fn = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "check_permissions"), None)
+    for st in fn.body if fn is not None else ():
+        if not isinstance(st, ast.If) or st.orelse or any(
+                isinstance(n, ast.Attribute) and n.attr == "method" for n in ast.walk(st.test)):
+            continue
+        t = st.test
+        anon = (isinstance(t, ast.UnaryOp) and isinstance(t.op, ast.Not) and isinstance(t.operand, ast.Attribute)
+                and t.operand.attr == "is_authenticated") or (isinstance(t, ast.Attribute) and t.attr == "is_anonymous")
+        denies = any(isinstance(n, ast.Raise) and n.exc is not None and _DENY.search(_dotted(getattr(n.exc, "func", n.exc)))
+                     or isinstance(n, ast.Call) and _dotted(n.func) == "self.permission_denied"
+                     for b in st.body for n in ast.walk(b))
+        if anon and denies:
+            return True
+    return False
+
+
 def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
@@ -2978,6 +2999,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
     if hits:
         found = (found or []) + hits
+    if _check_permissions_gate(cls):        # it replaces the permission list's check, so an open list no longer opens it
+        found = [f for f in found or [] if not allows_anyone(f)] + ["check_permissions() rejects anonymous (custom)"]
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
     # Two exceptions keep it as found: a repo authenticator that RAISES when there is no caller is a real gate (an

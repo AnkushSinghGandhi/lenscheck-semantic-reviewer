@@ -497,3 +497,25 @@ def test_a_permission_list_built_on_the_drf_default_is_read(tmp_path):
                        "urlpatterns = [path('import', ImportAPI.as_view())]\n"})
     e = eps[("import", "ImportAPI")]
     assert e.e2_auth.status == "✓", e.e2_auth
+
+
+def test_an_overridden_check_permissions_that_rejects_anonymous_is_a_login(tmp_path):
+    # awx: `permission_classes = []` but `check_permissions` raises for anonymous callers; one that denies only on POST
+    # is not a login for every method
+    view = ("    permission_classes = []\n"
+            "    def post(self, request):\n        Item.objects.create()\n"
+            "    def check_permissions(self, request):\n{}")
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "app/views.py": "from rest_framework.views import APIView\nfrom rest_framework.exceptions import PermissionDenied\n"
+                        "from .models import Item\n"
+                        "class Gated(APIView):\n" + view.format(
+                            "        if not request.user.is_authenticated:\n            raise PermissionDenied()\n") +
+                        "class PostOnly(APIView):\n" + view.format(
+                            "        if request.method == 'POST':\n            if request.user.is_anonymous:\n"
+                            "                self.permission_denied(request)\n"),
+        "app/urls.py": "from django.urls import path\nfrom .views import Gated, PostOnly\n"
+                       "urlpatterns = [path('gated', Gated.as_view()), path('post-only', PostOnly.as_view())]\n"})
+    gated, post_only = eps[("gated", "Gated")].e2_auth, eps[("post-only", "PostOnly")].e2_auth
+    assert gated.status == "✓" and gated.note == "" and gated.items == ["check_permissions() rejects anonymous (custom)"], gated
+    assert post_only.note == "open — no permission classes", post_only
