@@ -141,9 +141,9 @@
   <p>The reviewer also comes as Linux packages and an image, from each <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">release</a>:</p>
   <table>
     <tr><th>Form</th><th>Install</th><th>Notes</th></tr>
-    <tr><td><b>.deb</b></td><td><code>sudo apt install ./lenscheck_*_all.deb</code></td><td>Debian, Ubuntu. Runs on the system <code>python3</code> (3.9+); pulls in <code>git</code> and <code>tar</code>, recommends <code>gh</code>.</td></tr>
-    <tr><td><b>.rpm</b></td><td><code>sudo dnf install ./lenscheck-*.noarch.rpm</code></td><td>Fedora, RHEL. Same as the .deb.</td></tr>
-    <tr><td><b>Docker</b></td><td><code>docker pull ghcr.io/ankushsinghgandhi/lenscheck</code></td><td>The team dashboard by default, data in <code>/data</code>; refuses to serve without <code>LENSCHECK_TOKEN</code> or an SSO proxy. amd64 and arm64.</td></tr>
+    <tr><td><b>.deb</b></td><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">download</a>, then <code>sudo apt install ./lenscheck_latest_all.deb</code></td><td>Debian, Ubuntu. Runs on the system <code>python3</code> (3.9+); pulls in <code>git</code> and <code>tar</code>, recommends <code>gh</code>.</td></tr>
+    <tr><td><b>.rpm</b></td><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">download</a>, then <code>sudo dnf install ./lenscheck-latest.noarch.rpm</code></td><td>Fedora, RHEL. Same as the .deb.</td></tr>
+    <tr><td><b>Docker</b></td><td><code>docker pull ghcr.io/ankushsinghgandhi/lenscheck</code> or <code>docker pull ankushsinghgandhi/lenscheck</code> (Docker Hub)</td><td>The team dashboard by default, data in <code>/data</code>; refuses to serve without <code>LENSCHECK_TOKEN</code> or an SSO proxy. amd64 and arm64.</td></tr>
   </table>
 
   <h2 id="concepts">Two vantage points</h2>
@@ -296,7 +296,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
@@ -413,7 +413,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with: { github_token: "${{ secrets.GITHUB_TOKEN }}", fail_on: crit }
@@ -422,7 +422,7 @@ jobs:
   contract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - run: pip install -e . lenscheck-contract
       - run: lenscheck-contract export --settings app.settings -o head.json

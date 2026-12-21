@@ -118,10 +118,10 @@ def test_each_finding_maps_onto_its_lines_in_the_diff_and_the_blast_list_links_i
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
     _git(repo, "checkout", "-q", "-b", "feat")
-    _write(repo, "orders/views.py", "from .models import Order\ndef create(request):\n"
+    _write(repo, "orders/views.py", "from django.contrib.auth.decorators import login_not_required\nfrom .models import Order\n@login_not_required\ndef create(request):\n"
            "    Order.objects.create(email=request.POST['email'])\n"
-           "def cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n"
-           "def purge(request):\n    x = '<script>'\n    Order.objects.all().delete()\n")
+           "@login_not_required\ndef cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n"
+           "@login_not_required\ndef purge(request):\n    x = '<script>'\n    Order.objects.all().delete()\n")
     _write(repo, "urls.py", "from django.urls import path\nfrom orders import views\nurlpatterns = [path('orders/', "
            "views.create), path('orders/cancel/', views.cancel), path('orders/purge/', views.purge)]\n")
     _git(repo, "commit", "-qam", "cancel and purge")
@@ -137,7 +137,7 @@ console.log(JSON.stringify({files: files.map(f => [f.path, f.adds, f.dels]), onl
   detail: D.html(files, {only: only, highlight: hl}), all: D.html(files, {findings: marks}), none: D.html(files, {only: new Set(["x.py"])}),
   blast: G.blast(R.blast_graph), quiet: G.blast({nodes: [], edges: []}),
   graph: G.draw(c.graph)}));""")
-    assert ["orders/views.py", 5, 0] in got["files"] and got["only"] == ["orders/views.py"]   # repo-relative, as git
+    assert ["orders/views.py", 7, 0] in got["files"] and got["only"] == ["orders/views.py"]   # repo-relative, as git
     assert got["lines"] and set(got["lines"]) <= set(got["adds"])            # the facts point at added lines
     assert got["detail"].count('class="dline add hl"') == len(got["lines"])
     assert "&lt;script&gt;" in got["detail"] and "<script>" not in got["detail"] + got["all"] + got["graph"]
@@ -156,9 +156,9 @@ def _pr(shop, bare, n, drop_rules=False):
     _git(shop, "checkout", "-q", "-b", f"pr{n}")
     if drop_rules:
         _git(shop, "rm", "-q", ".lenscheck/invariants.json")
-    _write(shop, "orders/views.py", "from .models import Order\ndef create(request):\n"
+    _write(shop, "orders/views.py", "from django.contrib.auth.decorators import login_not_required\nfrom .models import Order\n@login_not_required\ndef create(request):\n"
            "    Order.objects.create(email=request.POST['email'])\n"
-           "def cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n")
+           "@login_not_required\ndef cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n")
     _write(shop, "urls.py", "from django.urls import path\nfrom orders import views\n"
            "urlpatterns = [path('orders/', views.create), path('orders/cancel/', views.cancel)]\n")
     _git(shop, "add", "-A")

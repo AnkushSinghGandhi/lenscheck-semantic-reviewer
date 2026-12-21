@@ -63,6 +63,8 @@
   .install-tabs button{font:600 12px/1 var(--mono);padding:7px 11px;border:1px solid var(--line);border-radius:4px;
     background:none;color:var(--muted-2);cursor:pointer}
   .install-tabs button[aria-selected="true"]{color:var(--ink);border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+  .dl-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .dl-links .btn{padding:8px 13px;font-size:13px}
   .hero .then{font:500 13px/1.6 var(--mono);color:var(--muted-2);margin-top:12px}
   .hero .then b{color:var(--ink)}
   .hero-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:26px}
@@ -266,15 +268,19 @@
       <p class="sub">It reads a Django, Flask or FastAPI backend — <b>without running it and without an LLM</b> — and turns a pull request into the few things a reviewer must check, each pointing at its line.</p>
       <div class="install-tabs" role="tablist" aria-label="Install with">
         <button type="button" role="tab" aria-selected="true" data-cmd="pip install lenscheck-semantic-reviewer">pip</button>
-        <button type="button" role="tab" aria-selected="false" data-cmd="sudo apt install ./lenscheck_*_all.deb">.deb</button>
-        <button type="button" role="tab" aria-selected="false" data-cmd="sudo dnf install ./lenscheck-*.noarch.rpm">.rpm</button>
+        <button type="button" role="tab" aria-selected="false" data-cmd="sudo apt install ./lenscheck_latest_all.deb">.deb</button>
+        <button type="button" role="tab" aria-selected="false" data-cmd="sudo dnf install ./lenscheck-latest.noarch.rpm">.rpm</button>
         <button type="button" role="tab" aria-selected="false" data-cmd="docker run --rm -v &quot;$PWD:/repo&quot; -w /repo ghcr.io/ankushsinghgandhi/lenscheck lenscheck review">Docker</button>
       </div>
       <div class="install" role="tabpanel">
         <code>pip install lenscheck-semantic-reviewer</code>
         <button type="button" data-copy="pip install lenscheck-semantic-reviewer">Copy</button>
       </div>
-      <p class="then">then <b>lenscheck review</b> in any repo · free · source on GitHub · your code never leaves your machine · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">.deb and .rpm from the latest release</a></p>
+      <div class="dl-links">
+        <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">↓ Download .deb</a>
+        <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">↓ Download .rpm</a>
+      </div>
+      <p class="then">then <b>lenscheck review</b> in any repo · free · source on GitHub · your code never leaves your machine · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">all release files</a></p>
       <div class="hero-links">
         <a class="btn dark" href="#setup">Add it to GitHub →</a>
       </div>
@@ -609,12 +615,12 @@
   <div class="setup">
     <div class="st">
       <span class="num">01</span>
-      <div><h3>Try it on your machine</h3><p>Install it one way, then review the branch you're on, in the terminal or the browser. The <code>.deb</code> and <code>.rpm</code> come from the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">latest release</a> and run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
+      <div><h3>Try it on your machine</h3><p>Install it one way, then review the branch you're on, in the terminal or the browser. Download the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb"><code>.deb</code></a> or <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm"><code>.rpm</code></a> from the latest release; both run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
       <div class="codeblock"><div class="bar"><span class="label">terminal</span><button class="copy" type="button" data-copy="lenscheck review&#10;lenscheck serve">Copy</button></div>
 <pre><span class="muted"># install, one of:</span>
 <span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer
-<span class="tok-cmd">sudo</span> apt install ./lenscheck_*_all.deb     <span class="muted"># Debian, Ubuntu</span>
-<span class="tok-cmd">sudo</span> dnf install ./lenscheck-*.noarch.rpm  <span class="muted"># Fedora, RHEL</span>
+<span class="tok-cmd">sudo</span> apt install ./lenscheck_latest_all.deb      <span class="muted"># Debian, Ubuntu</span>
+<span class="tok-cmd">sudo</span> dnf install ./lenscheck-latest.noarch.rpm   <span class="muted"># Fedora, RHEL</span>
 <span class="muted"># then, in your repo:</span>
 <span class="tok-cmd">lenscheck</span> review      <span class="muted"># this branch vs the default branch</span>
 <span class="tok-cmd">lenscheck</span> serve       <span class="muted"># the same review in your browser</span></pre></div>

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Download links that never change:** every release also carries `lenscheck_latest_all.deb` and
+  `lenscheck-latest.noarch.rpm`, so `releases/latest/download/<name>` always gets the newest package. The landing page
+  has buttons for both.
+- **Docker Hub:** the image is also `ankushsinghgandhi/lenscheck` (same tags as on ghcr.io).
+
+### Changed
+
+- **🔴 means confirmed open.** A new write or personal data on an endpoint whose login Lenscheck could not find is now
+  🟠 "verify it needs a login" instead of 🔴: the login may sit in a URL wrapper, middleware or a custom decorator it
+  doesn't read. It is still never shown as safe. Measured on 60 🔴/🟠 findings in 28 open-source apps, half of the
+  🔴 that rested on an unknown login were wrong.
+- The Action and the workflows run on the current majors of `actions/*` and `docker/*` (Node 24): no more Node 20
+  deprecation warnings in your runs.
+
+### Fixed
+
+- Annotated permission classes are read: `permission_classes: ClassVar[list] = [IsAdminUser]` (and `authentication_classes: tuple[...] = (...)`) guard the view like a plain assignment; such views showed their login as unknown before.
+
 ## 5.1.0 (2026-12-20)
 
 ### Changed

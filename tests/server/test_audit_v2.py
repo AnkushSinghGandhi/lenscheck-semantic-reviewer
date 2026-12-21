@@ -46,9 +46,9 @@ def test_each_saved_audit_adds_one_point_per_commit_to_its_trend(tmp_path):
 def test_a_real_audit_lists_every_endpoint_and_the_team_rule_breaks(remotes):
     shop, bare, ctx = remotes
     _write(shop, ".lenscheck/invariants.json", json.dumps(INV))
-    _write(shop, "orders/views.py", "from .models import Order\ndef create(request):\n"
+    _write(shop, "orders/views.py", "from django.contrib.auth.decorators import login_not_required\nfrom .models import Order\n@login_not_required\ndef create(request):\n"
            "    Order.objects.create(email=request.POST['email'])\n"
-           "def cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n")
+           "@login_not_required\ndef cancel(request):\n    Order.objects.filter(email=request.POST['email']).delete()\n")
     _write(shop, "urls.py", "from django.urls import path\nfrom orders import views\n"
            "urlpatterns = [path('orders/', views.create), path('orders/cancel/', views.cancel)]\n")
     _git(shop, "add", "-A")

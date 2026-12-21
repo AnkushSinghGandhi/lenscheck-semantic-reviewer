@@ -74,7 +74,7 @@ lenscheck invariants . --bootstrap --baseline org-baseline.sample.json --out .le
 
 ```yaml
     steps:
-      - uses: actions/checkout@v4                 # so the Action can read your rules file
+      - uses: actions/checkout@v7                 # so the Action can read your rules file
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           invariants: .lenscheck/invariants.json

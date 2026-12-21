@@ -77,7 +77,7 @@ runs:
 
     - name: Set up Python
       if: ${{ steps.policy.outputs.run != 'false' }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: '3.11'
 
@@ -111,7 +111,7 @@ runs:
 
     - name: Upload the full report
       if: ${{ always() && steps.policy.outputs.run != 'false' && hashFiles('pr_review.md') != '' }}
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: lenscheck-report
         path: |
@@ -125,7 +125,7 @@ runs:
       # Needs `permissions: security-events: write` + GitHub Advanced Security (private repos).
       # Off by default: turn it on with `upload_sarif: 'true'`.
       if: ${{ always() && steps.policy.outputs.run != 'false' && inputs.upload_sarif == 'true' && hashFiles('pr_review.sarif') != '' }}
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: pr_review.sarif
         category: lenscheck
