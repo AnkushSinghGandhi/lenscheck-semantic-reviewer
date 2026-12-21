@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **A URL's view is found where the urls file imports it from.** `views.translate` is that module's `translate`,
+  not a Celery task with the same name; a view imported from a library (`admin.site.urls`, allauth's views) is shown
+  as a library's view instead of a same-named function of your repo. Class views pick the class nearest the urls
+  file when two share a name.
+- **A login decorator applied to a whole URLconf is read.** `urlpatterns = decorate_urlpatterns(urlpatterns,
+  require_admin_access)` (Wagtail's admin) now guards every pattern above it and the modules they include; patterns
+  added after it stay as they were.
+- **`permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [X]` is read** as your settings' default plus
+  `X`; it was shown as an unknown constant.
 - **A DRF permission list is open only when every class in it allows anyone.** DRF requires all of them, so
   `[IsAuthenticated, AllowAnyOrReadScope]` needs a login; it was shown as open (and its new writes as 🔴).
 - **The image and the GitHub Action install the release .deb** instead of building from source or PyPI. The image is

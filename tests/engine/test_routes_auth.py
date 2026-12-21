@@ -427,3 +427,73 @@ def test_drf_ands_a_permission_list(tmp_path):
     from lenscheck.engine.analyzer import allows_anyone
     assert allows_anyone("permission_classes=[] (inherited from JiraWebhookBase)")      # sentry's inherited lists
     assert not allows_anyone("permission_classes=['IsAuthenticated', 'AllowAny'] (inherited from Base)")
+
+
+def test_a_url_handler_is_found_where_its_import_points(tmp_path):
+    # kitsune: `views.translate` is the view, not the Celery task `translate` in tasks.py; taiga/paperless: a library's
+    # view (`admin.site.urls`, `allauth_mfa_views.authenticate`) is not a same-named def of the repo
+    eps = _repo(tmp_path, {
+        "wiki/__init__.py": "",
+        "wiki/models.py": MODELS,
+        "wiki/tasks.py": "from wiki.models import Item\ndef translate(payload):\n    Item.objects.create()\n",
+        "wiki/views.py": "from django.contrib.auth.decorators import login_required\nfrom wiki.models import Item\n"
+                         "@login_required\ndef translate(request):\n    return Item.objects.count()\n",
+        "wiki/routers.py": "class BaseRouter:\n    @property\n    def urls(self):\n        return []\n",
+        "wiki/auth.py": "def authenticate(request, token):\n    return None\n",
+        "wiki/urls.py": "from django.urls import path\nfrom django.contrib import admin\n"
+                        "from allauth.mfa.base import views as allauth_mfa_views\nfrom wiki import views\n"
+                        "urlpatterns = [path('translate', views.translate), path('admin/', admin.site.urls),\n"
+                        "               path('2fa/authenticate/', allauth_mfa_views.authenticate)]\n"})
+    by = {r: e for (r, h), e in eps.items()}
+    assert by["translate"].file == "wiki/views.py" and by["translate"].e2_auth.status == "✓", by["translate"]
+    for r in ("admin/", "2fa/authenticate/"):
+        assert by[r].file == "" and by[r].e1_route_handler.note == "a library's view, not in the repo", by[r]
+
+
+def test_a_urlconf_wide_auth_decorator_wraps_the_patterns_above_it(tmp_path):
+    # wagtail: `urlpatterns = decorate_urlpatterns(urlpatterns, require_admin_access)` guards the patterns above it and
+    # the modules they include; `login/`, added after, stays open
+    eps = _repo(tmp_path, {
+        "admin/__init__.py": "",
+        "admin/models.py": MODELS,
+        "admin/auth.py": "from django.core.exceptions import PermissionDenied\n"
+                         "def require_admin_access(view):\n    def wrapped(request, *a):\n"
+                         "        if not request.user.is_staff:\n            raise PermissionDenied\n"
+                         "        return view(request, *a)\n    return wrapped\n",
+        "admin/patterns.py": "def decorate_urlpatterns(urlpatterns, decorator):\n    for p in urlpatterns:\n"
+                             "        p.callback = decorator(p.callback)\n    return urlpatterns\n",
+        "admin/views.py": "from admin.models import Item\n"
+                          "def account(request):\n    Item.objects.create()\n"
+                          "def edit(request):\n    Item.objects.create()\n"
+                          "def login(request):\n    Item.objects.create()\n",
+        "admin/urls/__init__.py": "from django.urls import include, path\nfrom admin import views\n"
+                                  "from admin.auth import require_admin_access\nfrom admin.patterns import decorate_urlpatterns\n"
+                                  "from admin.urls import pages as pages_urls\n"
+                                  "urlpatterns = [path('account/', views.account), path('pages/', include(pages_urls))]\n"
+                                  "urlpatterns = decorate_urlpatterns(urlpatterns, require_admin_access)\n"
+                                  "urlpatterns += [path('login/', views.login)]\n",
+        "admin/urls/pages.py": "from django.urls import path\nfrom admin import views\n"
+                               "urlpatterns = [path('<int:pk>/edit/', views.edit)]\n"})
+    by = {r: e for (r, h), e in eps.items()}
+    assert by["account/"].e2_auth.status == "✓", by["account/"].e2_auth
+    assert by["<int:pk>/edit/"].e2_auth.status == "✓", by["<int:pk>/edit/"].e2_auth
+    assert by["login/"].e2_auth.status != "✓", by["login/"].e2_auth
+
+
+def test_a_permission_list_built_on_the_drf_default_is_read(tmp_path):
+    # label-studio: `permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [ProjectImportPermission]`, the
+    # default set in a split settings module
+    eps = _repo(tmp_path, {
+        "app/models.py": MODELS,
+        "core/settings/base.py": "REST_FRAMEWORK = {'DEFAULT_PERMISSION_CLASSES': "
+                                 "['rest_framework.permissions.IsAuthenticated']}\n",
+        "app/views.py": "from rest_framework.generics import CreateAPIView\nfrom rest_framework.settings import api_settings\n"
+                        "from .models import Item\n"
+                        "class ImportPermission:\n    pass\n"
+                        "class ImportAPI(CreateAPIView):\n"
+                        "    permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [ImportPermission]\n"
+                        "    def post(self, request):\n        Item.objects.create()\n",
+        "app/urls.py": "from django.urls import path\nfrom .views import ImportAPI\n"
+                       "urlpatterns = [path('import', ImportAPI.as_view())]\n"})
+    e = eps[("import", "ImportAPI")]
+    assert e.e2_auth.status == "✓", e.e2_auth

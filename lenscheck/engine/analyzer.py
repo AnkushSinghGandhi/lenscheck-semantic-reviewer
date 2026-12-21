@@ -620,6 +620,29 @@ def _resolve_route(node, str_consts: dict) -> str:
     return "?"
 
 
+LIBRARY_VIEW = "<library>"     # `near` for a view a library module defines: never looked up by name in the repo
+
+
+def _view_home(index, urls_path, view):
+    """Where a URL's handler is defined, from how the urls file names it: `views.translate` → the file `views` is
+    imported from, so a same-named Celery task elsewhere is not picked; a library module (`admin.site.urls`,
+    `allauth_mfa_views.authenticate`) → LIBRARY_VIEW; a bare name → the urls file (nearest def), as before."""
+    base = view.func.value if isinstance(view, ast.Call) and isinstance(view.func, ast.Attribute) \
+        and view.func.attr == "as_view" else view
+    root = base
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    if base is root or not isinstance(root, ast.Name):
+        return urls_path
+    home = index.imports_for(urls_path).get(root.id) or index.far_imports.get(urls_path, {}).get(root.id)
+    if home:
+        return home
+    src = index.from_imports.get(urls_path, {}).get(root.id)
+    if src and all(not lvl and mod and not index.is_repo_module(mod) for mod, _o, lvl in src):
+        return LIBRARY_VIEW
+    return urls_path
+
+
 def _handler_name(node) -> Optional[str]:
     """From `X.as_view()` or `mod.Cls.as_view()` or bare `view` return the class/func name."""
     if isinstance(node, ast.Call):
@@ -687,13 +710,61 @@ def _route_wrapper(index, name):
     return memo[name]
 
 
+def _decorates_patterns(index, name):
+    """True when repo function `name(patterns, decorator)` sets each pattern's `.callback = …decorator(…)…`
+    (wagtail's `decorate_urlpatterns`). Memoized."""
+    memo = index.__dict__.setdefault("_decorates_patterns_memo", {})
+    if name not in memo:
+        fn, _ = index.find_func(name, toplevel_only=True)
+        deco = fn.args.args[1].arg if fn is not None and len(fn.args.args) >= 2 else None
+        memo[name] = deco is not None and any(
+            isinstance(n, ast.Assign) and any(isinstance(t, ast.Attribute) and t.attr == "callback" for t in n.targets)
+            and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == deco for c in ast.walk(n.value))
+            for n in ast.walk(fn))
+    return memo[name]
+
+
+def _url_level_wrappers(index, trees):
+    """{urls file: [(line, decorator)]} from `urlpatterns = decorate_urlpatterns(urlpatterns, require_admin_access)`:
+    the auth decorator wraps every pattern written above that line, and every pattern of a module included there
+    (`include(pages_urls)`, recursively). Patterns added after it stay unwrapped (wagtail's `login/`).
+    shortcut: module-object includes only (not dotted strings) and no hook-added urls (`hooks.get_hooks`); upgrade
+    when a repo needs them."""
+    out = {}
+    for path, tree in trees.items():
+        for st in tree.body:
+            v = st.value if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) else None
+            if not (isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and len(v.args) == 2
+                    and isinstance(v.args[0], ast.Name) and v.args[0].id == st.targets[0].id
+                    and _deco_auth([v.args[1]], index) and _decorates_patterns(index, v.func.id)):
+                continue
+            todo, seen = [(path, st.lineno)], set()
+            while todo:
+                f, line = todo.pop()
+                if f in seen or f not in trees:
+                    continue
+                seen.add(f)
+                out.setdefault(f, []).append((line, v.args[1]))
+                for c in ast.walk(trees[f]):
+                    if isinstance(c, ast.Call) and _dotted(c.func).split(".")[-1] == "include" and c.args \
+                            and isinstance(c.args[0], ast.Name) and c.lineno < line:
+                        a = c.args[0].id
+                        inc = index.imports_for(f).get(a) or index.far_imports.get(f, {}).get(a)
+                        if inc:
+                            todo.append((inc, float("inf")))
+    return out
+
+
 def parse_endpoints(index: RepoIndex) -> list:
     endpoints = []
+    trees = {}
     for path in index.url_files:
         try:
-            tree = parse_source(open(path, encoding="utf-8").read())
+            trees[path] = parse_source(open(path, encoding="utf-8").read())
         except Exception:
             continue
+    url_wraps = _url_level_wrappers(index, trees)
+    for path, tree in trees.items():
         # module-level string consts (for f-string route prefixes)
         str_consts = {}
         for n in tree.body:
@@ -711,18 +782,19 @@ def parse_endpoints(index: RepoIndex) -> list:
                         v = v.elts[0] if isinstance(v, (ast.Tuple, ast.List)) and v.elts else v
                         h = _handler_name(v)
                         if h:
-                            endpoints.append((route, h, path, ()))
+                            endpoints.append((route, h, _view_home(index, path, v), ()))
                     continue
                 if fname not in _URL_FUNCS or len(node.args) < 2:
                     continue
                 route = _resolve_route(node.args[0], str_consts)
                 view, wraps = _unwrap_view(node.args[1])
                 handler = _handler_name(view)
+                outer = [d for line, d in url_wraps.get(path, ()) if node.lineno < line]
                 if wraps and handler and not isinstance(view, ast.Call) and index.find_class(handler)[0] is not None:
                     handler = None      # a class handed to a call without .as_view() is a factory's argument, not a view
                 if handler:
-                    endpoints.append((route, handler, path, tuple(wraps)))
-    # dedupe, preserve order; the urls file rides along to disambiguate same-named views, and the URL-level
+                    endpoints.append((route, handler, _view_home(index, path, view), tuple(outer + wraps)))
+    # dedupe, preserve order; where the view is defined rides along to pick among same-named defs, and the URL-level
     # wrappers (`login_required(view)`) to read like the view's decorators
     seen, out = set(), []
     for r, h, u, w in endpoints:
@@ -2570,6 +2642,22 @@ def _perm_list_of(node):
     return None
 
 
+def _perm_expr(node, index):
+    """A permission list: a literal `[Perm, …]`, `SOME_CONSTANT`, the settings default
+    (`api_settings.DEFAULT_PERMISSION_CLASSES`) and `a + b` of those (label-studio); None if any part can't be read."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        a, b = _perm_expr(node.left, index), _perm_expr(node.right, index)
+        return a + b if a is not None and b is not None else None
+    lst = _perm_list_of(node)                                    # a literal [Perm, …]
+    if lst is None and index is not None:
+        if isinstance(node, ast.Name):
+            lst = index.perm_consts.get(node.id)                 # resolve `= SOME_CONSTANT`
+        elif isinstance(node, ast.Attribute) and node.attr == "DEFAULT_PERMISSION_CLASSES" \
+                and index.default_permissions is not None and not index.drf_unreadable:
+            lst = list(index.default_permissions)
+    return lst
+
+
 def _module_perm_consts(tree):
     """Module-level `NAME = [ ... ]` list constants, so `permission_classes = SOME_CONSTANT`
     resolves to the real classes instead of showing empty."""
@@ -2880,9 +2968,7 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
         if targets:
             for t in targets:
                 if isinstance(t, ast.Name) and t.id in {"permission_classes", "authentication_classes"}:
-                    lst = _perm_list_of(n.value)                       # a literal [Perm, …]
-                    if lst is None and isinstance(n.value, ast.Name) and index is not None:
-                        lst = index.perm_consts.get(n.value.id)        # resolve `= SOME_CONSTANT`
+                    lst = _perm_expr(n.value, index)
                     if lst is not None:                                # resolved (possibly to empty)
                         found = (found or []) + [f"{t.id}={lst}"]
                         if t.id == "authentication_classes" and index is not None:
@@ -3197,15 +3283,17 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     url_auth = [f"{a} (urls)" for a in _deco_auth(url_decos, index)]
     ep = Endpoint(route="", handler=name)
     implicit_db = []
-    cls, cfile = index.find_class(name)
+    library = near == LIBRARY_VIEW
+    cls, cfile = (None, None) if library else index.find_class(name, near=near)
     if cls is None:
         # a URL routes to a module-level view (`views.ping`), never to a same-named model/class method
-        # (`Check.ping`); `near` (the urls file) picks the right app when two apps share a view name
-        fn, ffile = index.find_func(name, near=near, toplevel_only=True)
-        if fn is None:
+        # (`Check.ping`); `near` (the view's module, else the urls file) picks among same-named defs
+        fn, ffile = (None, None) if library else index.find_func(name, near=near, toplevel_only=True)
+        if fn is None and not library:
             fn, ffile = index.find_func(name, near=near)
         if fn is None:
-            ep.e1_route_handler = Edge(UNKNOWN, note="handler not found in repo")
+            ep.e1_route_handler = Edge(UNKNOWN, note="a library's view, not in the repo" if library
+                                       else "handler not found in repo")
             for a in ("e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
                 setattr(ep, a, Edge(UNKNOWN))
             if url_auth:                                # a package's view guarded in the URLconf
