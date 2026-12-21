@@ -1,7 +1,7 @@
 name: publish
 
 # On a published GitHub release: PyPI (Trusted Publishing), the .deb and .rpm (attached to the release), and the
-# image on ghcr.io. A pull request that touches the packaging builds and tests all of it but publishes nothing.
+# image on ghcr.io and Docker Hub (built from that same .deb). A pull request that touches the packaging builds and tests all of it but publishes nothing.
 #
 # One-time setup:
 # - pypi.org: project → Publishing → add a trusted publisher (owner: AnkushSinghGandhi, repo: this repo,
@@ -112,7 +112,7 @@ jobs:
           path: dist/
 
   image:
-    needs: version
+    needs: [version, packages]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -122,6 +122,10 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8      # the .deb the packages job built: the image installs it
+        with:
+          name: linux-packages
+          path: dist/
       - name: Build for the smoke test
         run: docker build -t lenscheck:test .
       - name: Smoke test
@@ -165,3 +169,13 @@ jobs:
           push: ${{ github.event_name == 'release' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Docker Hub overview
+        # the page people see on hub.docker.com; needs a token that may edit the repo (Read, Write, Delete)
+        if: github.event_name == 'release' && env.DOCKERHUB_USERNAME != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          jwt=$(python3 -c 'import json,os,urllib.request as u; print(json.load(u.urlopen(u.Request("https://hub.docker.com/v2/users/login", json.dumps({"username": os.environ["DOCKERHUB_USERNAME"], "password": os.environ["DOCKERHUB_TOKEN"]}).encode(), {"Content-Type": "application/json"})))["token"])')
+          python3 -c 'import json; print(json.dumps({"description": "Semantic PR review for Django, Flask and FastAPI, plus the team dashboard. Apache-2.0.", "full_description": open("DOCKERHUB_README.md").read()}))' > hub.json
+          curl -fsS -X PATCH -H "Authorization: JWT $jwt" -H "Content-Type: application/json" --data @hub.json \
+            "https://hub.docker.com/v2/repositories/${DOCKERHUB_IMAGE#docker.io/}/" -o /dev/null

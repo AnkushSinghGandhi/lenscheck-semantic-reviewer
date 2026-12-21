@@ -1,16 +1,15 @@
-# The team dashboard as an image: ghcr.io/ankushsinghgandhi/lenscheck (built in .github/workflows/publish.yml).
+# The team dashboard as an image: ghcr.io/ankushsinghgandhi/lenscheck and ankushsinghgandhi/lenscheck on Docker Hub
+# (built in .github/workflows/publish.yml). It installs the release .deb, the same file users download. To build it
+# locally put the .deb in dist/ first: build it as in packaging/nfpm.yaml, or take it from the release page.
 #   docker run -p 8765:8765 -e LENSCHECK_TOKEN=... -v lenscheck-data:/data ghcr.io/ankushsinghgandhi/lenscheck
 # Run the worker from the same image: `... ghcr.io/ankushsinghgandhi/lenscheck lenscheck dashboard worker ...`
-FROM python:3.12-slim
+FROM debian:stable-slim
 
-# git: clone and read the repos · gh: `lenscheck post` and the PR bot post through `gh api`
-RUN apt-get update && apt-get install -y --no-install-recommends git gh ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
+# the .deb brings python3, git and tar · gh: `lenscheck post` and the PR bot post through `gh api`
+COPY dist/lenscheck_*_all.deb /tmp/
+RUN apt-get update && apt-get install -y --no-install-recommends /tmp/lenscheck_*_all.deb gh ca-certificates \
+ && rm -rf /var/lib/apt/lists/* /tmp/*.deb \
  && git config --system --add safe.directory '*'      # a mounted repo is owned by another uid: read it anyway
-
-COPY pyproject.toml LICENSE NOTICE PYPI_README.md /tmp/src/
-COPY lenscheck /tmp/src/lenscheck
-RUN pip install --no-cache-dir /tmp/src && rm -rf /tmp/src
 
 RUN useradd -m -u 1000 lenscheck && mkdir -p /data && chown lenscheck /data
 USER lenscheck

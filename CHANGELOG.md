@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The image and the GitHub Action install the release .deb** instead of building from source or PyPI. The image is
+  `debian:stable-slim` plus the `.deb` the same workflow built; the Action downloads the `.deb` of the release you
+  pinned (`@v5`, `@v5.1.1`) and falls back to installing its own checkout for a branch or SHA, a runner without apt, or
+  a release with no `.deb` yet.
+
+### Added
+
+- **Docker Hub overview:** `DOCKERHUB_README.md` is the page on hub.docker.com; each release updates it.
+
 ## 5.1.1 — 2026-12-21
 
 ### Added
