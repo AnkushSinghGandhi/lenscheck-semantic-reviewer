@@ -24,12 +24,12 @@ POL = {"version": 1,
 
 def test_first_matching_rule_wins_and_unknown_repos_use_the_default():
     assert policy.resolve(POL, "acme/shop", "base_feat") == {
-        "runner": "bot", "fail_on": "violation", "rule": 0, "pattern": "base_feat", "source": "repo"}
+        "runner": "bot", "fail_on": "violation", "mode": None, "rule": 0, "pattern": "base_feat", "source": "repo"}
     assert policy.resolve(POL, "ACME/shop", "release/2026.12")["fail_on"] == "crit"   # slugs ignore case
     assert policy.resolve(POL, "acme/shop", "master")["fail_on"] == "off"
     assert policy.resolve(POL, "acme/shop", "base_feat_2")["fail_on"] == "off"       # exact unless a glob says so
     assert policy.resolve(POL, "acme/billing", "base_feat") == {
-        "runner": "actions", "fail_on": "none", "rule": 0, "pattern": "*", "source": "default"}
+        "runner": "actions", "fail_on": "none", "mode": None, "rule": 0, "pattern": "*", "source": "default"}
 
 
 def test_a_valid_policy_has_no_errors():

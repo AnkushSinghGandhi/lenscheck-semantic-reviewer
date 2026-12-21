@@ -16,7 +16,7 @@ import tempfile
 
 from lenscheck.rules import invariants as inv_mod
 from lenscheck.engine.analyzer import RepoIndex, analyze_repo
-from lenscheck.review.diff import (endpoint_risk, auth_str, items, ops_of, is_open, unknowns, build_graph,
+from lenscheck.review.diff import (endpoint_risk, resolve_mode, auth_str, items, ops_of, is_open, unknowns, build_graph,
                      task_enqueues, inline_scripts, CRIT, HIGH, MED, LOW)
 from lenscheck.gitutil import ensure_local, export
 
@@ -133,7 +133,7 @@ def seed_corpus(eps):
     return inv_mod.corpus(cands)
 
 
-def build_map(repo, risky=False, app=None, ref=None, eps=None):
+def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced"):
     """Analyze the whole repo → apps, each with its endpoints ranked worst-first + a risk rollup.
     `ref` (a branch / sha) maps a read-only `git archive` snapshot — the working tree is untouched.
     `eps` reuses an existing analysis instead of re-extracting."""
@@ -141,7 +141,7 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None):
     if ref:
         with tempfile.TemporaryDirectory(prefix="lc_map_") as snap:
             export(local, ref, snap)
-            out = build_map(snap, risky=risky, app=app)
+            out = build_map(snap, risky=risky, app=app, mode=mode)
         out.update(repo=repo, ref=ref)
         return out
     apps_index = resolve_apps(local)
@@ -150,7 +150,7 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None):
     enqueues = task_enqueues(eps)       # the blast radius doesn't stop at the async boundary
     buckets = {}
     for ep in eps:
-        sev, why = endpoint_risk(ep)
+        sev, why = endpoint_risk(ep, mode)
         if risky and sev not in (CRIT, HIGH):
             continue
         rec = {"route": ep.route, "handler": ep.handler, "auth": auth_str(ep), "sev": sev,
@@ -217,9 +217,15 @@ def main():
     ap.add_argument("--html", dest="html_out", help="write a self-contained interactive HTML report")
     ap.add_argument("--seed", dest="seed_out", help="write a starter invariant corpus for --invariants")
     ap.add_argument("--out", help="write the Markdown map to a file (else prints)")
+    ap.add_argument("--mode", choices=["strict", "balanced", "quiet"], default=None,
+                    help="how an unknown login is ranked: strict = 🔴 (default: LENSCHECK_MODE, else balanced)")
     args = ap.parse_args()
 
-    m = build_map(args.repo, risky=args.risky, app=args.app)
+    try:
+        mode = resolve_mode(args.mode)
+    except ValueError as e:
+        ap.error(str(e))
+    m = build_map(args.repo, risky=args.risky, app=args.app, mode=mode)
     wrote_any = False
     if args.json_out:
         with open(args.json_out, "w", encoding="utf-8") as f:

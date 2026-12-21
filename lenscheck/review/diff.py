@@ -31,6 +31,25 @@ from lenscheck.repo import xrepo_graph                             # noqa: E402
 from lenscheck.review import runtime as runtime_merge                           # noqa: E402
 
 CRIT, HIGH, MED, LOW = "🔴", "🟠", "🟡", "🟢"
+# How unknown findings are ranked and how much the PR comment shows. A confirmed 🔴 is 🔴 in every mode.
+#   strict:   unknown login + write/PII is 🔴, the comment lists everything
+#   balanced: unknown login + write/PII is 🟠 "verify login" (default)
+#   quiet:    as balanced, but the comment leaves out 🟡/🟢 and folds the "verify login" 🟠 (never drops them)
+MODES = ("strict", "balanced", "quiet")
+
+
+def severity_mode(mode):
+    """The part of a mode that changes severities: quiet ranks like balanced (it only shortens the comment), so a
+    trend may run across balanced and quiet but restarts at strict."""
+    return "strict" if mode == "strict" else "balanced"
+
+
+def resolve_mode(mode=None):
+    """The mode to use: the one given, else LENSCHECK_MODE, else balanced."""
+    mode = mode or os.environ.get("LENSCHECK_MODE") or "balanced"
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
+    return mode
 EDGES = [("e3_db_tables", "db"), ("e4_external", "external"),
          ("e5_async", "async"), ("e6_pii", "pii"), ("e7_cache", "cache")]
 
@@ -308,10 +327,10 @@ def _auth_unread(ep):
     return ep.e2_auth.status == "?" and (ep.e2_auth.note or "").startswith(_UNREAD_AUTH)
 
 
-def endpoint_risk(ep):
+def endpoint_risk(ep, mode="balanced"):
     """Inherent risk of one endpoint, from its facts — the single source of truth shared by the PR
     diff (rating a *new* endpoint) and the whole-repo map (rating *every* endpoint). Returns
-    (severity, why), worst case first."""
+    (severity, why), worst case first. `mode` (MODES) only changes how an unknown login is ranked."""
     if _kind(ep) != "http":
         return _job_risk(ep)
     route = ep.route
@@ -335,7 +354,8 @@ def endpoint_risk(ep):
     if unread and (pii or writes):
         why = "its login default could not be read" if _auth_unread(ep) else \
             "no login check was found, but one may sit in a URL wrapper, middleware or custom decorator"
-        return HIGH, "new endpoint " + ("reads PII" if pii else "performs DB writes") + f" and {why}: verify it needs a login"
+        return (CRIT if mode == "strict" else HIGH), \
+            "new endpoint " + ("reads PII" if pii else "performs DB writes") + f" and {why}: verify it needs a login"
     if money:
         return HIGH, "new endpoint on a money/payment path"
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
@@ -398,18 +418,19 @@ _GONE = {"external": "no longer seen calling", "pii": "no longer seen handling P
          "cache": "no longer seen using the cache", "async": "no longer seen enqueuing"}
 
 
-def diff(base_eps, head_eps):
+def diff(base_eps, head_eps, mode="balanced"):
     pairs, added, removed = pair_endpoints(base_eps, head_eps)
     changes = []
 
     # added / removed endpoints
     for ep in added:
-        sev, why = endpoint_risk(ep)
+        sev, why = endpoint_risk(ep, mode)
         risky = (locs_for(ep, "e4_external", items(ep, "e4_external"))
                  + locs_for(ep, "e6_pii", items(ep, "e6_pii"))
                  + [x for x in (ep.e3_db_tables.items or []) if ":write" in norm(x)])
         changes.append(dict(sev=sev, kind="NEW ENDPOINT", route=ep.route, ep=ep, why=why,
-                            detail=f"auth: {auth_str(ep)}", locs=risky, entry=_kind(ep)))
+                            detail=f"auth: {auth_str(ep)}", locs=risky, entry=_kind(ep),
+                            verify="verify it needs a login" in why))
     for ep in removed:
         gone = ("endpoint no longer routed" if _kind(ep) == "http"
                 else f"{_NOUN.get(_kind(ep), _kind(ep))} no longer defined")
@@ -419,7 +440,7 @@ def diff(base_eps, head_eps):
     # changed endpoints
     for b, h in pairs:
         route = h.route
-        sub, locs = [], []
+        sub, locs, verify = [], [], False
         # auth change
         if auth_str(b) != auth_str(h):
             weakened = (not is_open(b)) and is_open(h)
@@ -441,8 +462,9 @@ def diff(base_eps, head_eps):
             elif label == "db":
                 writes = sorted(t for t in new if ":write" in t)
                 reads = sorted(new - set(writes))
-                if writes:                              # red on an open endpoint, 🟠 when its login default is unread
-                    sev_w = (HIGH if h.e2_auth.status == "?" else CRIT) if is_open(h) else MED
+                if writes:                              # red on an open endpoint, 🟠 when its login is unknown
+                    verify = verify or (is_open(h) and h.e2_auth.status == "?")
+                    sev_w = (HIGH if h.e2_auth.status == "?" and mode != "strict" else CRIT) if is_open(h) else MED
                     sub.append((sev_w, f"new DB write: {', '.join(writes)}"))
                 if reads:
                     sub.append((MED, f"new DB access: {', '.join(reads)}"))
@@ -463,7 +485,7 @@ def diff(base_eps, head_eps):
             sev = min((s for s, _ in sub), key=lambda x: [CRIT, HIGH, MED, LOW].index(x))
             changes.append(dict(sev=sev, kind="CHANGED", route=route, ep=h, base_ep=b,
                                 why="; ".join(t for _, t in sub), detail="", locs=locs,
-                                sub=[t for _, t in sub], entry=_kind(h)))
+                                sub=[t for _, t in sub], entry=_kind(h), verify=verify and sev == HIGH))
         elif b.handler != h.handler:
             changes.append(dict(sev=LOW, kind="REFACTOR", route=route, ep=h, base_ep=b,
                                 why=f"handler renamed {b.handler} → {h.handler}, semantics unchanged",
@@ -1187,7 +1209,7 @@ def gate_counts(res):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None, accepted=None, report_url=None):
+               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
@@ -1195,6 +1217,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     `crossrepo` = local paths of other repos to check the change's reach into (see crossrepo_impact).
     `runtime` = a JSON file of runtime observations (lenscheck-contract record output, or route-keyed).
     `report_url` = where the comment's "Full report" link points (default: LENSCHECK_REPORT_URL).
+    `mode` = strict | balanced | quiet (see MODES; default: LENSCHECK_MODE, else balanced).
     """
     from lenscheck.review.report import (render, render_comment, render_egress_section,   # lazy: report
                                        render_intent_section, comment_items, verdict)   # imports this module
@@ -1237,7 +1260,8 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps,
                                        accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
-    changes = diff(base_eps, head_eps)
+    mode = resolve_mode(mode)
+    changes = diff(base_eps, head_eps, mode)
     contradictions = intent_contradictions(title, changes, findings, body=body)
     deps_findings = dependency_findings(repo, b, h)
     egress_groups = shared_external_destinations(head_eps)
@@ -1267,7 +1291,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
-                summary=intent_summary(changes, findings))
+                summary=intent_summary(changes, findings), mode=mode)
     report = render(changes, meta)
     slug = _review_repo_slug(url)
     blob = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{slug}/blob/{h}/"
@@ -1277,6 +1301,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                              full_report=report)
     review = build_review(changes, findings, meta, changed)
     review["guards"] = guard_findings
+    review["mode"] = mode
     review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
@@ -1365,6 +1390,9 @@ def main():
                          "(guard.suggestions()) or route-keyed observations; confirms or adds edges")
     ap.add_argument("--fail-on", choices=["violation", "crit"], default=None,
                     help="exit non-zero on 🔴 invariant violations (violation) or any 🔴 (crit)")
+    ap.add_argument("--mode", choices=MODES, default=None,
+                    help="strict | balanced | quiet: how an unknown login is ranked and how much the PR comment "
+                         "shows (default: the policy's mode, else LENSCHECK_MODE, else balanced)")
     args = ap.parse_args()
 
     repo = args.repo or git_toplevel(os.getcwd())
@@ -1376,18 +1404,23 @@ def main():
     for p in args.crossrepo or []:
         if not os.path.isdir(p):
             ap.error(f"--crossrepo: not a directory: {p}")
-    accepted = None
+    accepted, mode = None, args.mode
     if args.policy:
         try:
             from lenscheck.rules import policy as policy_mod
             pol, _ = policy_mod.load(args.policy)
             accepted = policy_mod.accepted_for(pol, _review_repo_slug(repo))
+            mode = mode or policy_mod.resolve(pol, _review_repo_slug(repo), None)["mode"]
         except Exception as e:
             print(f"warning: policy unreadable, nothing is accepted: {e}", file=sys.stderr)
     try:
+        mode = resolve_mode(mode)
+    except ValueError as e:                     # a bad LENSCHECK_MODE or policy mode
+        ap.error(str(e))
+    try:
         res = run_review(repo, base=args.base, head=args.head, merge=args.merge,
                          pr=args.pr, commit=args.commit, invariants_path=args.invariants,
-                         crossrepo=args.crossrepo, runtime=args.runtime, accepted=accepted)
+                         crossrepo=args.crossrepo, runtime=args.runtime, accepted=accepted, mode=mode)
     except RuntimeError as e:
         sys.exit(f"lenscheck: {e}")
     review, report, findings, changes = res["review"], res["report"], res["findings"], res["changes"]

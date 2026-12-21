@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from lenscheck import gitutil
 from lenscheck.repo.map import SEV_ORDER
 from lenscheck.review import diff
-from lenscheck.review.diff import CRIT, HIGH, MED, LOW
+from lenscheck.review.diff import CRIT, HIGH, MED, LOW, severity_mode
 from lenscheck.rules import policy as policy_mod
 from lenscheck.server import dashboard as dash
 
@@ -328,6 +328,19 @@ def fetch_pr(ctx, path, slug, n):
     return {"base": base, "head": head}, f"merge-base with {default} (GitHub API not reachable)"
 
 
+def _mode(ctx, slug):
+    """This repo's review mode from the settings (strict | balanced | quiet), or None: the review's default.
+    shortcut: a saved result does not go stale when the mode changes (as with accepted findings): it applies from the
+    next Refresh or commit, since reading the settings on every page view would fetch them each time."""
+    if not ctx.get("policy"):
+        return None
+    try:
+        pol, _ = policy_mod.load(ctx["policy"])
+    except Exception:
+        return None
+    return policy_mod.resolve(pol, slug, None)["mode"]
+
+
 def _accepted(ctx, slug):
     """This repo's accepted findings from the settings, as entries (the child keys them). Unreadable settings
     accept nothing, so findings show rather than hide."""
@@ -371,6 +384,8 @@ def run_job(ctx, spec):
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
+    if kind in ("audit", "map"):
+        work["mode"] = _mode(ctx, spec["repo"])
     if kind == "flow":
         work.update(sha=local_sha(ctx, dict(spec, others=None)) if spec.get("others") else sha,   # its own commit
                     others=[_at(_clone(ctx, s), local_sha(ctx, {"kind": "audit", "repo": s, "branch": b}))
@@ -391,7 +406,8 @@ def _run_review(ctx, spec, path):
     local = bool(ctx.get("local"))
     for item in spec.get("others") or []:
         _prepare(ctx, _repo_branch(item)[0])
-    work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"])}
+    work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"]),
+            "mode": _mode(ctx, spec["repo"])}
     if spec.get("pr"):
         if local and not gitutil.is_url(spec["repo"]):     # a PR lives on GitHub: never fetched into a working copy
             raise RuntimeError("to review a PR here, give the repo as its GitHub URL, or compare its branch with the base")
@@ -416,9 +432,11 @@ def _save(store, spec, sha, data, began):
         counts = {}
         for r in (data or {}).get("rows") or []:
             counts[r["sev"]] = counts.get(r["sev"], 0) + 1
-        hist = [p for p in prev.get("history") or [] if p.get("sha") != sha]
+        mode = severity_mode((data or {}).get("mode"))
+        # a strict count is not comparable with a balanced one: the trend restarts when the mode changes
+        hist = [p for p in prev.get("history") or [] if p.get("sha") != sha and severity_mode(p.get("mode")) == mode]
         hist.append({"sha": sha, "at": rec["computed_at"], "crit": counts.get(CRIT, 0), "high": counts.get(HIGH, 0),
-                     "med": counts.get(MED, 0)})
+                     "med": counts.get(MED, 0), "mode": mode})
         rec["history"] = hist[-TREND_KEEP:]
     store.put(kind, repo, name, rec)
 

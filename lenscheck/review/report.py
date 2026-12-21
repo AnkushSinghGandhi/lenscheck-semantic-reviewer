@@ -532,7 +532,7 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
             methods = getattr(ep, "methods", None) or ()
             routes.append(_route_label(c.get("route", ""), methods))
         items.append(dict(sev=first.get("sev", MED), title=label, detail="", where=anchor,
-                          routes=routes, check=check, lines=lines[1:]))
+                          routes=routes, check=check, lines=lines[1:], verify=bool(first.get("verify"))))
 
     for c in changes:
         if c.get("kind") != "NEW ENDPOINT":
@@ -542,7 +542,8 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
         why = c.get("why", "")
         items.append(dict(sev=c.get("sev", MED), title="New endpoint " + label,
                           detail="" if "open to the public" in why else _md(_short(_upper_first(_say_plainly(why)), SHOW_DETAIL)), where=_anchor(c),
-                          routes=[label], check=True, lines=[_auth_line(ep)] if ep is not None else []))
+                          routes=[label], check=True, lines=[_auth_line(ep)] if ep is not None else [],
+                          verify=bool(c.get("verify"))))
 
     removed = [c for c in changes if c.get("kind") == "REMOVED ENDPOINT"]
     if removed:
@@ -606,10 +607,17 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     findings = meta.get("findings") or []
     title = meta.get("title") or ""
     shortstat = meta.get("shortstat") or ""
+    mode = meta.get("mode") or "balanced"
     items, alerts = comment_items(changes, meta, changed_lines, blob)
+    lower, folded = [], []
+    if mode == "quiet":         # less noise, never less 🔴/🟠: 🟡/🟢 stay in the full report, "verify login" is folded
+        lower = [i for i in items if _ORDER.get(i["sev"], 9) > 1 and not i.get("rule")]
+        folded = [i for i in items if i.get("verify") and i not in lower]
+        items = [i for i in items if i not in lower and i not in folded]
     check_items = [i for i in items if i["check"]]
     other_items = [i for i in items if not i["check"]]
-    headline = verdict(items, alerts)["headline"]
+    headline = verdict(items + folded, alerts)["headline"]
+    show = None if mode == "strict" else SHOW_ITEMS
 
     L = [f"### Lenscheck · {headline}"]
     subline = " · ".join(p for p in [_md(title), _md(shortstat.strip())] if p)
@@ -620,9 +628,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     if unread:
         L += [_unread_line(unread), ""]
 
-    if check_items:
-        L.append("**Check these**")
-        for i, it in enumerate(check_items[:SHOW_ITEMS], 1):
+    def numbered(its):
+        for i, it in enumerate(its, 1):
             L.append(f"{i}. {it['sev']} **{it['title']}**")
             if it["detail"]:
                 L.append(f"   {it['detail']}")
@@ -631,20 +638,33 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
             parts = [p for p in [_link(it["where"], blob), _routes_text(it["routes"])] if p]
             if parts:
                 L.append("   " + " · ".join(parts))
-        if len(check_items) > SHOW_ITEMS:
-            L.append(f"+{len(check_items) - SHOW_ITEMS} more to check in the full report")
+
+    if check_items:
+        L.append("**Check these**")
+        numbered(check_items[:show])
+        if show and len(check_items) > show:
+            L.append(f"+{len(check_items) - show} more to check in the full report")
         L.append("")
+
+    if folded:
+        L.append(f"<details><summary>🟠 Verify the login on {_plural(len(folded), 'change')}: Lenscheck could not "
+                 "see one, it may sit in a URL wrapper, middleware or custom decorator</summary>\n")
+        numbered(folded)
+        L += ["", "</details>", ""]
+    if lower:
+        L += [f"{_plural(len(lower), 'lower-risk change')} (🟡/🟢) not listed here: quiet mode. They are in the full "
+              "report.", ""]
 
     if other_items:
         L.append("**Also changed**")
-        for it in other_items[:SHOW_ITEMS]:
+        for it in other_items[:show]:
             line = f"- {it['sev']} {it['title']}"
             link = _link(it["where"], blob)
             if link:
                 line += f" — {link}"
             L.append(line)
-        if len(other_items) > SHOW_ITEMS:
-            L.append(f"- +{len(other_items) - SHOW_ITEMS} more in the full report")
+        if show and len(other_items) > show:
+            L.append(f"- +{len(other_items) - show} more in the full report")
         L.append("")
 
     whys = " ".join(str(c.get("why", "")) for c in changes).lower()
@@ -665,6 +685,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         L.append("")
 
     rules = f"[What each finding means]({enforce_mod.RULES_DOC})"
+    if mode != "balanced":
+        rules = f"Mode: **{mode}** · " + rules
     if report_url:
         L.append(f"[Full report]({report_url}) · {rules}")
         return "\n".join(L)

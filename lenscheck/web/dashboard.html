@@ -854,6 +854,12 @@ let P=null, EDIT=null, DRAFT=null, MON=null;
 let INVSEL=null;
 const FAIL_LABEL={off:"Off",none:"Comment only",violation:"Block on rule break",crit:"Block on critical"};
 const RUNNER_LABEL={actions:"Actions",bot:"Server bot",off:"Off"};
+// how a finding with an unknown login is ranked, and how much the PR comment shows; a confirmed 🔴 is 🔴 in all three
+const MODE_LABEL={strict:"Strict",balanced:"Balanced",quiet:"Quiet"};
+const MODE_HELP="Strict: an unknown login is 🔴 and the comment lists everything. Balanced: an unknown login is 🟠 “verify”. "
+  +"Quiet: the comment shows only 🔴/🟠 and folds the “verify login” ones; 🟡/🟢 stay in the full report. "
+  +"Applies to PR reviews, the Audit and the repo map from the next refresh or commit; switching to or from Strict "
+  +"restarts the trend, since its counts are not comparable.";
 const POL_PATTERN=/^[A-Za-z0-9._\/*?-]{1,200}$/;
 const SLUG=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function globMatch(branch,pattern){
@@ -1858,6 +1864,7 @@ function renderPolicy(){
   if(kvPii&&pol&&pol.access)kvPii.textContent="security and admin roles (see Roles)";
 
   function runnerLabel(entry){return RUNNER_LABEL[(entry||{}).runner]||String((entry||{}).runner||"")}
+  function modeLabel(entry,isDefault){const m=(entry||{}).mode;return m?(MODE_LABEL[m]||String(m)):(isDefault?"Balanced":"Same as default")}
   function ruleText(entry){
     return (((entry||{}).rules)||[]).map(r=>((r.base==="*")?"all other branches":r.base)+" → "+(FAIL_LABEL[r.fail_on]||r.fail_on)).join(" · ");
   }
@@ -1882,7 +1889,7 @@ function renderPolicy(){
   }else{
     const tw=el("div",{class:"tw"});
     const t=el("table",{class:"t"});
-    t.append(el("thead",null,el("tr",null,["Repo","Runner","Branch rules",""].map(h=>el("th",{scope:"col"},h)))));
+    t.append(el("thead",null,el("tr",null,["Repo","Runner","Mode","Branch rules",""].map(h=>el("th",{scope:"col"},h)))));
     const tb=el("tbody");
     const editCell=(key,entry)=>P.can_edit
       ?el("td",null,el("button",{class:"btn",type:"button","aria-label":"Edit rules for "+key,
@@ -1891,6 +1898,7 @@ function renderPolicy(){
     tb.append(el("tr",null,
       el("td",{class:"rname"},"Everything else (default)"),
       el("td",null,runnerLabel(pol.default)),
+      el("td",null,modeLabel(pol.default,true)),
       el("td",null,ruleText(pol.default)),
       editCell("default",pol.default)));
     Object.keys(pol.repos||{}).sort().forEach(key=>{
@@ -1898,6 +1906,7 @@ function renderPolicy(){
       tb.append(el("tr",null,
         el("td",{class:"mono"},key),
         el("td",null,runnerLabel(entry)),
+        el("td",null,modeLabel(entry,false)),
         el("td",null,ruleText(entry)),
         editCell(key,entry)));
     });
@@ -1939,6 +1948,13 @@ function renderPolicy(){
     runnerSel.value=DRAFT.runner;
     runnerSel.addEventListener("change",()=>{DRAFT.runner=runnerSel.value;renderPolicy()});
     ed.append(el("label",{class:"prow"},el("span",{class:"note"},"Runner"),runnerSel));
+
+    const modeSel=el("select",{"aria-label":"Mode"});
+    modeSel.append(el("option",{value:""},isDefault?"Balanced (default)":"Same as default"));
+    Object.keys(MODE_LABEL).forEach(k=>modeSel.append(el("option",{value:k},MODE_LABEL[k])));
+    modeSel.value=DRAFT.mode||"";
+    modeSel.addEventListener("change",()=>{if(modeSel.value)DRAFT.mode=modeSel.value;else delete DRAFT.mode;renderPolicy()});
+    ed.append(el("label",{class:"prow"},el("span",{class:"note"},"Mode"),modeSel),el("div",{class:"note"},MODE_HELP));
 
     const rules=DRAFT.rules||[];
     const badEl=el("div",{class:"bad"});

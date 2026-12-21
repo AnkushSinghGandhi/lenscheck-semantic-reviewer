@@ -18,8 +18,9 @@ def run(work):
         return _audit(work)
     if kind == "map":
         from lenscheck.repo import map as map_repo
-        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"])
-        data.update(repo=work["repo"], ref=work.get("branch"), sha=work["sha"])
+        mode = work.get("mode") or "balanced"
+        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"], mode=mode)
+        data.update(repo=work["repo"], ref=work.get("branch"), sha=work["sha"], mode=mode)
         return data
     if kind == "review":
         from lenscheck.review import diff
@@ -39,7 +40,7 @@ def run(work):
                                      merge=refs.get("merge"), commit=refs.get("commit"), invariants_path=inv,
                                      crossrepo=work.get("others") or None,
                                      accepted=policy.accepted_for({"accepted": work.get("accepted") or []},
-                                                                  work["repo"]))["review"]
+                                                                  work["repo"]), mode=work.get("mode"))["review"]
         review["rules_file"] = inv is not None
         review["rules_changed"] = rules != new_rules
         if work.get("pr"):
@@ -88,7 +89,7 @@ def _audit(work):
     with tempfile.TemporaryDirectory(prefix="lc_audit_") as snap:
         tree = _snapshot(work, snap)
         eps = analyze_repo(tree)
-        m = map_repo.build_map(tree, eps=eps)
+        m = map_repo.build_map(tree, eps=eps, mode=work.get("mode") or "balanced")
     rows, app_of = [], {}
     for a in m["apps"]:
         for r in a["endpoints"]:
@@ -111,7 +112,8 @@ def _audit(work):
             rows.append({"kind": "rule", "rule": rid, "app": app_of.get(route, ""), "route": route, "sev":
                          enforce.SEV.get(inv.get("severity"), enforce.MED), "why": f"{title}: {why}" if why else title,
                          "loc": loc, "known": route in known, "tables": [], "tags": []})
-    return {"rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus)}
+    return {"rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus),
+            "mode": work.get("mode") or "balanced"}
 
 
 def _flow(work):

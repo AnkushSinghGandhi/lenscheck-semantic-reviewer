@@ -3,7 +3,8 @@
 
 Schema v1:
     {"version": 1,
-     "default": {"runner": "actions|bot|off", "rules": [{"base": <glob>, "fail_on": "off|none|violation|crit"}]},
+     "default": {"runner": "actions|bot|off", "mode": "strict|balanced|quiet" (optional),
+                 "rules": [{"base": <glob>, "fail_on": "off|none|violation|crit"}]},
      "repos": {"owner/name": {"runner": ..., "rules": [...]}},
      "monitor": ["owner/name", ...]}   # optional: the repos the dashboard analyzes
 
@@ -25,6 +26,7 @@ from datetime import date, datetime, timezone
 
 FAIL_ON = ("off", "none", "violation", "crit")
 RUNNERS = ("actions", "bot", "off")
+MODES = ("strict", "balanced", "quiet")       # mirrors lenscheck.review.diff.MODES
 ROLES = ("viewer", "engineer", "security", "lead", "admin")
 MAX_BYTES = 64 * 1024
 BRANCH_PREFIX = "lenscheck-policy/"
@@ -52,10 +54,12 @@ def _check_entry(where, entry, errors):
         errors.append(f"{where}: must be an object with runner and rules")
         return
     for k in entry:
-        if k not in ("runner", "rules"):
+        if k not in ("runner", "rules", "mode"):
             errors.append(f"{where}: unknown key '{k}'")
     if entry.get("runner") not in RUNNERS:
         errors.append(f"{where}: runner must be one of actions, bot, off")
+    if "mode" in entry and entry["mode"] not in MODES:
+        errors.append(f"{where}: mode must be one of strict, balanced, quiet")
     rules = entry.get("rules")
     if not isinstance(rules, list) or not rules:
         errors.append(f"{where}: rules must be a non-empty list")
@@ -243,11 +247,12 @@ def resolve(pol, slug, base):
             break
     if entry is None:
         entry = pol["default"]
+    mode = entry.get("mode") or pol["default"].get("mode")     # a repo without its own mode takes the default's
     for i, rule in enumerate(entry["rules"]):
         if fnmatch.fnmatchcase(base or "", rule["base"]):
-            return {"runner": entry["runner"], "fail_on": rule["fail_on"],
+            return {"runner": entry["runner"], "fail_on": rule["fail_on"], "mode": mode,
                     "rule": i, "pattern": rule["base"], "source": source}
-    return {"runner": entry["runner"], "fail_on": "off", "rule": None,
+    return {"runner": entry["runner"], "fail_on": "off", "mode": mode, "rule": None,
             "pattern": None, "source": source}
 
 
@@ -490,6 +495,7 @@ def main(argv=None):
         print("ok")
         return 0
 
+    mode = None
     try:
         pol, _ = load(args.policy)
     except Exception as e:
@@ -499,12 +505,12 @@ def main(argv=None):
     else:
         d = resolve(pol, args.repo, args.base)
         run = d["runner"] == args.runner and d["fail_on"] != "off"
-        fail_on = d["fail_on"]
+        fail_on, mode = d["fail_on"], d["mode"]
         reason = f"rule {d['rule'] + 1} ({d['pattern']}) for {args.repo}, {d['source']}"
         if d["runner"] != args.runner:
             reason += "; runner is " + d["runner"]
 
-    lines = [f"run={'true' if run else 'false'}", f"fail_on={fail_on}", f"reason={reason}"]
+    lines = [f"run={'true' if run else 'false'}", f"fail_on={fail_on}", f"mode={mode or ''}", f"reason={reason}"]
     for line in lines:
         print(line)
     if args.github_output:

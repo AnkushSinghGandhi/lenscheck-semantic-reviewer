@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Review modes: `strict`, `balanced` (default), `quiet`.** A mode changes how a finding is ranked when Lenscheck
+  could not see a login check (strict: 🔴, balanced and quiet: 🟠 "verify") and how much the PR comment shows
+  (strict: every item; quiet: only 🔴/🟠, with the "verify" ones folded and 🟡/🟢 left in the full report). A
+  confirmed 🔴 is 🔴 in every mode. Set it with `lenscheck review --mode`, `lenscheck map --mode`, the Action's
+  `mode` input, `LENSCHECK_MODE`, or per repo in the settings file and the dashboard's Settings page. The
+  dashboard's Audit, repo map and trend follow the repo's mode; switching to or from strict restarts the trend.
+
 ### Changed
 
 - **A URL's view is found where the urls file imports it from.** `views.translate` is that module's `translate`,
