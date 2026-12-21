@@ -13,6 +13,16 @@
 
 ### Changed
 
+- **A permission class that only checks an app key is not a login.** When `has_permission()` compares a header,
+  query or cookie with a key and never looks at the user (a shared `X-API-KEY`), an endpoint guarded only by it is
+  shown as "verify": 🟠 when it writes or reads personal data (🔴 in strict mode). A key ships with a web or mobile
+  client, so anyone who has the client can call it. Together with a login class (`IsAuthenticated`) it stays a login.
+- **Personal-data columns read with `.values()`, `.values_list()` or `.only()` count as personal data**
+  (`values_list('user_email')`).
+- **An endpoint that returns a one-time code (`otp`) in its response is 🔴**, whatever its login: whoever asks for
+  the code can pass the check. Sending the code by SMS or mail is not flagged.
+- **An open endpoint that starts a background task which writes the database is 🔴**, like one that writes
+  itself. The task's writes are not added to the endpoint's own facts.
 - **A URL's view is found where the urls file imports it from.** `views.translate` is that module's `translate`,
   not a Celery task with the same name; a view imported from a library (`admin.site.urls`, allauth's views) is shown
   as a library's view instead of a same-named function of your repo. Class views pick the class nearest the urls

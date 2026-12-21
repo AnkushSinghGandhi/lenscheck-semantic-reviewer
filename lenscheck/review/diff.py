@@ -21,7 +21,7 @@ import shutil
 import urllib.request
 
 from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
-from lenscheck.engine.analyzer import allows_anyone   # noqa: E402
+from lenscheck.engine.analyzer import allows_anyone, enqueued_task, SECRET_KEYS   # noqa: E402
 from lenscheck.engine.analyzer import RepoIndex        # noqa: E402
 from lenscheck.gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
@@ -327,6 +327,12 @@ def _auth_unread(ep):
     return ep.e2_auth.status == "?" and (ep.e2_auth.note or "").startswith(_UNREAD_AUTH)
 
 
+def _secret_out(facts):
+    """The one-time code a set of PII facts returns to the caller (`otp → response`), else None."""
+    return next((f.split(" → ")[0] for f in sorted(facts) if f.endswith(" → response") and f.split(" → ")[0] in SECRET_KEYS),
+                None)
+
+
 def endpoint_risk(ep, mode="balanced"):
     """Inherent risk of one endpoint, from its facts — the single source of truth shared by the PR
     diff (rating a *new* endpoint) and the whole-repo map (rating *every* endpoint). Returns
@@ -337,6 +343,7 @@ def endpoint_risk(ep, mode="balanced"):
     resolved = ep.e1_route_handler.status == "✓"
     pii = bool(ep.e6_pii.items) and ep.e6_pii.status in {"✓", "⚠", "?"}
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
+    via_task = (getattr(ep, "task_writes", None) or [""])[0].rpartition(" via ")[2]    # "task process_csv_chunk"
     ext = bool(items(ep, "e4_external"))
     money = any(k in route for k in ("payment", "order", "recharge", "invoice", "coupon"))
     # a login no one found may still sit where Lenscheck can't see (URL wrapper, middleware, custom decorator):
@@ -345,24 +352,32 @@ def endpoint_risk(ep, mode="balanced"):
     open_ = is_open(ep) and not unread
     if not resolved:
         return MED, "new endpoint — handler not resolved in repo (library/external view)"
+    secret = _secret_out(items(ep, "e6_pii"))
+    if secret:                                       # whoever asks gets the code: a login does not help
+        return CRIT, f"new endpoint returns the one-time code ({secret}) in its response: whoever asks for it can pass the check"
     if pii and open_:
         return CRIT, "new endpoint exposes a PII path with open/unspecified auth"
     if open_ and writes:
         return CRIT, "new *unauthenticated* endpoint performs DB writes"
+    if open_ and via_task:
+        return CRIT, f"new *unauthenticated* endpoint starts a background {via_task} that writes the DB"
     if pii and ep.e6_pii.status == "✓":              # ✓ = a field traced to an outside call / log / queue
         return CRIT, "new endpoint sends PII off-platform (outside call / log / queue)"
-    if unread and (pii or writes):
+    if unread and (pii or writes or via_task):
         why = "its login default could not be read" if _auth_unread(ep) else \
+            "its only check is an app key, which the client carries" if (ep.e2_auth.note or "").startswith(
+                "only an app key") else \
             "no login check was found, but one may sit in a URL wrapper, middleware or custom decorator"
         return (CRIT if mode == "strict" else HIGH), \
-            "new endpoint " + ("reads PII" if pii else "performs DB writes") + f" and {why}: verify it needs a login"
+            "new endpoint " + ("reads PII" if pii else "performs DB writes" if writes else f"starts a {via_task} that "
+                               "writes the DB") + f" and {why}: verify it needs a login"
     if money:
         return HIGH, "new endpoint on a money/payment path"
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
         return HIGH, "new endpoint is open to the public: no login needed"
     if pii:
         return MED, "new endpoint reads PII, but no flow off-platform was traced"
-    if ext or writes:
+    if ext or writes or via_task:
         return MED, "new endpoint with a DB write / external call"
     return LOW, "new read-only endpoint"
 
@@ -391,10 +406,10 @@ def task_triggers(eps):
     out = {}
     for ep in eps:
         for it in (ep.e5_async.items or []) if ep.e5_async else []:
-            if not it.startswith("celery.") or " -> " not in it:
+            t = enqueued_task(it)
+            if not t:
                 continue
-            t = it.split(" -> ", 1)[1].rsplit(" @ ", 1)[0].replace(" (via call)", "").strip().strip("'\"")
-            routes = out.setdefault(t.split(".")[-1], [])
+            routes = out.setdefault(t, [])
             if ep.route not in routes:
                 routes.append(ep.route)
     return out
@@ -454,7 +469,7 @@ def diff(base_eps, head_eps, mode="balanced"):
             locs += locs_for(h, edge, new)
             if label == "pii":
                 # red only when a field is traced to an outside call / log / queue, not just read nearby
-                leaks = any("→" in t and not t.endswith("→ response") for t in new)
+                leaks = any("→" in t and not t.endswith("→ response") for t in new) or _secret_out(new)
                 sub.append((CRIT if leaks else MED, f"new PII signal: {', '.join(sorted(new))}"))
             elif label == "external":
                 money = any(k in route for k in ("payment", "order", "recharge"))
@@ -472,8 +487,13 @@ def diff(base_eps, head_eps, mode="balanced"):
                 invalidates = any(t.startswith("write") for t in new)
                 sub.append((LOW, f"new cache {'invalidation/write' if invalidates else 'read'}: "
                                  f"{', '.join(sorted(new))}"))
-            else:
-                sub.append((MED, f"new async dispatch: {', '.join(sorted(new))}"))
+            else:                                       # a task that writes: ranked like the write itself
+                writes_t = {enqueued_task(t) for t in new} & {w.rpartition(" ")[2] for w in getattr(h, "task_writes", None) or []}
+                sev_a = MED
+                if writes_t and is_open(h):
+                    verify = verify or h.e2_auth.status == "?"
+                    sev_a = HIGH if h.e2_auth.status == "?" and mode != "strict" else CRIT
+                sub.append((sev_a, f"new async dispatch: {', '.join(sorted(new))}"))
         for edge, label in EDGES:                    # what is no longer seen: shown, never red, never a "check"
             gone = items(b, edge) - items(h, edge)
             if label == "db":
