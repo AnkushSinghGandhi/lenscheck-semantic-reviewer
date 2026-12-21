@@ -22,6 +22,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 from lenscheck.engine import analyze_repo                              # noqa: E402
+from lenscheck.engine.analyzer import allows_anyone                    # noqa: E402
 from lenscheck.gitutil import export, sh, ensure_local, git_toplevel     # noqa: E402
 
 
@@ -43,7 +44,7 @@ def ext_dests(ep):
 
 
 def _open_item(x):
-    return "AllowAny" in x or x.startswith("permission_classes=[]") or x == "@login_not_required"
+    return allows_anyone(x)
 
 
 def authed(ep):
@@ -55,7 +56,7 @@ def auth_label(ep):
     e = ep.e2_auth
     if e.status == "?":
         return "auth unspecified"
-    if any("AllowAny" in x for x in e.items):
+    if any("AllowAny" in x and allows_anyone(x) for x in e.items):
         return "open (AllowAny)"
     if any(x.startswith("permission_classes=[]") for x in e.items):
         return "open (no permission classes)"

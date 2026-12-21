@@ -2548,6 +2548,21 @@ def _fold_str(node, str_vars: dict) -> Optional[str]:
     return None
 
 
+def allows_anyone(item):
+    """Does this auth item let anyone in? DRF ANDs a permission list: `[IsAuthenticated, AllowAnyOrReadScope]` still
+    needs a login, so a list is open only when every class in it is an AllowAny (or it is empty)."""
+    if item == "@login_not_required":
+        return True
+    key, _, rest = item.partition("=")
+    if key in ("permission_classes", "DEFAULT_PERMISSION_CLASSES") and rest.startswith("[") and "]" in rest:
+        try:                                                    # "[...] (inherited from Base)": the list only
+            classes = ast.literal_eval(rest[:rest.index("]") + 1])
+        except (ValueError, SyntaxError):
+            return "AllowAny" in rest
+        return all("AllowAny" in c for c in classes)            # [] is open too
+    return "AllowAny" in item and not rest
+
+
 def _perm_list_of(node):
     """`[Perm1, Perm2]` / `(Perm1,)` → ['Perm1', 'Perm2']; None if not a list/tuple of names."""
     if isinstance(node, (ast.List, ast.Tuple)):
@@ -3263,7 +3278,7 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     if auth is not None:
         unresolved = any("unresolved" in a for a in auth)
         open_empty = any(a.startswith("permission_classes=[]") for a in auth)   # no perms → open
-        allow_all = any("AllowAny" in a for a in auth) or open_empty
+        allow_all = any(allows_anyone(a) for a in auth)
         if unresolved:
             ep.e2_auth = Edge(UNKNOWN, auth, note="permission_classes set to an unresolved constant — verify")
         else:
@@ -3279,7 +3294,7 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
     elif index.default_permissions is not None:
         dp = index.default_permissions
         ep.e2_auth = Edge(VERIFIED, [f"DEFAULT_PERMISSION_CLASSES={dp}"],
-                          note="DRF settings default" + (" — open" if any("AllowAny" in x for x in dp) else ""))
+                          note="DRF settings default" + (" — open" if allows_anyone(f"DEFAULT_PERMISSION_CLASSES={dp}") else ""))
     elif index.drf_present:
         # DRF with no DEFAULT_PERMISSION_CLASSES → framework default is AllowAny (open)
         ep.e2_auth = Edge(VERIFIED, ["AllowAny"],

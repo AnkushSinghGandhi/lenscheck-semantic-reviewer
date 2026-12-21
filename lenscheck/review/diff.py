@@ -21,6 +21,7 @@ import shutil
 import urllib.request
 
 from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
+from lenscheck.engine.analyzer import allows_anyone   # noqa: E402
 from lenscheck.engine.analyzer import RepoIndex        # noqa: E402
 from lenscheck.gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
@@ -200,7 +201,7 @@ def dependency_findings(repo, base, head):
 
 
 def _open_item(x):
-    return "AllowAny" in x or x.startswith("permission_classes=[]") or x == "@login_not_required"
+    return allows_anyone(x)
 
 
 _NOUN = {"task": "celery task", "command": "management command", "signal": "signal receiver"}
@@ -216,7 +217,7 @@ def auth_str(ep):
     e = ep.e2_auth
     if e.status == "?":
         return "unspecified"
-    if any("AllowAny" in x for x in e.items):
+    if any("AllowAny" in x and allows_anyone(x) for x in e.items):
         return "open (AllowAny)"
     if any(x.startswith("permission_classes=[]") for x in e.items):
         return "open (no permission classes)"

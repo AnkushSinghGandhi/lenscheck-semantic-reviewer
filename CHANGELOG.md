@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **A DRF permission list is open only when every class in it allows anyone.** DRF requires all of them, so
+  `[IsAuthenticated, AllowAnyOrReadScope]` needs a login; it was shown as open (and its new writes as 🔴).
 - **The image and the GitHub Action install the release .deb** instead of building from source or PyPI. The image is
   `debian:stable-slim` plus the `.deb` the same workflow built; the Action downloads the `.deb` of the release you
   pinned (`@v5`, `@v5.1.1`) and falls back to installing its own checkout for a branch or SHA, a runner without apt, or

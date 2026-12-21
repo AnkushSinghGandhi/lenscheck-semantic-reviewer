@@ -402,3 +402,28 @@ def test_annotated_permission_classes_are_read(tmp_path):
     assert any("IsAdminUser" in x for x in auth["Admin"].items), auth["Admin"]
     assert any("IsAuthenticated" in x for x in auth["Typed"].items), auth["Typed"]
     assert auth["Bare"].status == "?", auth["Bare"]            # declared, never set: nothing to read
+
+
+def test_drf_ands_a_permission_list(tmp_path):
+    # InvenTree: `[IsAuthenticated, AllowAnyOrReadScope]` needs a login (DRF requires every class), not "open"
+    from lenscheck.review.diff import auth_str, is_open
+    eps = _repo(tmp_path, {
+        "app/views.py": "from rest_framework.views import APIView\n"
+                        "from rest_framework.permissions import AllowAny, IsAuthenticated\n"
+                        "class AllowAnyOrReadScope(AllowAny):\n    pass\n"
+                        "class Both(APIView):\n    permission_classes = [IsAuthenticated, AllowAnyOrReadScope]\n"
+                        "    def get(self, request):\n        return None\n"
+                        "class Anyone(APIView):\n    permission_classes = [AllowAny]\n"
+                        "    def get(self, request):\n        return None\n"
+                        "class Nobody(APIView):\n    permission_classes = []\n"
+                        "    def get(self, request):\n        return None\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = [\n"
+                       "    path('both/', views.Both.as_view()), path('anyone/', views.Anyone.as_view()),\n"
+                       "    path('nobody/', views.Nobody.as_view())]\n"})
+    by = {h: e for (r, h), e in eps.items()}
+    assert not is_open(by["Both"]) and by["Both"].e2_auth.note == "", (by["Both"].e2_auth, auth_str(by["Both"]))
+    assert is_open(by["Anyone"]) and auth_str(by["Anyone"]) == "open (AllowAny)"
+    assert is_open(by["Nobody"]) and by["Nobody"].e2_auth.note == "open — no permission classes"
+    from lenscheck.engine.analyzer import allows_anyone
+    assert allows_anyone("permission_classes=[] (inherited from JiraWebhookBase)")      # sentry's inherited lists
+    assert not allows_anyone("permission_classes=['IsAuthenticated', 'AllowAny'] (inherited from Base)")
