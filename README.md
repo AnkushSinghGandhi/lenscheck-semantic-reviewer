@@ -229,7 +229,9 @@ Say it in `.lenscheck/config.json`:
 - `money_words`: route words that mean money in your app, ranked 🟠 like `payment` or `order`; the finding names the
   word. Both lists only add findings, never remove one.
 
-A PR is always reviewed with its base branch's config, so a PR cannot change the rules it is checked by; a PR that
+The dashboard's Settings page shows each repo's config, and on a team server a lead can propose a change there as a
+pull request ([DASHBOARD.md](DASHBOARD.md#changing-it-from-the-dashboard)). A PR is always reviewed with its base
+branch's config, so a PR cannot change the rules it is checked by; a PR that
 changes the file is called out in the comment. An invalid file is ignored with a warning. `auth` covers Django/DRF
 permission classes and view decorators, Flask decorators (and Flask-RESTful `decorators = [...]`) and FastAPI
 dependencies, on the route, a parameter or a router.

@@ -44,6 +44,7 @@ The page and its tools are the same everywhere; what differs is where the repos 
 | An empty branch means | your working tree, uncommitted changes included | the default branch |
 | The data pages (Overview, PR feed…) | shown once `lenscheck dashboard refresh` has written data; re-run it to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file the server was started with | opens a pull request on the repo's `.lenscheck/invariants.json` |
+| Settings → **Repo config** | shows the repo's `.lenscheck/config.json`; you edit the file and commit it | shows it, and a lead or admin proposes a change as a pull request |
 | **Explain with Claude** on a trace | yes | no |
 
 Both listen on `127.0.0.1` unless you pass `--host`; a server reachable from the network needs
@@ -71,7 +72,7 @@ The sidebar is grouped by the two questions people ask: **Change: is it safe?** 
 | Repo map | every endpoint of any repo and branch with its graph and source. **Map →** on a row opens it | `map`, saved per commit |
 | Cross-repo | the tables several repos share, and the API calls and tasks between them | `crossrepo`, saved per commit |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
-| Settings | how each repo is reviewed (Actions / server bot / both), gate, access, GitHub, health | repo workflows, `bot-reviews.json`, serve |
+| Settings | how each repo is reviewed (Actions / server bot / both), gate, its repo config, access, GitHub, health | repo workflows, `bot-reviews.json`, `.lenscheck/config.json`, serve |
 
 With two or more repos, pick one in the top bar (or **Open →** on its card) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
 
@@ -202,6 +203,14 @@ Settings has these editors, all reading and writing the policy file through `GET
   (409 → reload). A rules file that can't be read can only be replaced by an admin.
 - Saves need `Content-Type: application/json` and an `X-Lenscheck: 1` header, so a cross-site form can't
   post one. Each save prints an audit line (`"audit": "policy_proposed"`) with who and what.
+
+**Repo config.** The Repositories table says what each repo's `.lenscheck/config.json` holds (its own auth
+checks, personal-data fields and money words, see the [README](README.md#tell-it-what-your-code-means)), or that
+Lenscheck ignores it and why. The **Repo config** card below it shows the file. On `lenscheck dashboard serve` a lead
+or admin edits it there and **Propose as a pull request** (`POST /api/repo-config`, needs
+`LENSCHECK_REPO_WRITE_TOKEN`): the server checks it the way the engine reads it, and a config the engine would ignore
+is never proposed. Reviews read the config of the PR's base branch, so a change applies once merged. Each proposal
+prints an audit line (`"audit": "repo_config_proposed"`).
 
 ## Impact report, audit, map and cross-repo from the dashboard
 
@@ -366,7 +375,7 @@ The settings for `serve`:
 | `LENSCHECK_JOB_WORKERS` | analyses that may run at once (default 2) |
 | `LENSCHECK_JOB_TIMEOUT` | seconds before one analysis is killed (default 900) |
 | `LENSCHECK_GIT_TIMEOUT` | seconds before a clone or fetch is killed (default 900) |
-| `LENSCHECK_REPO_WRITE_TOKEN` | token that can open pull requests in the analyzed repos (contents + pull requests), for **Confirm →** on a discovered rule |
+| `LENSCHECK_REPO_WRITE_TOKEN` | token that can open pull requests in the analyzed repos (contents + pull requests), for **Confirm →** on a discovered rule and Settings → **Repo config** |
 | `LENSCHECK_DASHBOARD_URL` | the dashboard's address: the server bot's PR comment links **Full report** to that PR's Impact report |
 | `LENSCHECK_RESULTS_DAYS` | worker: days a saved result is kept (default 30) |
 | `LENSCHECK_CLONE_DAYS` | worker: days an on-demand clone may sit unused before it is removed (default 30) |

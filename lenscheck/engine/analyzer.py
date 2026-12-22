@@ -154,21 +154,28 @@ def load_config(root):
     try:
         with open(path, encoding="utf-8") as f:
             cfg = json.load(f)
-        if not isinstance(cfg, dict):
-            raise ValueError("it must be a JSON object")
-        auth = cfg.get("auth", {})
-        if not isinstance(auth, dict) or any(not isinstance(k, str) or v not in AUTH_KINDS for k, v in auth.items()):
-            raise ValueError('"auth" must map a class or decorator name to "login" or "app-key"')
-        for key in CONFIG_LISTS:
-            names = cfg.get(key, [])
-            if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
-                raise ValueError(f'"{key}" must be a list of names')
+        out = check_config(cfg)
         unknown = sorted(set(cfg) - {"auth", *CONFIG_LISTS})
         if unknown:
             print(f"warning: {CONFIG_PATH}: ignoring unknown keys {unknown}", file=sys.stderr)
     except (OSError, ValueError) as e:
         print(f"warning: {CONFIG_PATH} ignored: {e}", file=sys.stderr)
         return {}
+    return out
+
+
+def check_config(cfg):
+    """A parsed config as the engine reads it, or ValueError saying what is wrong (shared with the dashboard, which
+    proposes a config only when this accepts it). Unknown keys are left to the caller."""
+    if not isinstance(cfg, dict):
+        raise ValueError("it must be a JSON object")
+    auth = cfg.get("auth", {})
+    if not isinstance(auth, dict) or any(not isinstance(k, str) or v not in AUTH_KINDS for k, v in auth.items()):
+        raise ValueError('"auth" must map a class or decorator name to "login" or "app-key"')
+    for key in CONFIG_LISTS:
+        names = cfg.get(key, [])
+        if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
+            raise ValueError(f'"{key}" must be a list of names')
     return {"auth": dict(auth), "pii_fields": [n.strip() for n in cfg.get("pii_fields", [])],
             "money_words": [n.strip().lower() for n in cfg.get("money_words", [])]}
 

@@ -59,6 +59,7 @@
   select:hover,.inp:hover{border-color:var(--line2)}
   select:focus,.inp:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
   .inp{min-width:0}
+  textarea.inp{height:auto;width:100%;padding:8px 10px;resize:vertical;line-height:1.5}
   .ip-pick > .inp[list="auRepos"],.filters > .inp[list="auRepos"]{width:280px}   /* a local path is long: show it whole */
   .inp::placeholder{color:var(--faint)}
   input[type=checkbox],input[type=radio]{accent-color:var(--acc)}
@@ -677,6 +678,12 @@
         <div class="prow"><input class="inp" id="setRepoQ" type="search" placeholder="Search repos" aria-label="Search repositories"></div>
         <div class="tw"><table class="t" id="setRepos"></table></div>
         <p class="note" id="setRepoNoMatch" hidden>No matches.</p>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="ch"><div><h2>Repo config</h2><p class="sub">What a repo's <code>.lenscheck/config.json</code> tells Lenscheck: its own auth checks, personal-data fields and money words. A <code>login</code> entry can lower a finding; the PR comment always says so.</p></div></div>
+        <div class="prow"><select id="cfgRepo" aria-label="Repository"></select></div>
+        <div id="cfgBody"></div>
+        <div id="cfgMsg" role="status" aria-live="polite"></div>
       </div>
       <div class="card" style="margin-bottom:14px">
         <div class="ch"><div><h2>Branch rules</h2><p class="sub" id="polSub"></p></div></div>
@@ -2197,7 +2204,7 @@ function renderSetRepos(){
   const t=$("#setRepos"),nm=$("#setRepoNoMatch");
   if(!t)return;
   t.textContent="";
-  t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Commit","Status"]
+  t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Config","Commit","Status"]
     .map(h=>el("th",{scope:"col"},h)))));
   const tb=el("tbody");
   const list=repos.filter(r=>matchQ(q,r.name));
@@ -2219,6 +2226,8 @@ function renderSetRepos(){
     const inv=r.error?el("span",{class:"rmeta"},"—")
       :r.invariants?String(r.invariants.confirmed)+" confirmed"
       :"none — run lenscheck invariants";
+    const conf=r.error?el("span",{class:"rmeta"},"—"):r.config&&r.config.error
+      ?el("span",{class:"bad"},"invalid — ignored"):cfgSummary(r.config);
     const status=r.error?el("span",{class:"bad"},String(r.error))
       :r.sync&&r.sync.error?el("span",{class:"bad"},"stale — "+String(r.sync.error))
       :r.sync?el("span",null,"synced "+ago(r.sync.synced_at)+" · "+shortSha(r.sync.commit))
@@ -2229,12 +2238,57 @@ function renderSetRepos(){
       el("td",null,runner),
       el("td",null,gate),
       el("td",null,inv),
+      el("td",null,conf),
       el("td",null,el("code",null,shortSha(r.commit))),
       el("td",null,status)));
   });
-  if(!list.length&&!q)tb.append(el("tr",null,el("td",{colspan:"6",class:"note"},"No repositories.")));
+  if(!list.length&&!q)tb.append(el("tr",null,el("td",{colspan:"7",class:"note"},"No repositories.")));
   t.append(tb);
   if(nm)nm.hidden=!(q&&!list.length);
+}
+
+/* Settings → Repo config: a repo's .lenscheck/config.json, and on a hosted server a PR to change it */
+let CFGEDIT=null;         // {ok, note} from api/config: may this viewer propose a config here
+function cfgSummary(c){
+  if(!c)return "none";
+  const x=c.config,n=Object.keys(x.auth||{}).length,p=(x.pii_fields||[]).length,m=(x.money_words||[]).length;
+  return [n&&n+" auth",p&&p+" PII field"+(p>1?"s":""),m&&m+" money word"+(m>1?"s":"")].filter(Boolean).join(" · ")||"empty";
+}
+function renderRepoConfig(){
+  const R=RAW||D,sel=$("#cfgRepo"),body=$("#cfgBody");
+  if(!R||!sel||!body)return;
+  const repos=(R.repos||[]).filter(r=>!r.error),cur=sel.value;
+  sel.textContent="";
+  repos.forEach(r=>sel.append(el("option",{value:r.name},r.name)));
+  if(repos.some(r=>r.name===cur))sel.value=cur;
+  body.textContent="";
+  const r=repos.find(x=>x.name===sel.value);
+  if(!r){body.append(el("p",{class:"note"},"No repositories."));return}
+  const c=r.config;
+  if(c&&c.error)body.append(el("div",{class:"callout"},"Lenscheck ignores this file: "+c.error));
+  else if(!c)body.append(el("p",{class:"note"},"No config: Lenscheck reads the code alone."));
+  const ta=el("textarea",{class:"inp mono",spellcheck:"false","aria-label":"Config of "+r.name});
+  ta.value=c&&c.error?String(c.text||""):JSON.stringify(c&&c.config||{auth:{},pii_fields:[],money_words:[]},null,2);
+  ta.rows=Math.min(18,ta.value.split("\n").length+1);
+  const slug=MODE==="local"?r.path:r.slug,can=!!(CFGEDIT&&CFGEDIT.ok&&slug);
+  ta.readOnly=!can;
+  body.append(ta);
+  if(can)body.append(el("div",{class:"prow"},el("button",{class:"btn",type:"button",
+    onclick:ev=>saveRepoConfig(slug,ta,ev.currentTarget)},"Propose as a pull request")));
+  else body.append(el("p",{class:"note"},(CFGEDIT&&CFGEDIT.note)||"Edit .lenscheck/config.json in the repo, commit it, then refresh."));
+}
+function saveRepoConfig(repo,ta,btn){
+  const msg=$("#cfgMsg");
+  msg.textContent="";
+  let config;
+  try{config=JSON.parse(ta.value)}catch(e){msg.textContent="Not valid JSON: "+e.message;return}
+  btn.disabled=true;msg.textContent="Opening a pull request…";
+  LCJobs.request("api/repo-config",{method:"POST",headers:{"Content-Type":"application/json","X-Lenscheck":"1"},
+    body:JSON.stringify({repo,config})}).then(res=>{
+    btn.disabled=false;msg.textContent="";
+    msg.append("Pull request ",el("a",{href:res.url,target:"_blank",rel:"noopener"},"#"+res.pr),
+      " opened. Reviews read the config once it is merged.");
+  }).catch(e=>{btn.disabled=false;msg.textContent="Not proposed: "+e.message});
 }
 
 function renderSettings(){
@@ -2246,6 +2300,7 @@ function renderSettings(){
   const okCount=repos.filter(r=>!r.error).length;
 
   renderSetRepos();
+  renderRepoConfig();
 
   const polls=repos.map(r=>(r.ci&&r.ci.polled_at)||null).filter(Boolean).sort();
   const lastPoll=polls.length?polls[polls.length-1]:null;
@@ -2436,6 +2491,7 @@ $("#ovRefresh").addEventListener("click",()=>{
 function hostedNav(){
   fetch("api/config"+(TOKEN?"?token="+encodeURIComponent(TOKEN):"")).then(r=>r.json()).then(c=>{
     HOSTED=!!c.hosted;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";
+    CFGEDIT=c.repo_config||null;renderRepoConfig();
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
     if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
@@ -2472,6 +2528,7 @@ $("#tableQ").addEventListener("input",()=>renderShared());
 $("#piiQ").addEventListener("input",()=>renderPII());
 $("#invQ").addEventListener("input",()=>renderInv());
 $("#setRepoQ").addEventListener("input",()=>renderSetRepos());
+$("#cfgRepo").addEventListener("change",()=>{$("#cfgMsg").textContent="";renderRepoConfig()});
 $("#accQ").addEventListener("input",()=>renderAccepted());
 $("#monQ").addEventListener("input",()=>renderPolicy());
 
