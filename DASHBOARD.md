@@ -45,6 +45,7 @@ The page and its tools are the same everywhere; what differs is where the repos 
 | The data pages (Overview, PR feed…) | shown once `lenscheck dashboard refresh` has written data; re-run it to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file the server was started with | opens a pull request on the repo's `.lenscheck/invariants.json` |
 | Settings → **Repo config** | shows the repo's `.lenscheck/config.json`; you edit the file and commit it | shows it, and a lead or admin proposes a change as a pull request |
+| **Tracked** findings | your list, in `~/.cache/lenscheck/tracked.json`; **Recheck** reads the working tree | the team's list, in `<out>/tracked.json`; **Recheck** fetches the newest commits |
 | **Explain with Claude** on a trace | yes | no |
 
 Both listen on `127.0.0.1` unless you pass `--host`; a server reachable from the network needs
@@ -69,6 +70,7 @@ The sidebar is grouped by the two questions people ask: **Change: is it safe?** 
 | Invariants | each confirmed rule × repo: held, or how many endpoints break it; also the rules a repo already follows, with **Blame** and **Confirm →** | `.lenscheck/invariants.json`, `invariants --discover` |
 | Flow catalog | every route, task, command and signal; **Trace →** traces it in place | `flow --catalog`, `flow` |
 | Audit | what is risky on a branch now: every endpoint and team-rule break of any repo and branch, NEW against a base branch, shared tables, a trend line | `map` + team rules, saved per commit |
+| Tracked | the findings someone is working on: open, resolved, verified, and **Recheck** to confirm a fix | the Audit, re-run on the newest code |
 | Repo map | every endpoint of any repo and branch with its graph and source. **Map →** on a row opens it | `map`, saved per commit |
 | Cross-repo | the tables several repos share, and the API calls and tasks between them | `crossrepo`, saved per commit |
 | Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
@@ -239,6 +241,17 @@ URL. These sections are shown to engineer, security, lead and admin:
     or writes says **shared with &lt;repo&gt; (reads/writes)**.
   - Each branch keeps a point per commit (up to 90), drawn as a trend line next to it. **Export CSV** saves the
     rows on screen.
+- **Tracked** (is it really fixed?): **Track** on an Audit row follows that finding. A person can **Mark resolved**
+  (with a note: the PR or commit) or **Reopen**; only **Recheck** verifies. It runs the audit again on the newest
+  code (hosted: the branch's newest commit; local: the working tree, uncommitted changes included) and checks the
+  same finding (an endpoint by route and handler, a team-rule break by rule and route):
+  - **verified** when it is gone or now below 🟠 (a tracked 🟡 needs 🟢): "Fixed at abc1234: now 🟡 …", or "Gone:
+    the endpoint is not there any more" (removed, or renamed: check the new route);
+  - **still there** otherwise, and a resolved finding goes back to open. 🔴 → 🟠 is better, not fixed.
+
+  The list lives on the server (`GET` / `POST /api/tracked`, the engineer role like the Audit, the
+  `X-Lenscheck: 1` header on writes, an audit line per change), so on a team server everyone sees the same one.
+  A recheck shares the Refresh limit: once a minute per person per branch.
 - **Repo map**: every endpoint of a repo and branch, grouped by app, with filters, search and posture chips. Open one
   for its graph, its enqueued tasks and **where to look**: a fact (or a node of the graph) opens its source at the
   exact commit that was analyzed. **⚖ Invariant seed** downloads a starter team-rules file.

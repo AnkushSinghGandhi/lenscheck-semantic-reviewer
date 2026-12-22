@@ -804,6 +804,23 @@ def row_key(r):
     return r["route"], r["sev"], r.get("rule") or ""
 
 
+def recheck_verdict(item, rows):
+    """Is a tracked finding still in a fresh audit's rows? {"verdict": "still" | "fixed" | "gone", "sev", "why"}.
+    Fixed means below 🟠 (a tracked 🟡 needs 🟢): 🔴 → 🟠 is better but still 🟠, never hidden (D25). An endpoint is
+    matched by route + handler, else by route alone; a rule break by rule + route. A missing break is fixed; a
+    missing endpoint is "gone" (removed, or renamed: the page says to check)."""
+    if item.get("kind") == "rule":
+        hit = next((r for r in rows if r.get("kind") == "rule" and r.get("rule") == item.get("rule")
+                    and r["route"] == item["route"]), None)
+    else:
+        eps = [r for r in rows if r.get("kind") == "endpoint" and r["route"] == item["route"]]
+        hit = next((r for r in eps if r.get("handler") == item.get("handler")), eps[0] if eps else None)
+    if hit is None:
+        return {"verdict": "fixed" if item.get("kind") == "rule" else "gone", "sev": None, "why": None}
+    bar = max(SEV_ORDER[item["sev"]], SEV_ORDER[HIGH])
+    return {"verdict": "fixed" if SEV_ORDER[hit["sev"]] > bar else "still", "sev": hit["sev"], "why": hit.get("why")}
+
+
 def mark_shared(rows, cross):
     """Mark each row whose endpoint writes a table another of these repos reads or writes (from a cross-repo
     result of the same repos). Repos are matched by name: the cross-repo graph names them by folder."""
