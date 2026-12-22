@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" preserveAspectRatio="none" viewBox="0 0 980 720" fill="none" stroke="#DC9763" stroke-width="0.95">
+  <style>
+    @media (prefers-reduced-motion:no-preference) {
+      .lines { stroke-dasharray: 100 101; animation: draw 1.55s cubic-bezier(.25,.65,.35,1) }
+      @keyframes draw { from { stroke-dashoffset: 100 } to { stroke-dashoffset: 0 } }
+    }
+  </style>
+  <defs>
+    <path id="wave" pathLength="100" d="M0 680 C122 674 109 325 351 387 S638 -60 1056 20"/>
+    <g id="w2"><use xlink:href="#wave"/><use xlink:href="#wave" transform="translate(5 2.5) skewY(0.22)"/></g>
+    <g id="w4"><use xlink:href="#w2"/><use xlink:href="#w2" transform="translate(10 5) skewY(0.44)"/></g>
+    <g id="w8"><use xlink:href="#w4"/><use xlink:href="#w4" transform="translate(20 10) skewY(0.88)"/></g>
+    <g id="w16"><use xlink:href="#w8"/><use xlink:href="#w8" transform="translate(40 20) skewY(1.76)"/></g>
+    <g id="w32"><use xlink:href="#w16"/><use xlink:href="#w16" transform="translate(80 40) skewY(3.52)"/></g>
+    <g id="w64"><use xlink:href="#w32"/><use xlink:href="#w32" transform="translate(160 80) skewY(7.04)"/></g>
+  </defs>
+  <use class="lines" xlink:href="#w64"/>
+</svg>

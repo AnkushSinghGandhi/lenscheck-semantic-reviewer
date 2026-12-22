@@ -3,149 +3,81 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tutorial — Lenscheck on your laptop or for your team</title>
-<meta name="description" content="One Lenscheck dashboard, two ways to run it: lenscheck serve on your laptop, reading your working copy as it is, or lenscheck dashboard serve for your team behind SSO. What differs, and both, step by step.">
+<title>Lenscheck tutorial — Local and team dashboards</title>
+<meta name="description" content="Set up a local dashboard for your working tree or host a shared dashboard with managed repositories and team sign-in.">
 <link rel="canonical" href="https://lenscheck.dev/tutorial.html">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF5A2B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='10.5' cy='10.5' r='7.5'/><path d='m21 21-5.2-5.2'/><path d='m7.5 10.8 2.2 2.2 4-4.5'/></svg>">
-<script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
-  :root{--bg:#DFE3E0;--panel:#EAEDEA;--panel2:#16191D;--line:#C6CCC7;--text:#13171A;--pre-ink:#D8DCE0;--code-ink:#B82F0D;
-        --muted:#444B50;--accent:#B82F0D;--lit:#FF5A2B;--crit:#C7311F;--low:#0F6B36;--cyan:#1D5FA8;--yellow:#8A6A00;
-        --sans:"Archivo",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
-  :root[data-theme="dark"]{--bg:#0D1013;--panel:#16191D;--panel2:#22272D;--pre-ink:#DADEE2;--pre-line:#3D454E;--pre-depth:inset 0 1px 0 rgba(255,255,255,.07),0 18px 36px -22px rgba(0,0,0,.9);--line:#2B3036;--text:#E3E7EA;--code-ink:#FF8A64;
-        --muted:#9AA1A9;--accent:#FF8A64;--crit:#FF6B5E;--low:#3FD47A;--cyan:#6CB4FF;--yellow:#E2B93B}
-  *{box-sizing:border-box;margin:0;padding:0}
-  html{scroll-behavior:smooth}
-  body{background:var(--bg);color:var(--text);font:16px/1.65 var(--sans);-webkit-font-smoothing:antialiased}
-  code,pre{font-family:var(--mono)}
-  a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-  .spectrum{height:3px;background:var(--lit)}
-  nav{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(140%) blur(10px);border-bottom:1px solid var(--line)}
-  nav .wrap{max-width:1160px;margin:0 auto;padding:0 clamp(20px,4.5vw,64px);display:flex;align-items:center;justify-content:space-between;height:60px;gap:18px}
-  nav .logo{font:800 15px/1 var(--sans);letter-spacing:.02em;text-transform:uppercase;display:flex;align-items:center;gap:10px;color:var(--text)}
-  nav .logo:hover{text-decoration:none}nav .logo .lc-mark{color:var(--accent)}nav .logo b{font-weight:800}
-  nav .logo .lc-dim{color:var(--muted);font-weight:500;text-transform:none;letter-spacing:0;font-size:14px}
-  nav .links{display:flex;align-items:center;gap:22px}
-  nav .links a{color:var(--muted);font:500 12.5px/1 var(--mono);letter-spacing:.02em;margin:0}
-  nav .links a:hover,nav .links a.active{color:var(--text);text-decoration:none}
-  nav .links a.active{box-shadow:0 2px 0 var(--accent)}
-  nav .lc-gh{display:inline-flex}
-  .lc-theme{background:var(--panel);border:1px solid var(--line);color:var(--muted);width:32px;height:32px;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
-  .lc-theme:hover{color:var(--text)}
-  nav .links a.btn{display:inline-flex;align-items:center;padding:9px 13px;border-radius:3px;font:600 12px/1 var(--mono);letter-spacing:.04em;border:1px solid #C43C13;color:#16191D;
-    background:linear-gradient(180deg,#FF6B3F,#FF5A2B 55%,#EE4B1D);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 0 #A8320F,0 8px 18px -10px rgba(19,23,26,.55)}
-  nav .links a.btn:hover{color:#16191D}
-  @media(max-width:900px){nav .links a:not(.btn):not(.lc-gh){display:none}}
-  @media(max-width:560px){nav .logo .lc-dim{display:none}}
-  @media(max-width:380px){.lc-theme{display:none}}
-  .layout{max-width:1180px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:230px 1fr;gap:40px}
-  aside{position:sticky;top:60px;align-self:start;height:calc(100vh - 60px);overflow:auto;padding:28px 0}
-  aside h4{color:var(--muted);text-transform:uppercase;font:600 11px/1 var(--mono);letter-spacing:.14em;margin:22px 0 10px}
-  aside a{display:block;color:var(--muted);font-size:14px;padding:4px 0}
-  aside a:hover{color:var(--text);text-decoration:none}
-  main{padding:34px 0 90px;min-width:0}
-  h1{font-size:44px;font-weight:900;letter-spacing:-.04em;line-height:1;margin-bottom:12px}
-  .sub{color:var(--muted);font-size:17px;margin-bottom:8px}
-  h2{font-size:28px;font-weight:900;margin:52px 0 8px;padding-top:16px;border-top:1px solid var(--line);letter-spacing:-.035em}
-  h2:first-of-type{border-top:none}
-  h3{font-size:18px;margin:26px 0 8px}
-  h4.cmd{font:600 15px/1.4 var(--mono);margin:24px 0 6px;color:var(--accent)}
-  p{color:var(--muted);margin:8px 0}
-  p b,li b,td b{color:var(--text)}
-  ul{margin:8px 0 8px 20px;color:var(--muted)}li{margin:4px 0}
-  code{background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:1.5px 6px;font-size:13px;color:var(--code-ink)}
-  pre{background:var(--panel2);border:1px solid var(--pre-line,#949C96);box-shadow:var(--pre-depth,inset 0 2px 12px rgba(0,0,0,.5),0 1px 0 rgba(255,255,255,.6));border-radius:3px;padding:15px 18px;overflow:auto;margin:12px 0;font-size:13px;line-height:1.6;color:var(--pre-ink)}
-  pre code{background:none;border:none;padding:0;color:inherit}
-  .muted{color:var(--muted)}
-  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
-  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{color:var(--muted);font:600 11px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.12em}
-  td:first-child{white-space:nowrap}
-  td code{font-size:12.5px}
-  .pill{display:inline-block;border:1px solid var(--line);border-radius:2px;padding:2px 9px;font-size:12px;color:var(--muted);margin-left:8px}
-  .note{background:rgba(255,90,43,.08);border:1px solid rgba(255,90,43,.35);border-radius:3px;padding:14px 16px;margin:16px 0;color:var(--text);font-size:14.5px}
-  .note b{color:var(--accent)}
-  .c-crit{color:var(--crit)}.c-low{color:var(--low)}
-  @media(max-width:820px){.layout{grid-template-columns:1fr}aside{display:none}table{display:block;overflow-x:auto}}
-  /* tutorial page: screenshots, side by side, and numbered steps */
-  .lede{font-size:17px;color:var(--muted);max-width:760px}
-  .shot{margin:18px 0 6px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:6px}
-  .shot img{display:block;width:100%;height:auto;border-radius:2px}
-  .shot figcaption{font:500 12px/1.5 var(--mono);color:var(--pre-ink);opacity:.8;margin:8px 2px 2px}
-  .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}
-  .pair .shot{margin:0}
-  ol.steps{list-style:none;margin:12px 0;padding:0;counter-reset:s}
-  ol.steps > li{counter-increment:s;position:relative;padding-left:42px;margin:22px 0;color:var(--muted)}
-  ol.steps > li::before{content:counter(s);position:absolute;left:0;top:1px;width:28px;height:28px;border-radius:50%;
-    background:var(--accent);color:#fff;font:700 13px/28px var(--mono);text-align:center}
-  ol.steps > li > b:first-child{color:var(--text)}
-  pre.diagram{font-size:12px;line-height:1.5}
-  @media(max-width:820px){.pair{grid-template-columns:1fr}}
-</style>
+<link rel="icon" type="image/svg+xml" href="images/lenscheck-mark.svg">
+<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script>try { if (localStorage.getItem('lc-theme') === 'dark') document.documentElement.dataset.theme = 'dark' } catch {}</script>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
 </head>
-<body>
-<div class="spectrum"></div>
-<nav><div class="wrap">
-  <a class="logo" href="index.html">
-    <svg class="lc-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg>
-    <b>lenscheck</b><span class="lc-dim">-semantic-reviewer</span>
-  </a>
-  <div class="links">
-    <a href="index.html#how">How it works</a>
-    <a href="features.html">Features</a>
-    <a href="contract.html">Contract</a>
-    <a href="compare.html">Compare</a>
-    <a href="tutorial.html" class="active">Tutorial</a>
-    <a href="docs.html">Docs</a>
-    <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-    </a>
-    <button class="lc-theme" type="button" aria-label="Toggle dark mode" title="Toggle theme" onclick="lcTheme()">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
-    </button>
-    <a class="btn primary sm" href="index.html#setup">Install</a>
+<body class="tutorial">
+<a class="skip" href="#main">Skip to content</a>
+<nav class="topbar" aria-label="Main">
+  <div class="wrap">
+    <a class="logo" href="index.html"><img src="images/lenscheck-mark.svg" alt="" width="30" height="30">Lenscheck</a>
+    <div class="links" id="navigation">
+      <a href="index.html#how">How it works</a>
+      <a href="features.html">Features</a>
+      <a href="compare.html">Compare</a>
+      <a href="contract.html">Contract</a>
+      <a href="tutorial.html" aria-current="page">Tutorial</a>
+      <a href="docs.html">Docs</a>
+    </div>
+    <div class="tools">
+      <button class="theme icon" type="button" aria-label="Dark mode" aria-pressed="false" title="Switch theme"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg></button>
+      <a class="github" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg><span>GitHub</span></a>
+      <a class="btn small" href="index.html#setup"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7m9 0h7"/></svg> Install</a>
+      <button type="button" class="menu icon" aria-expanded="false" aria-controls="navigation" aria-label="Menu"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 17h18"/></svg><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+    </div>
   </div>
-</div></nav>
+</nav>
 
-<div class="layout">
-<aside>
-  <h4>Tutorial</h4>
+<main class="wrap reader" id="main">
+<aside aria-label="On this page">
+  <button class="toc-toggle" type="button" aria-controls="toc" aria-expanded="false"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg> On this page <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+  <div id="toc" class="toc">
+  <div class="toc-title">Tutorial</div>
   <a href="#differ">What differs</a>
-  <h4>On your laptop</h4>
+  <div class="toc-title">On your laptop</div>
+  <a href="#laptop">Local setup</a>
   <a href="#l-start">1 · Start it</a>
   <a href="#l-branch">2 · Check your branch</a>
-  <a href="#l-flow">3 · Trace unsaved work</a>
+  <a href="#l-flow">3 · Trace local changes</a>
   <a href="#l-all">4 · All your repos</a>
   <a href="#l-rules">5 · Team rules</a>
   <a href="#l-share">6 · Show someone</a>
-  <h4>For the team</h4>
+  <div class="toc-title">For the team</div>
+  <a href="#team">Hosted setup</a>
   <a href="#t-settings">1 · Settings file</a>
   <a href="#t-start">2 · Worker and page</a>
   <a href="#t-sso">3 · Sign-in</a>
   <a href="#t-see">4 · What the team gets</a>
   <a href="#t-rules">5 · Settings and rules</a>
-  <h4>More</h4>
+  <div class="toc-title">More</div>
   <a href="#moving">Moving between them</a>
   <a href="docs.html#r-serve">lenscheck serve reference</a>
   <a href="docs.html#r-dashboard">lenscheck dashboard reference</a>
+  </div>
 </aside>
-<main>
-  <h1>Your laptop, or your team</h1>
-  <p class="lede">Lenscheck has one web UI, the dashboard. <b>lenscheck serve</b> starts it on your own machine and reads
-  your repos as they are on disk. <b>lenscheck dashboard serve</b> starts it on a server for your team and keeps its own
-  clones of your GitHub repos. The Impact report, Audit, Repo map, Flow, Cross-repo and the rules are the same code in
-  both; what differs is where the repos come from and who can open the page.</p>
-
-  <h2 id="differ">What differs</h2>
+<article>
+  <div class="eyebrow">Tutorial · Lenscheck 5.4.0</div>
+  <h1>Run the Lenscheck dashboard</h1>
+  <p class="lead">Choose a local dashboard for work in progress or a shared server for your team. Both use the same tools for impact reports, audits, repository maps, flows and team rules.</p>
+  <div class="jump"><a href="#laptop">Local setup · 6 steps</a><a href="#team">Team setup · 5 steps</a><a href="#differ">Compare modes</a></div>
+  <h2 id="differ">Local and hosted modes</h2>
+  <p>Run <code>lenscheck serve</code> to read your working copy. Use <code>lenscheck dashboard serve</code> with a worker for managed repositories behind team sign-in.</p>
+  <details class="ascii"><summary>Show a plain-text comparison</summary>
 <pre class="diagram"><code>              lenscheck serve  (your machine)              lenscheck dashboard serve  (team server)
  a repo is    a path:  /home/you/code/shop                 owner/name:  acme/shop
  git          never touches your working copy              fetches its own clone before an analysis
  empty branch your working tree, uncommitted code too      the default branch
  who          you, on 127.0.0.1                            your team, behind SSO, with five roles
               └────────────── same pages, same engine, results saved per commit ──────────────┘</code></pre>
+  </details>
   <table>
-    <tr><th></th><th>lenscheck serve</th><th>lenscheck dashboard serve</th></tr>
+    <tr><th>Setting</th><th>lenscheck serve</th><th>lenscheck dashboard serve</th></tr>
     <tr><td>A repo is</td><td>a path on this machine, or a git URL (cloned once into a cache)</td><td><code>owner/name</code>, cloned by the server</td></tr>
     <tr><td>Before an analysis</td><td>nothing: your working copy is never fetched, reset or checked out</td><td>its clone is fetched</td></tr>
     <tr><td>An empty branch means</td><td>your working tree, uncommitted changes included</td><td>the default branch</td></tr>
@@ -155,14 +87,13 @@
     <tr><td>Who can open it</td><td>this machine only, unless you add a token or an SSO proxy</td><td>your team through SSO; the data is trimmed per role on the server</td></tr>
     <tr><td>Saved results</td><td><code>~/.cache/lenscheck/results</code></td><td><code>&lt;dashboard dir&gt;/results</code></td></tr>
   </table>
-  <p>The same Impact report on both. Look at the repo field, the sidebar (only the tools until there is dashboard data)
-  and <b>Reach into</b>, the other repos the team server watches.</p>
+  <p>Compare the repository field and sidebar in these Impact reports. Select an image to enlarge it.</p>
   <div class="pair">
     <figure class="shot"><img src="images/readme/local-impact.png" alt="lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar" width="2880" height="2120" loading="lazy"><figcaption>lenscheck serve · a path, your branches, the tools</figcaption></figure>
     <figure class="shot"><img src="images/readme/review-ui.png" alt="lenscheck dashboard serve: the Impact report of acme/shop, every page in the sidebar" width="2880" height="2120" loading="lazy"><figcaption>lenscheck dashboard serve · owner/name, every page</figcaption></figure>
   </div>
 
-  <h2 id="laptop">On your laptop: <code>lenscheck serve</code></h2>
+  <h2 id="laptop">On your laptop</h2>
   <p>About five minutes and nothing to configure. Needs Python 3.9+, plus <code>git</code> and <code>tar</code>.</p>
   <ol class="steps">
     <li id="l-start"><b>Start it in your repo.</b> The page opens on the Impact report with this repo filled in.
@@ -178,7 +109,7 @@ lenscheck serve                 # opens http://127.0.0.1:8765/dashboard</code></
     from <code>.lenscheck/journeys</code> or <code>.flows</code>, and leave the branch empty: the trace reads your working
     tree, and says <i>dirty</i> when it has changes git doesn't have yet. Tick <b>Explain with Claude</b> for a
     plain-language overview (minutes the first time, cached after; <b>Refresh</b> asks again). <b>Repo map</b> and
-    <b>Audit</b> read the working tree the same way.
+    <b>Audit</b> read the working tree the same way. Choose <b>Track</b> on an Audit row. After editing the code, open <b>Tracked</b> and select <b>Recheck</b> to include your uncommitted fix.
     <figure class="shot"><img src="images/readme/local-flow.png" alt="lenscheck serve: a saved journey traced on the working tree, marked dirty, with Explain with Claude" width="2880" height="2000" loading="lazy"><figcaption>a journey from .flows, traced on the working tree</figcaption></figure></li>
     <li id="l-all"><b>See all your repos (optional).</b> Reload the page afterwards: the Overview, Repositories, Shared
     tables, PII inventory and Invariants appear next to the tools. Run <code>refresh</code> again to update the numbers;
@@ -195,7 +126,7 @@ lenscheck serve                 # opens http://127.0.0.1:8765/dashboard</code></
     <code>lenscheck serve --demo-dir demo</code> shows only the pre-baked examples.</li>
   </ol>
 
-  <h2 id="team">For the team: <code>lenscheck dashboard serve</code></h2>
+  <h2 id="team">On a team server</h2>
   <p>About an hour, on one small server. Two processes share one data folder: a <b>worker</b> that clones the repos,
   reviews PRs on repos without GitHub Actions and refreshes the data, and <b>serve</b>, the page.</p>
   <ol class="steps">
@@ -231,6 +162,7 @@ LENSCHECK_TRUST_PROXY=1 lenscheck dashboard serve      # 127.0.0.1:8765, behind 
     <code>.lenscheck/invariants.json</code> (<code>LENSCHECK_REPO_WRITE_TOKEN</code>, with contents and pull requests).
     <figure class="shot"><img src="images/readme/dashboard-settings.png" alt="lenscheck dashboard serve: Settings with each repo's workflow, branch rules, monitored repos and roles" width="2880" height="1880" loading="lazy"><figcaption>Settings: how each repo is reviewed, branch rules, roles</figcaption></figure></li>
   </ol>
+  <p>On the team server, <a href="docs.html#tracked">Tracked</a> is shared. Recheck uses the latest commit on the selected branch. In <b>Settings → Repo config</b>, a lead or admin can propose changes to <a href="docs.html#repo-config"><code>.lenscheck/config.json</code></a> through a pull request.</p>
   <p>Kubernetes, cron, scheduled Actions and every environment variable:
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md#running-it-for-a-team">the dashboard guide</a>.</p>
 
@@ -241,12 +173,31 @@ LENSCHECK_TRUST_PROXY=1 lenscheck dashboard serve      # 127.0.0.1:8765, behind 
     and <code>owner/name</code> on the team server (<code>acme/shop</code>).</li>
     <li><b>The files carry over.</b> The settings file, <code>.lenscheck/invariants.json</code> and the journeys in
     <code>.lenscheck/journeys</code> work the same in both.</li>
-    <li><b>One engine.</b> The PR comment, the CI gate and both dashboards give the same verdict for the same commits.</li>
+    <li><b>One engine.</b> The dashboards and PR comment share the review logic. Your team’s gate settings decide whether a review blocks a merge.</li>
   </ul>
 
-  <p style="margin-top:40px"><a href="index.html">← Back to home</a> &nbsp;·&nbsp; <a href="docs.html">Every command and flag</a> &nbsp;·&nbsp; <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Lenscheck on GitHub</a></p>
+</article>
 </main>
-</div>
-<script>function lcTheme(){var d=document.documentElement,dark=d.getAttribute('data-theme')==='dark';if(dark){d.removeAttribute('data-theme');try{localStorage.setItem('lc-theme','light')}catch(e){}}else{d.setAttribute('data-theme','dark');try{localStorage.setItem('lc-theme','dark')}catch(e){}}}</script>
+
+<footer><div class="wrap">
+  <div class="foot-main">
+    <div><a class="logo" href="index.html"><img src="images/lenscheck-mark.svg" alt="" width="30" height="30">Lenscheck</a>
+      <p>Open-source semantic review for Python backends.</p>
+      <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">GitHub <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> &nbsp; <a href="https://github.com/sponsors/AnkushSinghGandhi">Sponsor <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    </div>
+    <div><h3>Product</h3>
+      <a href="index.html#how">How it works</a><a href="features.html">Features</a><a href="compare.html">Compare</a><a href="contract.html">Contract</a>
+    </div>
+    <div><h3>Resources</h3>
+      <a href="docs.html">Documentation</a><a href="review.html">Reading a review</a><a href="tutorial.html">Tutorial</a><a href="tutorial.html#team">Dashboard guide</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md">Rules</a>
+    </div>
+    <div><h3>Project</h3>
+      <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases">Releases</a><a href="https://pypi.org/project/lenscheck-semantic-reviewer/">PyPI</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions">Discussions</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md">Contributing</a>
+    </div>
+  </div>
+  <div class="legal"><span>© 2026 <a href="https://warriorwhocodes.com">Ankush Singh Gandhi</a></span>
+    <a href="mailto:ankushsinghgandhi@gmail.com">Contact</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>
+  </div>
+</div></footer>
 </body>
 </html>
