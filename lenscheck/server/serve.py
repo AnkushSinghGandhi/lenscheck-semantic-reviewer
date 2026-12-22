@@ -43,12 +43,13 @@ from lenscheck.repo import map as map_repo           # noqa: E402
 from lenscheck.rules import policy as policy_mod                           # noqa: E402
 from lenscheck.server import access as access_mod                           # noqa: E402
 from lenscheck.server import jobs as jobs_mod                               # noqa: E402
+from lenscheck.server.dashboard import _write_json as dash_write            # noqa: E402
 from lenscheck.gitutil import is_url, git_toplevel, sh, current_branch   # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # lenscheck/, where web/ lives
 # the routes that run the engine (as saved jobs), all behind the engineer role
 JOB_API = {"/api/audit", "/api/map", "/api/review", "/api/crossrepo", "/api/repos", "/api/refs", "/api/prs",
-              "/api/source", "/api/invariants", "/api/blame"}
+              "/api/source", "/api/invariants", "/api/blame", "/api/tracked"}
 # the old tool pages are views of the dashboard now; their links keep working
 # (page → view, and which query keys carry over, renamed where the view names them differently)
 _REVIEW_KEYS = {"repo": "repo", "pr": "pr", "base": "base", "head": "head", "merge": "merge", "commit": "commit"}
@@ -58,8 +59,9 @@ OLD_PAGES = {"/": ("impact", _REVIEW_KEYS), "/app": ("impact", _REVIEW_KEYS),
              "/flow": ("flow", {"repo": "repo", "q": "q", "journey": "journey", "pick": "pick", "branch": "branch",
                                 "crossrepo": "others", "explain": "explain"})}
 # the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
-VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit")}
+VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit", "tracked")}
 RECENT = []      # local mode: repos this server analyzed lately, newest first (the dashboard's repo picker)
+TRACKED_LOCK = threading.Lock()     # one writer at a time for tracked.json
 
 
 def _snippet_from(text, rel, line, ctx):
@@ -107,6 +109,26 @@ def _confirmed_in(path):
         return []
     return [c["id"] for c in rules if isinstance(c, dict) and c.get("confirmed") and c.get("id")] \
         if isinstance(rules, list) else []
+
+
+def _tracked_path(cfg):
+    """tracked.json beside the saved results, not inside them (prune() deletes old results): hosted <out>/, local
+    ~/.cache/lenscheck/. On a team server it is the team's list; locally it is yours."""
+    return os.path.join(os.path.dirname(cfg["jobs"].store.root), "tracked.json")
+
+
+def _read_tracked(path):
+    """{"items": [...]}; none yet is an empty list. A damaged file raises ValueError, so nothing overwrites it."""
+    if not os.path.exists(path):
+        return {"items": []}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"{path} is unreadable ({e}): fix or move it") from None
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ValueError(f"{path} is not a tracked-findings file: fix or move it")
+    return data
 
 
 def _load_demos(demo_dir):
@@ -302,6 +324,8 @@ def make_handler(cfg):
                 if specs is None:
                     return True
                 self._json(200, view(specs[0]))
+            elif path == "/api/tracked":
+                self._tracked_get()
             elif path.startswith("/api/jobs/"):
                 job = jobs.get_job(path[len("/api/jobs/"):])
                 self._json(200 if job else 404, job or {"error": "unknown job"})
@@ -555,6 +579,120 @@ def make_handler(cfg):
                               "at": datetime.now(timezone.utc).isoformat()}), flush=True)
             return self._json(200, res)
 
+        # ---- tracked findings: mark one, mark it resolved, recheck that it is gone ----------------------------
+
+        def _tracked_get(self):
+            """Every tracked finding. A recheck whose audit has finished is settled here (its verdict written)."""
+            path = _tracked_path(cfg)
+            with TRACKED_LOCK:
+                try:
+                    data = _read_tracked(path)
+                except ValueError as e:
+                    return self._json(500, {"error": str(e)})
+                if any([self._settle_recheck(it) for it in data["items"]]):
+                    dash_write(path, data)
+            return self._json(200, {"items": data["items"]})
+
+        def _settle_recheck(self, item):
+            """Write a pending recheck's verdict once its audit is done. Only a fresh audit counts: the job asked
+            for, or (job forgotten after a restart) a result computed after the recheck was asked."""
+            rc = item.get("recheck") or {}
+            if rc.get("state") != "pending":
+                return False
+            jobs = cfg["jobs"]
+            job = jobs.get_job(rc["job"]) if rc.get("job") else None
+            if job and job["state"] in ("queued", "running"):
+                return False
+            spec = {"kind": "audit", "repo": item["repo"], "branch": item.get("branch") or None}
+            rec = jobs.store.get(*jobs_mod.target(spec))
+            if job and job["state"] == "failed":
+                rc.update(state="done", verdict="failed", error=job["error"], at=jobs_mod._now())
+            elif rec and (job or rec.get("computed_at", "") >= rc["asked_at"]):
+                rows = jobs_mod.audit_rows(item["repo"], item.get("branch"), rec["sha"], rec["data"])
+                rc.update(state="done", sha=rec["sha"], at=jobs_mod._now(), **jobs_mod.recheck_verdict(item, rows))
+                if rc["verdict"] == "still":
+                    if item["status"] != "open":
+                        item["status"] = "open"           # a resolved finding the code still has is open again
+                elif item["status"] != "verified":
+                    item["status"] = "verified"
+            else:
+                rc.update(state="done", verdict="failed", at=jobs_mod._now(),
+                          error="the server restarted during the recheck: press Recheck again")
+            item["history"].append({"at": rc["at"], "by": "recheck", "event": rc["verdict"],
+                                    "detail": rc.get("error") or f"{rc.get('sev') or ''} {rc.get('why') or ''} @ "
+                                                                  f"{(rc.get('sha') or '')[:7]}".strip()})
+            return True
+
+        def _tracked_post(self, raw):
+            """track · resolve · reopen · remove · recheck one finding (engineer role, like the Audit it comes from)."""
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(415, {"error": "send application/json"})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            who = self._who()
+            if "risky" not in who["caps"]:
+                return self._json(403, {"error": "this needs the engineer role — ask an admin"})
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "send a JSON object"})
+            if not isinstance(body, dict):
+                return self._json(400, {"error": "send a JSON object"})
+            action, by, now = body.get("action"), who["email"] or who["user"] or "someone", jobs_mod._now()
+            path = _tracked_path(cfg)
+            with TRACKED_LOCK:
+                try:
+                    data = _read_tracked(path)
+                except ValueError as e:                   # never overwrite a file we could not read
+                    return self._json(409, {"error": str(e)})
+                items = data["items"]
+                if action == "track":
+                    repo, row = body.get("repo"), body.get("row")
+                    if not isinstance(repo, str) or not self._repo_id_ok(repo):
+                        return self._json(403, {"error": "repo not available here"})
+                    if not isinstance(row, dict) or row.get("kind") not in ("endpoint", "rule") \
+                            or row.get("sev") not in map_repo.SEV_ORDER or not isinstance(row.get("route"), str):
+                        return self._json(400, {"error": "row needs kind, route and sev"})
+                    repo = self._canon()(repo) if self._canon() else repo
+                    branch = body.get("branch") if isinstance(body.get("branch"), str) else ""
+                    item = {k: str(row.get(k) or "")[:500] for k in ("kind", "route", "handler", "rule", "why", "loc")}
+                    item.update(repo=repo, branch=branch, sev=row["sev"], sha=str(body.get("sha") or "")[:40],
+                                status="open", by=by, at=now, note="", recheck=None,
+                                history=[{"at": now, "by": by, "event": "tracked", "detail": f"{row['sev']} {item['why']}"}])
+                    item["id"] = jobs_mod._hash(repo, branch, item["kind"], item["route"], item["handler"], item["rule"])
+                    if any(it["id"] == item["id"] for it in items):
+                        return self._json(409, {"error": "already tracked"})
+                    items.append(item)
+                else:
+                    item = next((it for it in items if it["id"] == body.get("id")), None)
+                    if item is None:
+                        return self._json(404, {"error": "no tracked finding with that id"})
+                    if action == "resolve":
+                        item.update(status="resolved", note=str(body.get("note") or "")[:500])
+                        item["history"].append({"at": now, "by": by, "event": "resolved", "detail": item["note"]})
+                    elif action == "reopen":
+                        item["status"] = "open"
+                        item["history"].append({"at": now, "by": by, "event": "reopened", "detail": ""})
+                    elif action == "remove":
+                        items.remove(item)
+                    elif action == "recheck":
+                        try:
+                            spec = jobs_mod.job_specs("audit", {"repo": item["repo"], "branch": item["branch"] or None},
+                                                      self._repo_id_ok, self._canon())[0]
+                        except ValueError as e:
+                            return self._json(400, {"error": str(e)})
+                        job, why = cfg["jobs"].submit(spec, by, force=True)
+                        if why == "throttled":
+                            return self._json(429, {"error": "rechecked a moment ago — try again in a minute"})
+                        item["recheck"] = {"state": "pending", "job": (job or {}).get("id"), "asked_at": now, "by": by}
+                        item["history"].append({"at": now, "by": by, "event": "recheck asked", "detail": ""})
+                    else:
+                        return self._json(400, {"error": "action: track, resolve, reopen, remove or recheck"})
+                dash_write(path, data)
+            print(json.dumps({"audit": f"tracked_{action}", "id": item["id"], "repo": item["repo"],
+                              "route": item["route"], "by": by, "at": now}), flush=True)
+            return self._json(200, {"items": items})
+
         def _post_jobs(self, raw):
             """Refresh: queue the job(s) that recompute a saved result (fetching the newest commits first)."""
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
@@ -803,7 +941,7 @@ def make_handler(cfg):
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
             # the dashboard app never reaches the local corpus writer; hosted Confirm opens a PR instead
-            hosted_post = cfg.get("jobs") and path in ("/api/invariants/confirm", "/api/repo-config")
+            hosted_post = cfg.get("jobs") and path in ("/api/invariants/confirm", "/api/repo-config", "/api/tracked")
             if cfg.get("app") == "dashboard" and path not in ("/api/policy", "/api/jobs") and not hosted_post:
                 return self._json(404, {"error": "not found"})
             try:
@@ -818,6 +956,8 @@ def make_handler(cfg):
                     return self._confirm(raw)
                 if path == "/api/repo-config" and cfg.get("jobs"):
                     return self._save_repo_config(raw)
+                if path == "/api/tracked" and cfg.get("jobs"):
+                    return self._tracked_post(raw)
                 if path == "/api/jobs" and cfg.get("jobs") and not cfg.get("demo_only"):
                     return self._post_jobs(raw)
                 if path == "/api/policy":

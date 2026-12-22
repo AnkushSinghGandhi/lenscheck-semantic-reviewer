@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.4.0 — 2026-12-22
+
+### Added
+
+- **Dashboard: track findings until they are really fixed.** **Track** on an Audit row adds it to a new
+  **Tracked** page: mark it resolved (with a note) or reopen it, and **Recheck** runs the audit on the newest code
+  (locally: the working tree). Only a recheck verifies a finding, and only when it is gone or below 🟠; a fix that
+  leaves it at 🟠 or worse reopens it. The list is shared on a team server (`<out>/tracked.json`) and yours locally
+  (`~/.cache/lenscheck/tracked.json`).
+
 ## 5.3.0 — 2026-12-22
 
 ### Added

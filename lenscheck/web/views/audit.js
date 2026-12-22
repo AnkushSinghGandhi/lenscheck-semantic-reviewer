@@ -29,9 +29,36 @@
 
   /* ---- loading ---- */
   function stop() { if (S && S.stop) { S.stop(); S.stop = null; } }
+  // which findings are tracked (views/tracked.js): one key per finding, the fields the server's id is made of
+  const tkey = (repo, branch, f) => [repo, branch || "", f.kind, f.route, f.handler || "", f.rule || ""].join("|");
+  function loadTracked() {
+    LCJobs.request("api/tracked").then(d => {
+      if (!S) return;
+      S.tracked = {};
+      (d.items || []).forEach(it => { S.tracked[tkey(it.repo, it.branch, it)] = it; });
+      if (S.table) table();
+    }).catch(() => { /* an older server: no Track buttons */ });
+  }
+  function track(f, btn) {
+    btn.disabled = true;
+    LCJobs.request("api/tracked", { method: "POST", headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+      body: JSON.stringify({ action: "track", repo: f.repo, branch: f.branch || "", sha: f.sha || "",
+        row: { kind: f.kind, route: f.route, handler: f.handler || "", rule: f.rule || "", sev: f.sev, why: f.why || "", loc: f.loc || "" } }) })
+      .then(loadTracked).catch(e => { btn.disabled = false; S.err = e.message; draw(); });
+  }
+  function trackCell(f) {
+    if (!S.tracked) return null;
+    const it = S.tracked[tkey(f.repo, f.branch, f)];
+    if (it) return el("a", { class: "btn ghost", href: L.hashOf("tracked", { status: it.status === "open" ? "" : it.status }),
+                             title: "Tracked by " + it.by }, "Tracked · " + it.status);
+    return el("button", { class: "btn", type: "button", title: "Follow this finding until a recheck shows it is gone",
+                          onclick: ev => track(f, ev.currentTarget) }, "Track");
+  }
+
   function load() {
     stop(); save();
     S.err = "";
+    loadTracked();
     if (!S.targets.length) { S.view = null; draw(); return; }
     S.stop = LCJobs.show(path(), v => { if (S) { S.view = v; draw(); refs(v); } }, e => { if (S) { S.err = e.message; draw(); } });
   }
@@ -170,7 +197,7 @@
       el("td", { class: "mono" }, f.loc || ""),
       el("td", null, L.drillBtns({ repo: f.repo, branch: f.branch, route: f.route, tables: f.tables || [], rule: f.rule,
         at: f.branch ? f.repo + "@" + f.branch : "",
-        others: S.targets.filter(x => x.repo !== f.repo).map(x => x.repo) }, ["map", "trace", "shared", "rule"])))));
+        others: S.targets.filter(x => x.repo !== f.repo).map(x => x.repo) }, ["map", "trace", "shared", "rule"]), trackCell(f)))));
     if (!list.length) tb.append(el("tr", null, el("td", { colspan: "7", class: "note" },
       all.length ? "No matches." : ((S.view && (S.view.targets || []).some(x => x.state === "running")) ? "Analysing…" : "Nothing critical or high found."))));
     t.append(tb);
@@ -186,7 +213,8 @@
     try { remembered = (JSON.parse(localStorage.getItem(STORE) || "[]") || []).filter(t => t && typeof t.repo === "string"); }
     catch (e) { /* nothing remembered */ }
     S = { host: host, targets: p.targets ? parse(p.targets) : remembered.map(t => ({ repo: t.repo, branch: t.branch || "", base: t.base || "" })),
-          cross: p.cross === "1", med: p.med === "1", sev: "all", q: "", onlyNew: false, view: null, refs: {}, stop: null, err: "" };
+          cross: p.cross === "1", med: p.med === "1", sev: "all", q: "", onlyNew: false, view: null, refs: {}, stop: null, err: "",
+          tracked: null };
     if (!S.targets.length && L.defaultRepo) S.targets = [{ repo: L.defaultRepo, branch: "", base: "" }];
     L.repos();
     load();
