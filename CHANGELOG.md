@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.3.0 — 2026-12-22
 
 ### Added
 
@@ -15,6 +15,9 @@
 - **`auth` in the config also reads Flask and FastAPI**: decorators, Flask-RESTful `decorators = [...]` and FastAPI
   dependencies (on the route, a parameter, a dependency's own parameter, or a router). An `app-key` entry makes a
   dependency named like auth (`verify_api_key`) "verify" too.
+- **The dashboard shows each repo's config** (Settings → Repositories and a Repo config card), or why Lenscheck
+  ignores it. On the team server a lead or admin proposes a change as a pull request (`POST /api/repo-config`,
+  `LENSCHECK_REPO_WRITE_TOKEN`); a config the engine would ignore is never proposed.
 
 ## 5.2.0 — 2026-12-21
 
