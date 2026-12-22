@@ -12,6 +12,9 @@
 - **`pii_fields` and `money_words` in the same file**: your own personal-data fields (counted like `email`, in code,
   raw SQL and `values_list`) and the route words of your money paths (🟠 like `payment`, the finding names the word).
   Both only add findings.
+- **`auth` in the config also reads Flask and FastAPI**: decorators, Flask-RESTful `decorators = [...]` and FastAPI
+  dependencies (on the route, a parameter, a dependency's own parameter, or a router). An `app-key` entry makes a
+  dependency named like auth (`verify_api_key`) "verify" too.
 
 ## 5.2.0 — 2026-12-21
 

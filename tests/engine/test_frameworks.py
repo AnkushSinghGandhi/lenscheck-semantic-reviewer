@@ -118,3 +118,56 @@ def test_django_regression(tmp_path):
     assert ov["e2_auth"]["status"] == "✓"                       # DRF permission_classes
     assert ov["e3_db_tables"]["status"] == "✓"                  # Django ORM still works
     assert ov["tables"]["Order"]["table"] == "orders_tbl"       # Meta.db_table resolved
+
+
+def test_the_repo_config_says_what_a_flask_or_fastapi_check_is(tmp_path):
+    # the repo config (D28) reads decorators and FastAPI dependencies (on the route, a parameter, a dependency's own
+    # parameter, a router) and Flask-RESTful Resource decorators: "login" is a login whose note says it rests on the
+    # config, "app-key" is none even when the name looks like auth
+    import json
+    src = {"main.py": """
+        from fastapi import FastAPI, APIRouter, Depends
+        from flask_restful import Api, Resource
+        app = FastAPI()
+        def check_staff(): ...
+        def verify_api_key(): ...
+        def get_current_user(): ...
+        def get_ctx(key=Depends(check_staff)): ...
+        def staff_only(f): return f
+        staff = APIRouter(dependencies=[Depends(check_staff)])
+        @app.post("/key")
+        def key(k=Depends(verify_api_key)): ...
+        @app.post("/param")
+        def param(s=Depends(check_staff)): ...
+        @app.post("/ctx")
+        def ctx(c=Depends(get_ctx)): ...
+        @app.post("/both")
+        def both(s=Depends(check_staff), u=Depends(get_current_user)): ...
+        @staff.post("/router")
+        def routed(): ...
+        @app.post("/deco")
+        @staff_only
+        def deco(): ...
+        app.include_router(staff, prefix="/s")
+        class Items(Resource):
+            decorators = [staff_only]
+            def post(self): ...
+        api = Api()
+        api.add_resource(Items, "/items")
+    """}
+
+    def auth(cfg):
+        root = str(tmp_path / str(len(list(tmp_path.iterdir()))))
+        for rel, s in dict(src, **({".lenscheck/config.json": json.dumps(cfg)} if cfg else {})).items():
+            _write(root, rel, s)
+        return {r: (e["e2_auth"]["status"], e["e2_auth"]["note"]) for r, e in _by_route(root).items()}
+
+    plain = auth(None)
+    assert plain["/key"][0] == "✓" and plain["/both"][0] == "✓", plain
+    assert all(plain[r][0] == "?" for r in ("/param", "/ctx", "/s/router", "/deco", "/items")), plain
+    got = auth({"auth": {"check_staff": "login", "staff_only": "login", "verify_api_key": "app-key"}})
+    assert got["/key"][0] == "?" and got["/key"][1].startswith("only an app key (verify_api_key)"), got
+    for r in ("/param", "/ctx", "/s/router"):
+        assert got[r] == ("✓", "login per your config: check_staff"), (r, got)
+    assert got["/deco"] == got["/items"] == ("✓", "login per your config: staff_only"), got
+    assert got["/both"] == ("✓", "auth decorator / dependency detected"), got     # get_current_user is a login anyway

@@ -35,6 +35,7 @@ AUTH_DECORATORS = {
     "fresh_jwt_required", "jwt_required_optional", "login_exempt",
 }
 DEP_MARKERS = {"Depends", "Security"}                    # FastAPI dependency markers that imply auth
+_CFG = " (your config)"                                   # marks a login only the repo config vouches for (D28)
 
 
 def discover(index):
@@ -86,9 +87,10 @@ def _make_endpoint(fn, route, methods, file, index, recv=None):
                     methods=[m.upper() for m in methods])
     ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
     ep.e2_auth = _auth_edge(fn, index)
-    if ep.e2_auth.status == A.UNKNOWN and recv and (file, recv) in _router_auth(index):
-        ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])"],
-                            note="login from the router it is mounted on")
+    r = _router_auth(index).get((file, recv)) if ep.e2_auth.status == A.UNKNOWN and recv else None
+    if r:
+        ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])" + ("" if r is True else _CFG)],
+                            note="login from the router it is mounted on" if r is True else f"{A.CONFIG_LOGIN}: {r}")
     A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
     return ep
 
@@ -96,31 +98,52 @@ def _make_endpoint(fn, route, methods, file, index, recv=None):
 def _auth_edge(fn, index=None):
     """E2 auth for a decorator-routed handler: Flask auth decorators + FastAPI Depends/Security
     (in the route's dependencies=[…] or as a parameter default / Annotated[...]). Only a dependency that
-    really looks like auth counts: a DB session or a settings loader is also a Depends()."""
-    hits = []
+    really looks like auth counts: a DB session or a settings loader is also a Depends(). The repo config (D28) says
+    first what a decorator or dependency is; a login only it vouches for is marked and noted, an app key is none."""
+    hits, cfg = [], {}                  # cfg: the repo-config entries met, {name: "login" | "app-key"}
     for dec in fn.decorator_list:
-        if _deco_name(dec) in AUTH_DECORATORS:
-            hits.append(_deco_name(dec))
+        nm = _deco_name(dec)
+        kind = A._config_auth(index, nm)
+        if kind:
+            cfg[nm] = kind
+            if kind == "login":
+                hits.append(nm + _CFG)
+        elif nm in AUTH_DECORATORS:
+            hits.append(nm)
         if isinstance(dec, ast.Call):
             deps = _kw_value(dec, "dependencies")
             if isinstance(deps, (ast.List, ast.Tuple)):
                 for e in deps.elts:
                     d = _dep_name(e)
-                    if d and _is_auth_dep(index, e, d):
-                        hits.append(f"Depends({d})")
-    hits += _param_deps(fn.args, index)
+                    r = d and _is_auth_dep(index, e, d, cfg=cfg)
+                    if r:
+                        hits.append(f"Depends({d})" + ("" if r is True else _CFG))
+    hits += _param_deps(fn.args, index, cfg=cfg)
+    if hits and all(h.endswith(_CFG) for h in hits):
+        return A.Edge(A.VERIFIED, _dedupe(hits),
+                      note=f"{A.CONFIG_LOGIN}: {', '.join(sorted(n for n, k in cfg.items() if k == 'login'))}")
     if hits:
         return A.Edge(A.VERIFIED, _dedupe(hits), note="auth decorator / dependency detected")
+    keys = sorted(n for n, k in cfg.items() if k == "app-key")
+    if keys:
+        return A._key_edge(keys, keys)
     return A.Edge(A.UNKNOWN, note="no auth decorator or dependency detected — verify")
+
+
+def _strongest(a, b):
+    """Of two auth results (True = the code shows a login, a str = only the repo config does, False = none): the one
+    that rests least on the config."""
+    return True if a is True or b is True else a or b
 
 
 # ---- FastAPI routers mounted behind an auth dependency ----------------------------------
 
 def _router_auth(index):
-    """{(file, router var)} whose every mount path carries an auth dependency: `APIRouter(dependencies=[…])`
-    or `parent.include_router(child, dependencies=[Depends(get_current_user)])`, across files.
+    """{(file, router var): True, or the repo-config login names it rests on} for the routers whose every mount path
+    carries an auth dependency: `APIRouter(dependencies=[…])` or `parent.include_router(child,
+    dependencies=[Depends(get_current_user)])`, across files.
     shortcut: a router mounted twice counts as protected only if BOTH mounts are; an unseen mount reads open."""
-    memo = index.__dict__.get("_router_auth_set")
+    memo = index.__dict__.get("_router_auth_map")
     if memo is not None:
         return memo
     own, parents = {}, {}
@@ -148,17 +171,26 @@ def _router_auth(index):
         if key not in done:
             if key in stack:
                 return False
-            ps = parents.get(key, [])
-            done[key] = own.get(key, False) or (bool(ps) and all(a or authed(p, stack + (key,)) for p, a in ps))
+            via = []                    # each mount: its own dependencies, else its parent's
+            for p, a in parents.get(key, []):
+                via.append(a if a is True else _strongest(a, authed(p, stack + (key,))))
+                if not via[-1]:
+                    break
+            mounted = bool(via) and all(via) and next((v for v in via if v is not True), True)
+            done[key] = _strongest(own.get(key, False), mounted)
         return done[key]
-    memo = {k for k in set(own) | set(parents) if authed(k)}
-    index._router_auth_set = memo
+    memo = {k: authed(k) for k in set(own) | set(parents) if authed(k)}
+    index._router_auth_map = memo
     return memo
 
 
 def _deps_are_auth(index, deps):
-    return isinstance(deps, (ast.List, ast.Tuple)) and any(
-        _dep_name(e) and _is_auth_dep(index, e, _dep_name(e)) for e in deps.elts)
+    """True when a dependency in `deps` is auth by the code, else the repo-config login names it rests on, or False."""
+    if not isinstance(deps, (ast.List, ast.Tuple)):
+        return False
+    cfg = {}
+    rs = [_is_auth_dep(index, e, _dep_name(e), cfg=cfg) for e in deps.elts if _dep_name(e)]
+    return True if True in rs else any(rs) and ", ".join(sorted(n for n, k in cfg.items() if k == "login"))
 
 
 def _router_key(index, path, node):
@@ -227,7 +259,10 @@ def _resource_endpoints(index):
                 ep = A.analyze_handler(cname, index, near=path)
                 ep.route = url
                 if auth:
-                    ep.e2_auth = A.Edge(A.VERIFIED, auth, note="decorators on the Resource")
+                    cfg_only = all(h.endswith(_CFG) for h in auth)
+                    ep.e2_auth = A.Edge(A.VERIFIED, auth, note=f"{A.CONFIG_LOGIN}: "
+                                        f"{', '.join(h[:-len(_CFG)] for h in auth)}" if cfg_only
+                                        else "decorators on the Resource")
                 out.append(ep)
     return out
 
@@ -243,7 +278,10 @@ def _resource_auth(index, cls_name, near, _seen=()):
             vals = st.value.elts if isinstance(st.value, (ast.List, ast.Tuple)) else []
             for e in vals:
                 nm = _deco_name(e) or ""
-                if nm in AUTH_DECORATORS or nm.endswith("_required") or nm.startswith("require"):
+                kind = A._config_auth(index, nm)
+                if kind == "login":
+                    hits.append(nm + _CFG)
+                elif not kind and (nm in AUTH_DECORATORS or nm.endswith("_required") or nm.startswith("require")):
                     hits.append(nm)
     for b in cls.bases:
         bn = _callee_name(b)
@@ -292,11 +330,18 @@ _AUTH_CLASSES = {"HTTPBearer", "HTTPBasic", "OAuth2PasswordBearer", "OAuth2Autho
                  "APIKeyQuery", "APIKeyCookie", "Security", "SecurityScopes"}
 
 
-def _is_auth_dep(index, node, name, _seen=()):
+def _is_auth_dep(index, node, name, _seen=(), cfg=None):
     """Does `Depends(name)` look like an auth check? `Security(...)` always does. Otherwise the name has an
     auth word (get_current_user, require_admin, verify_token), or the repo function behind it raises
     401/403, uses a FastAPI security scheme, or itself depends on one that does.
+    The repo config decides first: "app-key" is no login, "login" is one that rests on it ("config"). `cfg` collects
+    the config entries met, for the note.
     shortcut: name and body heuristics, no data flow; an oddly named auth dependency reads as unknown."""
+    kind = A._config_auth(index, name)
+    if kind:
+        if cfg is not None:
+            cfg[name] = kind
+        return "config" if kind == "login" else False
     if isinstance(node, ast.Call) and _callee_name(node.func) == "Security":
         return True
     inner = node.args[0] if isinstance(node, ast.Call) and node.args else None
@@ -318,9 +363,8 @@ def _is_auth_dep(index, node, name, _seen=()):
             codes = [k.value for k in n.keywords if k.arg == "status_code"] + n.args[:1]
             if any(isinstance(c, ast.Constant) and c.value in (401, 403) for c in codes):
                 return True
-    for d in _param_deps(fn.args, index, _seen + (name,)):
-        return True                     # it depends on an auth dependency itself
-    return False
+    inner = _param_deps(fn.args, index, _seen + (name,), cfg)      # it depends on an auth dependency itself
+    return True if any(not h.endswith(_CFG) for h in inner) else "config" if inner else False
 
 
 def _dep_aliases(index):
@@ -350,7 +394,7 @@ def _dep_aliases(index):
     return m
 
 
-def _param_deps(args, index=None, _seen=()):
+def _param_deps(args, index=None, _seen=(), cfg=None):
     """FastAPI: `x = Depends(f)` / `x: Annotated[T, Depends(f)]` / `x: CurrentUser` in the signature → auth,
     when the dependency looks like auth (see `_is_auth_dep`)."""
     hits = []
@@ -360,18 +404,21 @@ def _param_deps(args, index=None, _seen=()):
     tail = positional[len(positional) - len(defaults):] if defaults else []
     for a, d in zip(tail, defaults):
         n = _dep_name(d)
-        if n and _is_auth_dep(index, d, n, _seen):
-            hits.append(f"{a.arg}=Depends({n})")
+        r = n and _is_auth_dep(index, d, n, _seen, cfg)
+        if r:
+            hits.append(f"{a.arg}=Depends({n})" + ("" if r is True else _CFG))
     for a, d in zip(args.kwonlyargs, args.kw_defaults):
         n = _dep_name(d) if d is not None else None
-        if n and _is_auth_dep(index, d, n, _seen):
-            hits.append(f"{a.arg}=Depends({n})")
+        r = n and _is_auth_dep(index, d, n, _seen, cfg)
+        if r:
+            hits.append(f"{a.arg}=Depends({n})" + ("" if r is True else _CFG))
     for a in all_args:
         n = _annotated_dep(a.annotation)
         if n is None and isinstance(a.annotation, ast.Name) and index is not None:
             n = _dep_aliases(index).get(a.annotation.id)        # `current_user: CurrentUser`
-        if n and _is_auth_dep(index, a.annotation, n, _seen):
-            hits.append(f"{a.arg}: Depends({n})")
+        r = n and _is_auth_dep(index, a.annotation, n, _seen, cfg)
+        if r:
+            hits.append(f"{a.arg}: Depends({n})" + ("" if r is True else _CFG))
     return hits
 
 

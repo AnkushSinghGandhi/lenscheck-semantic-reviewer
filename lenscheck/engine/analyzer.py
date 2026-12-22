@@ -147,8 +147,7 @@ def load_config(root):
     auth classes and decorators are (`{"ApiKeyPermission": "app-key", "staff_only": "login"}`), `pii_fields` names
     its personal-data fields (`["roll_number"]`), `money_words` the route words of its money paths (`["wallet"]`).
     A missing file is {}; an unreadable or invalid one is {} with a warning, so a broken config never lowers a finding.
-    shortcut: `auth` covers Django/DRF permission classes and view decorators only; Flask/FastAPI decorators and
-    Depends() don't read it yet (frameworks.py), add it there when a Flask/FastAPI user needs it."""
+    `auth` is read here for Django/DRF and in frameworks.py for Flask/FastAPI decorators and dependencies."""
     path = os.path.join(root, CONFIG_PATH)
     if not os.path.isfile(path):
         return {}

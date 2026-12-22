@@ -224,13 +224,15 @@ Say it in `.lenscheck/config.json`:
 - `"login"`: it checks the user. An endpoint whose login rests only on it says so in the PR comment ("only because
   your Lenscheck config says so") in every mode, so a wrong entry is never silent.
 - `pii_fields`: your own personal-data fields, counted wherever a built-in one (`email`, `phone`…) is: read, sent
-  out, returned, in raw SQL or `values_list`.
+  out, returned, in raw SQL or `values_list`. A name counts on any object, so pick specific ones (`roll_number`,
+  not `code`).
 - `money_words`: route words that mean money in your app, ranked 🟠 like `payment` or `order`; the finding names the
   word. Both lists only add findings, never remove one.
 
 A PR is always reviewed with its base branch's config, so a PR cannot change the rules it is checked by; a PR that
-changes the file is called out in the comment. An invalid file is ignored with a warning. `auth` covers Django and DRF
-permission classes and view decorators for now, not Flask/FastAPI decorators or `Depends()`.
+changes the file is called out in the comment. An invalid file is ignored with a warning. `auth` covers Django/DRF
+permission classes and view decorators, Flask decorators (and Flask-RESTful `decorators = [...]`) and FastAPI
+dependencies, on the route, a parameter or a router.
 
 ### Step 3 — Lock in your rules
 
