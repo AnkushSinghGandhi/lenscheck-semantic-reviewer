@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.3.0 — 2026-12-22
+
+### Added
+
+- **`.lenscheck/config.json`: tell Lenscheck what your own auth classes and decorators are.**
+  `{"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"}}`. `app-key` means the class only checks a key
+  the client carries (the endpoint becomes "verify"); `login` means it checks the user. A finding that is lower only
+  because of a `login` entry says so in the PR comment, in every mode (quiet keeps it listed). A PR is reviewed with
+  its base branch's config, and a PR that changes the file is called out. An invalid file is ignored with a warning.
+- **`pii_fields` and `money_words` in the same file**: your own personal-data fields (counted like `email`, in code,
+  raw SQL and `values_list`) and the route words of your money paths (🟠 like `payment`, the finding names the word).
+  Both only add findings.
+- **`auth` in the config also reads Flask and FastAPI**: decorators, Flask-RESTful `decorators = [...]` and FastAPI
+  dependencies (on the route, a parameter, a dependency's own parameter, or a router). An `app-key` entry makes a
+  dependency named like auth (`verify_api_key`) "verify" too.
+- **The dashboard shows each repo's config** (Settings → Repositories and a Repo config card), or why Lenscheck
+  ignores it. On the team server a lead or admin proposes a change as a pull request (`POST /api/repo-config`,
+  `LENSCHECK_REPO_WRITE_TOKEN`); a config the engine would ignore is never proposed.
+
 ## 5.2.0 — 2026-12-21
 
 ### Added

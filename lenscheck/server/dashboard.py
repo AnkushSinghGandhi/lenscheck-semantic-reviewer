@@ -41,6 +41,7 @@ from lenscheck.repo import provenance
 from lenscheck.review import post as post_review
 from lenscheck.review.diff import CRIT, HIGH, MED, LOW, resolve_mode, severity_mode
 from lenscheck.engine import analyze_repo
+from lenscheck.engine.analyzer import CONFIG_PATH, check_config
 from lenscheck.repo.map import SEV_ORDER
 
 SCHEMA = 1
@@ -95,6 +96,21 @@ def _invariants(path, eps, accepted=None):
                                  for route, why, loc in (f.get("rows") or [])][:200]}
                      for f in findings],
     }
+
+
+def _repo_config(path):
+    """The repo's `.lenscheck/config.json` for the Settings page: {"config": what the engine reads} or {"error": why
+    the engine ignores it, "text": the file, to fix}; None when there is none."""
+    p = os.path.join(path, CONFIG_PATH)
+    if not os.path.isfile(p):
+        return None
+    text = ""
+    try:
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        return {"config": check_config(json.loads(text))}
+    except (OSError, ValueError) as e:
+        return {"error": str(e), "text": text[:20000]}
 
 
 def _accepted_rule(slim):
@@ -158,6 +174,7 @@ def repo_summary(name, path, accepted=None, mode="balanced"):
         "risky_total": len(risky),
         "egress_count": len({d for e in eps for d in invariants.ext_dests(e)}),
         "invariants": _invariants(path, eps, acc),
+        "config": _repo_config(path),
         "mode": mode,
         "error": None,
     }

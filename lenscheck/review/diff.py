@@ -22,7 +22,7 @@ import urllib.request
 
 from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
 from lenscheck.engine.analyzer import allows_anyone, enqueued_task, SECRET_KEYS   # noqa: E402
-from lenscheck.engine.analyzer import RepoIndex        # noqa: E402
+from lenscheck.engine.analyzer import CONFIG_LOGIN, CONFIG_PATH, RepoIndex, load_config   # noqa: E402
 from lenscheck.gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
 from lenscheck.rules import enforce as enforce_mod                  # noqa: E402
@@ -333,6 +333,25 @@ def _secret_out(facts):
                 None)
 
 
+def _by_config(ep):
+    """' (its login is from your config: X)' when only the repo config makes this endpoint a login, else ''. Said
+    wherever that lowers a finding, so a config never lowers one silently."""
+    note = ep.e2_auth.note or ""
+    return f" (its login is from your config: {note.partition(': ')[2]})" if note.startswith(CONFIG_LOGIN) else ""
+
+
+MONEY_WORDS = ("payment", "order", "recharge", "invoice", "coupon")
+
+
+def _money(ep, text, words=MONEY_WORDS):
+    """(on a money path?, the why's note): `text` is the route (a job's: route + handler). The note is '' for a
+    built-in word and ' (wallet: a money word from your config)' when only the repo config's `money_words` match."""
+    if any(k in text for k in words):
+        return True, ""
+    w = getattr(ep, "money_word", "")
+    return bool(w), f" ({w}: a money word from your config)" if w else ""
+
+
 def endpoint_risk(ep, mode="balanced"):
     """Inherent risk of one endpoint, from its facts — the single source of truth shared by the PR
     diff (rating a *new* endpoint) and the whole-repo map (rating *every* endpoint). Returns
@@ -345,7 +364,7 @@ def endpoint_risk(ep, mode="balanced"):
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     via_task = (getattr(ep, "task_writes", None) or [""])[0].rpartition(" via ")[2]    # "task process_csv_chunk"
     ext = bool(items(ep, "e4_external"))
-    money = any(k in route for k in ("payment", "order", "recharge", "invoice", "coupon"))
+    money, money_note = _money(ep, route)
     # a login no one found may still sit where Lenscheck can't see (URL wrapper, middleware, custom decorator):
     # 🔴 only for an endpoint confirmed open, 🟠 "verify" when the login is unknown — never shown as safe
     unread = ep.e2_auth.status == "?"
@@ -372,13 +391,13 @@ def endpoint_risk(ep, mode="balanced"):
             "new endpoint " + ("reads PII" if pii else "performs DB writes" if writes else f"starts a {via_task} that "
                                "writes the DB") + f" and {why}: verify it needs a login"
     if money:
-        return HIGH, "new endpoint on a money/payment path"
+        return HIGH, "new endpoint on a money/payment path" + money_note
     if is_open(ep) and ep.e2_auth.status != "?":     # confirmed open; "?" (unresolved) is not a claim it is public
         return HIGH, "new endpoint is open to the public: no login needed"
     if pii:
-        return MED, "new endpoint reads PII, but no flow off-platform was traced"
+        return MED, "new endpoint reads PII, but no flow off-platform was traced" + _by_config(ep)
     if ext or writes or via_task:
-        return MED, "new endpoint with a DB write / external call"
+        return MED, "new endpoint with a DB write / external call" + (_by_config(ep) if writes or via_task else "")
     return LOW, "new read-only endpoint"
 
 
@@ -389,11 +408,11 @@ def _job_risk(ep):
     pii = bool(ep.e6_pii.items) and ep.e6_pii.status in {"✓", "⚠", "?"}
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
-    money = any(k in (ep.route + ep.handler).lower() for k in ("payment", "order", "recharge", "invoice", "coupon"))
+    money, money_note = _money(ep, (ep.route + ep.handler).lower())
     if pii and ep.e6_pii.status == "✓":
         return HIGH, f"{noun} sends PII off-platform"
     if money and writes:
-        return HIGH, f"{noun} writes on a money/payment path"
+        return HIGH, f"{noun} writes on a money/payment path{money_note}"
     if pii or writes or ext:
         return MED, f"{noun} with a DB write / external call / PII read"
     return LOW, f"read-only {noun}"
@@ -445,7 +464,7 @@ def diff(base_eps, head_eps, mode="balanced"):
                  + [x for x in (ep.e3_db_tables.items or []) if ":write" in norm(x)])
         changes.append(dict(sev=sev, kind="NEW ENDPOINT", route=ep.route, ep=ep, why=why,
                             detail=f"auth: {auth_str(ep)}", locs=risky, entry=_kind(ep),
-                            verify="verify it needs a login" in why))
+                            verify="verify it needs a login" in why, config="from your config" in why))
     for ep in removed:
         gone = ("endpoint no longer routed" if _kind(ep) == "http"
                 else f"{_NOUN.get(_kind(ep), _kind(ep))} no longer defined")
@@ -472,15 +491,15 @@ def diff(base_eps, head_eps, mode="balanced"):
                 leaks = any("→" in t and not t.endswith("→ response") for t in new) or _secret_out(new)
                 sub.append((CRIT if leaks else MED, f"new PII signal: {', '.join(sorted(new))}"))
             elif label == "external":
-                money = any(k in route for k in ("payment", "order", "recharge"))
-                sub.append((HIGH if money else MED, f"new external call: {', '.join(sorted(new))}"))
+                money, money_note = _money(h, route, ("payment", "order", "recharge"))
+                sub.append((HIGH if money else MED, f"new external call: {', '.join(sorted(new))}{money_note}"))
             elif label == "db":
                 writes = sorted(t for t in new if ":write" in t)
                 reads = sorted(new - set(writes))
                 if writes:                              # red on an open endpoint, 🟠 when its login is unknown
                     verify = verify or (is_open(h) and h.e2_auth.status == "?")
                     sev_w = (HIGH if h.e2_auth.status == "?" and mode != "strict" else CRIT) if is_open(h) else MED
-                    sub.append((sev_w, f"new DB write: {', '.join(writes)}"))
+                    sub.append((sev_w, f"new DB write: {', '.join(writes)}" + _by_config(h)))
                 if reads:
                     sub.append((MED, f"new DB access: {', '.join(reads)}"))
             elif label == "cache":
@@ -505,7 +524,8 @@ def diff(base_eps, head_eps, mode="balanced"):
             sev = min((s for s, _ in sub), key=lambda x: [CRIT, HIGH, MED, LOW].index(x))
             changes.append(dict(sev=sev, kind="CHANGED", route=route, ep=h, base_ep=b,
                                 why="; ".join(t for _, t in sub), detail="", locs=locs,
-                                sub=[t for _, t in sub], entry=_kind(h), verify=verify and sev == HIGH))
+                                sub=[t for _, t in sub], entry=_kind(h), verify=verify and sev == HIGH,
+                                config=any("from your config" in t for _, t in sub)))
         elif b.handler != h.handler:
             changes.append(dict(sev=LOW, kind="REFACTOR", route=route, ep=h, base_ep=b,
                                 why=f"handler renamed {b.handler} → {h.handler}, semantics unchanged",
@@ -1267,7 +1287,10 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     try:
         export(repo, b, tb)
         export(repo, h, th)
-        base_index, head_index = RepoIndex(tb), RepoIndex(th)
+        # the base's config reads both sides: a PR cannot change what counts as a login for its own review
+        config = load_config(tb)
+        config_changed = config != load_config(th)
+        base_index, head_index = RepoIndex(tb, config=config), RepoIndex(th, config=config)
         unread = sorted(set(head_index.skipped) & set(changed))      # changed files this Python can't parse
         base_eps = analyze_repo(tb, index=base_index)
         head_eps = analyze_repo(th, index=head_index)
@@ -1311,7 +1334,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
-                summary=intent_summary(changes, findings), mode=mode)
+                summary=intent_summary(changes, findings), mode=mode, config_changed=config_changed)
     report = render(changes, meta)
     slug = _review_repo_slug(url)
     blob = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{slug}/blob/{h}/"
@@ -1322,6 +1345,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     review = build_review(changes, findings, meta, changed)
     review["guards"] = guard_findings
     review["mode"] = mode
+    review["config_changed"] = config_changed
     review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo

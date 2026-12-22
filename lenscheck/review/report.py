@@ -3,6 +3,7 @@ Pure rendering over the change records `diff.py` builds — no git, no analysis.
 import re
 import sys
 
+from lenscheck.engine.analyzer import CONFIG_LOGIN, CONFIG_PATH
 from lenscheck.review.diff import CRIT, HIGH, MED, LOW, _dedupe, _kind, _plural, egress_payload, is_open, items, norm
 from lenscheck.rules import enforce as enforce_mod
 from lenscheck.rules.invariants import ext_dests
@@ -248,7 +249,8 @@ def _auth_line(ep):
         return "⚠️ Could not tell whether login is required — verify"
     if is_open(ep):
         return "🔓 Open to the public: no login needed"
-    return "🔒 Login required" + (f" ({_md(', '.join(e.items))})" if e.items else "")
+    return "🔒 Login required" + (f" ({_md(', '.join(e.items))})" if e.items else "") + \
+        (" — only because your Lenscheck config says so" if (e.note or "").startswith(CONFIG_LOGIN) else "")
 
 
 _KIND = {"CHANGED": "Changed", "NEW ENDPOINT": "New endpoint", "REMOVED ENDPOINT": "Removed endpoint",
@@ -532,7 +534,8 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
             methods = getattr(ep, "methods", None) or ()
             routes.append(_route_label(c.get("route", ""), methods))
         items.append(dict(sev=first.get("sev", MED), title=label, detail="", where=anchor,
-                          routes=routes, check=check, lines=lines[1:], verify=bool(first.get("verify"))))
+                          routes=routes, check=check, lines=lines[1:], verify=bool(first.get("verify")),
+                          config=bool(first.get("config"))))
 
     for c in changes:
         if c.get("kind") != "NEW ENDPOINT":
@@ -543,7 +546,7 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
         items.append(dict(sev=c.get("sev", MED), title="New endpoint " + label,
                           detail="" if "open to the public" in why else _md(_short(_upper_first(_say_plainly(why)), SHOW_DETAIL)), where=_anchor(c),
                           routes=[label], check=True, lines=[_auth_line(ep)] if ep is not None else [],
-                          verify=bool(c.get("verify"))))
+                          verify=bool(c.get("verify")), config=bool(c.get("config"))))
 
     removed = [c for c in changes if c.get("kind") == "REMOVED ENDPOINT"]
     if removed:
@@ -611,7 +614,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     items, alerts = comment_items(changes, meta, changed_lines, blob)
     lower, folded = [], []
     if mode == "quiet":         # less noise, never less 🔴/🟠: 🟡/🟢 stay in the full report, "verify login" is folded
-        lower = [i for i in items if _ORDER.get(i["sev"], 9) > 1 and not i.get("rule")]
+        # what the repo config lowered stays listed: a config never lowers a finding silently
+        lower = [i for i in items if _ORDER.get(i["sev"], 9) > 1 and not i.get("rule") and not i.get("config")]
         folded = [i for i in items if i.get("verify") and i not in lower]
         items = [i for i in items if i not in lower and i not in folded]
     check_items = [i for i in items if i["check"]]
@@ -627,6 +631,10 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     unread = meta.get("unread") or []
     if unread:
         L += [_unread_line(unread), ""]
+    if meta.get("config_changed"):
+        L += [f"⚠️ **This PR changes `{CONFIG_PATH}`**, which tells Lenscheck your auth classes, personal-data "
+              "fields and money words. It was "
+              "reviewed with the base branch's config; the change applies once merged, so review it like code.", ""]
 
     def numbered(its):
         for i, it in enumerate(its, 1):

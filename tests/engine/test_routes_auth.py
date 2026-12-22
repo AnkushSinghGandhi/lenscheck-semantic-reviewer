@@ -612,3 +612,44 @@ def test_an_open_endpoint_that_starts_a_writing_task_is_critical(tmp_path):
     after = copy.deepcopy(up)
     after.route, after.handler, after.file = before.route, before.handler, before.file
     assert diff([before], [after])[0]["sev"] == CRIT
+
+
+def test_the_repo_config_says_what_an_auth_class_or_decorator_is(tmp_path, capsys):
+    # `.lenscheck/config.json` names what the engine can't tell from the code: a key check it reads as a login is
+    # an app key, a custom decorator it can't read is a login. The note says when only the config vouches for a login
+    import json
+    views = ("from rest_framework.views import APIView\nfrom rest_framework.permissions import IsAuthenticated\n"
+             "from .models import Item\nfrom .perms import OwnerPerm, ApiKeyPermission\nfrom .deco import staff_only\n"
+             "class KeyView(APIView):\n    permission_classes = [ApiKeyPermission]\n"
+             "    def post(self, request):\n        Item.objects.create()\n"
+             "class BothView(APIView):\n    permission_classes = [ApiKeyPermission, IsAuthenticated]\n"
+             "    def post(self, request):\n        Item.objects.create()\n"
+             "class OwnerView(APIView):\n    permission_classes = [OwnerPerm]\n"
+             "    def post(self, request):\n        Item.objects.create()\n"
+             "@staff_only\ndef staff(request):\n    Item.objects.create()\n")
+    files = {
+        "app/models.py": MODELS, "app/views.py": views,
+        "app/perms.py": "class OwnerPerm:\n    def has_permission(self, request, view):\n        return request.user.is_staff\n"
+                        "class ApiKeyPermission:\n    def has_permission(self, request, view):\n"
+                        "        return request.META.get('HTTP_X_KEY') == 'k'\n",
+        "app/deco.py": "def staff_only(view):\n    return view\n",
+        "app/urls.py": "from django.urls import path\nfrom . import views\n"
+                       "urlpatterns = [path('key', views.KeyView.as_view()), path('both', views.BothView.as_view()),\n"
+                       "               path('owner', views.OwnerView.as_view()), path('staff', views.staff)]\n"}
+
+    def auth(cfg):
+        root = tmp_path / str(len(list(tmp_path.iterdir())))
+        extra = {".lenscheck/config.json": json.dumps(cfg) if isinstance(cfg, dict) else cfg} if cfg is not None else {}
+        eps = _repo(root, {**files, **extra})
+        return {r: (e.e2_auth.status, e.e2_auth.note) for (r, _h), e in eps.items()}
+
+    plain = auth(None)
+    assert plain["key"][0] == "?" and plain["staff"][0] == "?" and plain["owner"] == ("✓", ""), plain
+    got = auth({"auth": {"ApiKeyPermission": "login", "OwnerPerm": "app-key", "staff_only": "login"}})
+    assert got["key"] == ("✓", "login per your config: ApiKeyPermission"), got
+    assert got["both"] == ("✓", ""), got                     # IsAuthenticated is a login without the config
+    assert got["staff"] == ("✓", "login per your config: staff_only"), got
+    assert got["owner"][0] == "?" and got["owner"][1].startswith("only an app key (OwnerPerm)"), got
+    capsys.readouterr()
+    assert auth({"auth": {"ApiKeyPermission": "logged-in"}}) == plain      # an invalid config is ignored, loudly
+    assert ".lenscheck/config.json ignored" in capsys.readouterr().err

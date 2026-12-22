@@ -154,3 +154,45 @@ def test_several_matching_entrypoints_come_back_as_choices(remotes, monkeypatch)
     out = jobrun.run({"kind": "flow", "path": dash.clone_path(ctx["clone_dir"], "acme/shop"), "repo": "acme/shop",
                       "sha": _git(shop, "rev-parse", "HEAD"), "q": "o", "journey": None, "pick": None})
     assert out == {"ambiguous": True, "ranked": ranked}
+
+
+# ---- Settings → Repo config ------------------------------------------------------------------------------------
+
+def test_a_repo_config_is_proposed_as_a_pull_request_only_when_the_engine_would_read_it(tmp_path, stop, monkeypatch):
+    # leads propose a repo's .lenscheck/config.json from the Settings page: a PR, never a push, and only a config the
+    # engine accepts (D28: a review reads it from the base, so it applies once merged)
+    gh = FakeGitHub(existing={"auth": {"ApiKeyPermission": "login"}})
+    httpd = _discovered(tmp_path, stop, gh)
+    new = {"auth": {"ApiKeyPermission": "app-key"}, "pii_fields": ["roll_number"], "money_words": ["wallet"]}
+    assert _post(httpd, "/api/repo-config", {"repo": "acme/shop", "config": new}, ENGINEER)[0] == 403
+    assert _post(httpd, "/api/repo-config", {"repo": "evil/x", "config": new}, LEAD)[0] == 403
+    for bad in ({"auth": {"X": "logged-in"}}, {"pii_fields": "roll_number"}, {"ignore_paths": ["tests/"]}, []):
+        code, out = _post(httpd, "/api/repo-config", {"repo": "acme/shop", "config": bad}, LEAD)
+        assert code == 400 and ".lenscheck/config.json" in out["error"], (bad, out)
+    assert not any(m == "PUT" for m, _, _ in gh.calls)
+    assert json.loads(_get(httpd, "/api/config", LEAD)[1])["repo_config"] == {"ok": True, "note": ""}
+    assert json.loads(_get(httpd, "/api/config", ENGINEER)[1])["repo_config"]["ok"] is False
+
+    code, out = _post(httpd, "/api/repo-config", {"repo": "acme/shop", "config": new}, LEAD)
+    assert code == 200 and out["pr"] == 7 and out["branch"].startswith("lenscheck-config/"), out
+    put = next((u, b) for m, u, b in gh.calls if m == "PUT")
+    assert put[0].endswith("/contents/.lenscheck/config.json") and put[1]["sha"] == "f" * 40     # replaces the file
+    assert json.loads(base64.b64decode(put[1]["content"])) == new and put[1]["branch"] == out["branch"]
+    assert not any(m == "PUT" and "heads/main" in u for m, u, _ in gh.calls)
+
+    monkeypatch.delenv("LENSCHECK_REPO_WRITE_TOKEN", raising=False)
+    plain, _, _ = _hosted(tmp_path / "b", stop)
+    (tmp_path / "b" / "repos" / "acme" / "shop" / ".git").mkdir(parents=True)
+    code, out = _post(plain, "/api/repo-config", {"repo": "acme/shop", "config": new}, LEAD)
+    assert code == 400 and "LENSCHECK_REPO_WRITE_TOKEN" in out["error"]
+
+
+def test_the_dashboard_shows_what_a_repo_config_says_or_why_it_is_ignored(tmp_path):
+    from lenscheck.server.dashboard import _repo_config
+    assert _repo_config(str(tmp_path)) is None
+    (tmp_path / ".lenscheck").mkdir()
+    (tmp_path / ".lenscheck" / "config.json").write_text('{"money_words": ["Wallet"]}')
+    assert _repo_config(str(tmp_path)) == {"config": {"auth": {}, "pii_fields": [], "money_words": ["wallet"]}}
+    (tmp_path / ".lenscheck" / "config.json").write_text('{"auth": {"X": "logged-in"}}')
+    bad = _repo_config(str(tmp_path))
+    assert "login" in bad["error"] and bad["text"] == '{"auth": {"X": "logged-in"}}'      # the file, to fix it

@@ -101,3 +101,33 @@ def test_a_command_has_no_response_but_a_view_does(tmp_path):
 
 def test_an_empty_queryset_is_not_a_read():
     assert _db("def get(self, request):\n    return Order.objects.none()\n").status == "n/a"
+
+
+def test_the_repo_config_names_more_personal_data_fields(tmp_path):
+    # `pii_fields` in `.lenscheck/config.json` makes the repo's own field personal data, wherever a built-in one counts:
+    # an attribute sent out, a raw SQL column, a `values_list` column. Without the config none of it is PII
+    import json
+    from lenscheck.engine import analyze_repo
+    files = {
+        "app/models.py": "from django.db import models\nclass Enrollment(models.Model):\n    pass\n",
+        "app/views.py": ("import requests\nfrom django.db import connection\nfrom app.models import Enrollment\n"
+                         "def send(request):\n    e = Enrollment.objects.get(id=1)\n"
+                         "    requests.post('https://x', json={'roll': e.roll_number})\n"
+                         "def export(request):\n    with connection.cursor() as cur:\n"
+                         "        cur.execute('SELECT roll_number FROM app_enrollment')\n        return cur.fetchall()\n"
+                         "def ids(request):\n    return list(Enrollment.objects.values_list('student_roll_number'))\n"),
+        "app/urls.py": ("from django.urls import path\nfrom app import views\nurlpatterns = [path('send', views.send), "
+                        "path('export', views.export), path('ids', views.ids)]\n")}
+
+    def pii(cfg):
+        root = tmp_path / str(len(list(tmp_path.iterdir())))
+        for rel, src in dict(files, **({".lenscheck/config.json": json.dumps(cfg)} if cfg else {})).items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(src)
+        return {e.route: (e.e6_pii.status, e.e6_pii.items) for e in analyze_repo(str(root)) if e.kind == "http"}
+
+    assert all(not items for _, items in pii(None).values()), pii(None)
+    got = pii({"pii_fields": ["roll_number"]})
+    assert got["send"][0] == "✓" and any("roll_number → requests.post" in i for i in got["send"][1]), got
+    assert any("roll_number → response" in i for i in got["export"][1]), got
+    assert any(i.startswith("student_roll_number") for i in got["ids"][1]), got

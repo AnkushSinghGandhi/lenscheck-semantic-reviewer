@@ -38,6 +38,7 @@ from urllib.parse import urlencode, urlparse, parse_qs
 
 from lenscheck.review import diff as diff_pr           # noqa: E402
 from lenscheck.rules import invariants as inv_mod                          # noqa: E402
+from lenscheck.engine.analyzer import CONFIG_LISTS, CONFIG_PATH, check_config   # noqa: E402
 from lenscheck.repo import map as map_repo           # noqa: E402
 from lenscheck.rules import policy as policy_mod                           # noqa: E402
 from lenscheck.server import access as access_mod                           # noqa: E402
@@ -491,6 +492,69 @@ def make_handler(cfg):
             return self._json(200, {"ok": True, "id": rule, "file": path,
                                     "confirmed_ids": _confirmed_in(path)})
 
+        def _config_state(self, who):
+            """(may this person propose a repo's `.lenscheck/config.json` here, and if not, why). Hosted only: it opens
+            a PR, which a review reads only once merged (the base's config, D28)."""
+            if self._local():
+                return False, f"Edit {CONFIG_PATH} in the repo, commit it, then refresh."
+            if "propose_rules" not in who["caps"]:
+                return False, "Changing a repo's Lenscheck config needs the lead or admin role."
+            if not (cfg.get("repo_http") or os.environ.get("LENSCHECK_REPO_WRITE_TOKEN")):
+                return False, ("Saving opens a pull request in the repo: set LENSCHECK_REPO_WRITE_TOKEN "
+                               "(contents + pull requests) where the dashboard runs.")
+            return True, ""
+
+        def _save_repo_config(self, raw):
+            """Propose a repo's `.lenscheck/config.json` from the Settings page as a pull request, never a push. It is
+            checked like the engine reads it, so a PR never carries a config the engine would ignore."""
+            import functools
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(415, {"error": "send application/json"})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            who = self._who()
+            ok, why = self._config_state(who)
+            if not ok:
+                return self._json(403 if "propose_rules" not in who["caps"] else 400, {"error": why})
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return self._json(400, {"error": "send a JSON object"})
+            repo, new = (body or {}).get("repo"), (body or {}).get("config")
+            clone = self._repo_path(repo) if isinstance(repo, str) else None
+            if not clone:
+                return self._json(403, {"error": "repo not available here"})
+            try:
+                check_config(new)
+                unknown = sorted(set(new) - {"auth", *CONFIG_LISTS})
+                if unknown:
+                    raise ValueError(f"unknown keys {unknown}")
+            except ValueError as e:
+                return self._json(400, {"error": f"{CONFIG_PATH}: {e}"})
+            editor = who["email"] or who["user"] or "someone"
+            http = cfg.get("repo_http") or functools.partial(policy_mod.github_http,
+                                                              token=os.environ["LENSCHECK_REPO_WRITE_TOKEN"])
+            ref = jobs_mod.default_branch(clone) or "main"
+            path = CONFIG_PATH.replace(os.sep, "/")
+            try:
+                status, resp = http("GET", f"{policy_mod.API}repos/{repo}/contents/{path}?ref={ref}")
+                if status != 404 and not 200 <= status < 300:
+                    return self._json(502, {"error": f"GitHub {status} reading {path}: {resp.get('message', '')}"})
+                res = policy_mod.open_file_pr(
+                    http, repo, path, ref, json.dumps(new, indent=2, ensure_ascii=False) + "\n",
+                    "Lenscheck: update the repo config",
+                    f"Proposed from the Lenscheck dashboard by {editor}.\n\n"
+                    f"`{path}` tells Lenscheck what this repo's auth checks, personal-data fields and money words are. "
+                    "A `login` entry can lower a finding (the PR comment always says so), so review it like code. "
+                    "Reviews read it once it is merged.",
+                    file_sha=resp.get("sha") if status != 404 else None, branch_prefix="lenscheck-config/",
+                    what="config")
+            except policy_mod.PolicyError as e:
+                return self._json(502, {"error": str(e)})
+            print(json.dumps({"audit": "repo_config_proposed", "repo": repo, "by": editor, "pr": res.get("pr"),
+                              "at": datetime.now(timezone.utc).isoformat()}), flush=True)
+            return self._json(200, res)
+
         def _post_jobs(self, raw):
             """Refresh: queue the job(s) that recompute a saved result (fetching the newest commits first)."""
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
@@ -716,6 +780,8 @@ def make_handler(cfg):
                            "hosted": bool(cfg.get("jobs")), "mode": cfg.get("mode"), "demo_only": bool(cfg.get("demo_only"))}
                     if cfg.get("mode") == "hosted" and "risky" in self._who()["caps"]:   # the Overview's Refresh state
                         out["dashboard_job"] = cfg["jobs"].current({"kind": "dashboard"})
+                    if cfg.get("jobs") and not cfg.get("demo_only"):     # Settings → Repo config: can it open a PR?
+                        out["repo_config"] = dict(zip(("ok", "note"), self._config_state(self._who())))
                     return self._json(200, out)
                 if path in ("/api/flow", "/api/flow/candidates") and cfg.get("jobs"):
                     if "trace" not in self._who()["caps"]:
@@ -737,7 +803,7 @@ def make_handler(cfg):
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
             # the dashboard app never reaches the local corpus writer; hosted Confirm opens a PR instead
-            hosted_post = cfg.get("jobs") and path == "/api/invariants/confirm"
+            hosted_post = cfg.get("jobs") and path in ("/api/invariants/confirm", "/api/repo-config")
             if cfg.get("app") == "dashboard" and path not in ("/api/policy", "/api/jobs") and not hosted_post:
                 return self._json(404, {"error": "not found"})
             try:
@@ -750,6 +816,8 @@ def make_handler(cfg):
                     return self._json(403, {"error": "this server only shows demos"})
                 if path == "/api/invariants/confirm" and cfg.get("jobs"):
                     return self._confirm(raw)
+                if path == "/api/repo-config" and cfg.get("jobs"):
+                    return self._save_repo_config(raw)
                 if path == "/api/jobs" and cfg.get("jobs") and not cfg.get("demo_only"):
                     return self._post_jobs(raw)
                 if path == "/api/policy":
