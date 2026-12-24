@@ -1,0 +1,103 @@
+<svg id="playing" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 300" fill="none">
+  <style>
+    /* Embedded SVGs inherit the document's active color scheme. */
+    :root{--ink:#121B3C;--base:#FBF7F4;--line:#bc6d38;--label:#86451e}
+    @media (prefers-color-scheme:dark) {
+      :root{--ink:#FBF7F4;--base:#121B3C;--line:#DC9763;--label:#efb381}
+    }
+    @media (max-width: 460px){text{font-size:22px}}
+    @media (max-width: 360px){text{font-size:25px}}
+    .signal,.ping{opacity:0}
+    @media (prefers-reduced-motion:no-preference){
+      :target .signal,:target .ping,:target .lens,:target .tick{
+        animation:var(--step) 6s linear infinite;
+      }
+      .signal{stroke-dasharray:.1 110;stroke-linecap:round}
+      .ping{transform-box:fill-box;transform-origin:center}
+      .lens{--step:inspect;transform-origin:0 0}
+      .tick{--step:check;stroke-dasharray:100 102}
+      @keyframes trace{
+        0%,4%{stroke-dashoffset:0;opacity:0}
+        7%{opacity:1}
+        39%{stroke-dashoffset:-100;opacity:1}
+        40%,100%{stroke-dashoffset:-100;opacity:0}
+      }
+      @keyframes merge{
+        0%,59%{stroke-dashoffset:0;opacity:0}
+        60%{opacity:1}
+        81%{stroke-dashoffset:-100;opacity:1}
+        84%,100%{stroke-dashoffset:-100;opacity:0}
+      }
+      @keyframes inspect{
+        0%,36%,58%,100%{transform:scale(1)}
+        44%{transform:scale(1.085)}
+      }
+      @keyframes check{
+        0%,17%,56%,100%{stroke-dashoffset:0}
+        26%,44%{stroke-dashoffset:101}
+      }
+      @keyframes ripple{
+        0%{transform:scale(.8);opacity:0}
+        2%{opacity:.95}
+        13%,100%{transform:scale(2.6);opacity:0}
+      }
+      :target .ping{--step:ripple;animation-delay:var(--at)}
+    }
+  </style>
+  <defs>
+    <linearGradient id="trunk" gradientUnits="userSpaceOnUse" x1="0" x2="620">
+      <stop stop-color="#ABA9AE" stop-opacity="0"/>
+      <stop offset=".16" stop-color="#ABA9AE"/>
+      <stop offset=".84" stop-color="#ABA9AE"/>
+      <stop offset="1" stop-color="#ABA9AE" stop-opacity="0"/>
+    </linearGradient>
+    <path id="branch" d="M92 85c90 0 76 125 170 125h170"/>
+    <g id="commit" fill="var(--base)" stroke="var(--ink)" stroke-width="2.5">
+      <circle r="7"/>
+    </g>
+    <g id="change" fill="var(--base)" stroke="var(--line)" stroke-width="3">
+      <circle r="8"/>
+    </g>
+  </defs>
+  <path stroke="url(#trunk)" stroke-width="2" d="M0 85h620"/>
+  <path stroke="var(--line)" stroke-width="2" stroke-dasharray="5 7" opacity=".65" d="M494 189C518 154 509 85 560 85"/>
+  <g stroke="var(--line)">
+    <use href="#branch" stroke-width="3"/>
+    <use href="#branch" y="6" opacity=".55"/>
+    <use href="#branch" y="12" opacity=".4"/>
+    <use href="#branch" y="18" opacity=".26"/>
+    <use href="#branch" y="24" opacity=".12"/>
+  </g>
+  <use href="#change" x="92" y="85"/>
+  <use href="#commit" x="260" y="85"/>
+  <use href="#commit" x="410" y="85"/>
+  <use href="#commit" x="560" y="85"/>
+  <use href="#change" x="256" y="210"/>
+  <use href="#change" x="340" y="210"/>
+  <g stroke="var(--line)" stroke-width="2">
+    <circle class="ping" style="--at:.12s" cx="92" cy="85" r="8"/>
+    <circle class="ping" style="--at:1.36s" cx="256" cy="210" r="8"/>
+    <circle class="ping" style="--at:1.87s" cx="340" cy="210" r="8"/>
+    <circle class="ping" style="--at:4.78s" cx="560" cy="85" r="8"/>
+  </g>
+  <g stroke="var(--ink)" stroke-width="9">
+    <path class="signal" style="--step:trace" pathLength="100" d="M92 85c90 0 76 125 170 125h130"/>
+    <path class="signal" style="--step:merge" pathLength="100" d="M494 189C518 154 509 85 560 85"/>
+  </g>
+  <g transform="translate(445 207)" stroke="var(--line)">
+    <g class="lens">
+      <circle r="73" stroke-dasharray="2 6" opacity=".55"/>
+      <circle r="61" fill="var(--base)" stroke-opacity=".54"/>
+      <circle r="48" fill="#DC9763" stroke="none"/>
+      <g stroke="#121B3C" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="-4" cy="-4" r="19"/>
+        <path d="m10 10 15 15"/>
+        <path class="tick" pathLength="100" d="M-12-4l6 6L5-10"/>
+      </g>
+    </g>
+  </g>
+  <g font-family="Consolas,monospace" font-size="18" text-anchor="middle">
+    <text x="92" y="55" fill="var(--ink)">main</text>
+    <text x="245" y="270" fill="var(--label)">feat/partial-refunds</text>
+  </g>
+</svg>

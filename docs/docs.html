@@ -3,104 +3,52 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Docs — Lenscheck (reviewer + contract): every command, flag & CI recipe</title>
-<meta name="description" content="Full documentation for the Lenscheck ecosystem: lenscheck-semantic-reviewer and lenscheck-contract. Every CLI command, flag, GitHub Action input, decorator, and CI example.">
+<title>Lenscheck documentation — CLI, GitHub Action and runtime contract</title>
+<meta name="description" content="Install Lenscheck, review Python pull requests, configure CI gates and use runtime observations.">
 <link rel="canonical" href="https://lenscheck.dev/docs.html">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF5A2B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='10.5' cy='10.5' r='7.5'/><path d='m21 21-5.2-5.2'/><path d='m7.5 10.8 2.2 2.2 4-4.5'/></svg>">
-<script>(function(){try{var t=localStorage.getItem('lc-theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
-  :root{--bg:#DFE3E0;--panel:#EAEDEA;--panel2:#16191D;--line:#C6CCC7;--text:#13171A;--pre-ink:#D8DCE0;--code-ink:#B82F0D;
-        --muted:#444B50;--accent:#B82F0D;--lit:#FF5A2B;--crit:#C7311F;--low:#0F6B36;--cyan:#1D5FA8;--yellow:#8A6A00;
-        --sans:"Archivo",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
-  :root[data-theme="dark"]{--bg:#0D1013;--panel:#16191D;--panel2:#22272D;--pre-ink:#DADEE2;--pre-line:#3D454E;--pre-depth:inset 0 1px 0 rgba(255,255,255,.07),0 18px 36px -22px rgba(0,0,0,.9);--line:#2B3036;--text:#E3E7EA;--code-ink:#FF8A64;
-        --muted:#9AA1A9;--accent:#FF8A64;--crit:#FF6B5E;--low:#3FD47A;--cyan:#6CB4FF;--yellow:#E2B93B}
-  *{box-sizing:border-box;margin:0;padding:0}
-  html{scroll-behavior:smooth}
-  body{background:var(--bg);color:var(--text);font:16px/1.65 var(--sans);-webkit-font-smoothing:antialiased}
-  code,pre{font-family:var(--mono)}
-  a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-  .spectrum{height:3px;background:var(--lit)}
-  nav{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(140%) blur(10px);border-bottom:1px solid var(--line)}
-  nav .wrap{max-width:1160px;margin:0 auto;padding:0 clamp(20px,4.5vw,64px);display:flex;align-items:center;justify-content:space-between;height:60px;gap:18px}
-  nav .logo{font:800 15px/1 var(--sans);letter-spacing:.02em;text-transform:uppercase;display:flex;align-items:center;gap:10px;color:var(--text)}
-  nav .logo:hover{text-decoration:none}nav .logo .lc-mark{color:var(--accent)}nav .logo b{font-weight:800}
-  nav .logo .lc-dim{color:var(--muted);font-weight:500;text-transform:none;letter-spacing:0;font-size:14px}
-  nav .links{display:flex;align-items:center;gap:22px}
-  nav .links a{color:var(--muted);font:500 12.5px/1 var(--mono);letter-spacing:.02em;margin:0}
-  nav .links a:hover,nav .links a.active{color:var(--text);text-decoration:none}
-  nav .links a.active{box-shadow:0 2px 0 var(--accent)}
-  nav .lc-gh{display:inline-flex}
-  .lc-theme{background:var(--panel);border:1px solid var(--line);color:var(--muted);width:32px;height:32px;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
-  .lc-theme:hover{color:var(--text)}
-  nav .links a.btn{display:inline-flex;align-items:center;padding:9px 13px;border-radius:3px;font:600 12px/1 var(--mono);letter-spacing:.04em;border:1px solid #C43C13;color:#16191D;
-    background:linear-gradient(180deg,#FF6B3F,#FF5A2B 55%,#EE4B1D);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 0 #A8320F,0 8px 18px -10px rgba(19,23,26,.55)}
-  nav .links a.btn:hover{color:#16191D}
-  @media(max-width:900px){nav .links a:not(.btn):not(.lc-gh){display:none}}
-  @media(max-width:560px){nav .logo .lc-dim{display:none}}
-  @media(max-width:380px){.lc-theme{display:none}}
-  .layout{max-width:1180px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:230px 1fr;gap:40px}
-  aside{position:sticky;top:60px;align-self:start;height:calc(100vh - 60px);overflow:auto;padding:28px 0}
-  aside h4{color:var(--muted);text-transform:uppercase;font:600 11px/1 var(--mono);letter-spacing:.14em;margin:22px 0 10px}
-  aside a{display:block;color:var(--muted);font-size:14px;padding:4px 0}
-  aside a:hover{color:var(--text);text-decoration:none}
-  main{padding:34px 0 90px;min-width:0}
-  h1{font-size:44px;font-weight:900;letter-spacing:-.04em;line-height:1;margin-bottom:12px}
-  .sub{color:var(--muted);font-size:17px;margin-bottom:8px}
-  h2{font-size:28px;font-weight:900;margin:52px 0 8px;padding-top:16px;border-top:1px solid var(--line);letter-spacing:-.035em}
-  h2:first-of-type{border-top:none}
-  h3{font-size:18px;margin:26px 0 8px}
-  h4.cmd{font:600 15px/1.4 var(--mono);margin:24px 0 6px;color:var(--accent)}
-  p{color:var(--muted);margin:8px 0}
-  p b,li b,td b{color:var(--text)}
-  ul{margin:8px 0 8px 20px;color:var(--muted)}li{margin:4px 0}
-  code{background:var(--panel);border:1px solid var(--line);border-radius:2px;padding:1.5px 6px;font-size:13px;color:var(--code-ink)}
-  pre{background:var(--panel2);border:1px solid var(--pre-line,#949C96);box-shadow:var(--pre-depth,inset 0 2px 12px rgba(0,0,0,.5),0 1px 0 rgba(255,255,255,.6));border-radius:3px;padding:15px 18px;overflow:auto;margin:12px 0;font-size:13px;line-height:1.6;color:var(--pre-ink)}
-  pre code{background:none;border:none;padding:0;color:inherit}
-  .muted{color:var(--muted)}
-  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
-  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{color:var(--muted);font:600 11px/1.3 var(--mono);text-transform:uppercase;letter-spacing:.12em}
-  td:first-child{white-space:nowrap}
-  td code{font-size:12.5px}
-  .pill{display:inline-block;border:1px solid var(--line);border-radius:2px;padding:2px 9px;font-size:12px;color:var(--muted);margin-left:8px}
-  .note{background:rgba(255,90,43,.08);border:1px solid rgba(255,90,43,.35);border-radius:3px;padding:14px 16px;margin:16px 0;color:var(--text);font-size:14.5px}
-  .note b{color:var(--accent)}
-  .c-crit{color:var(--crit)}.c-low{color:var(--low)}
-  @media(max-width:820px){.layout{grid-template-columns:1fr}aside{display:none}table{display:block;overflow-x:auto}}
-</style>
+<link rel="icon" type="image/svg+xml" href="images/lenscheck-mark.svg">
+<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script>try { if (localStorage.getItem('lc-theme') === 'dark') document.documentElement.dataset.theme = 'dark' } catch {}</script>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
 </head>
-<body>
-<div class="spectrum"></div>
-<nav><div class="wrap">
-  <a class="logo" href="index.html">
-    <svg class="lc-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg>
-    <b>lenscheck</b><span class="lc-dim">-semantic-reviewer</span>
-  </a>
-  <div class="links">
-    <a href="index.html#how">How it works</a>
-    <a href="features.html">Features</a>
-    <a href="contract.html">Contract</a>
-    <a href="compare.html">Compare</a>
-    <a href="tutorial.html">Tutorial</a>
-    <a href="docs.html" class="active">Docs</a>
-    <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-    </a>
-    <button class="lc-theme" type="button" aria-label="Toggle dark mode" title="Toggle theme" onclick="lcTheme()">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
-    </button>
-    <a class="btn primary sm" href="index.html#setup">Install</a>
+<body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<nav class="topbar" aria-label="Main">
+  <div class="wrap">
+    <a class="logo" href="index.html"><img src="images/lenscheck-mark.svg" alt="" width="30" height="30">Lenscheck</a>
+    <div class="links" id="navigation">
+      <a href="index.html#how">How it works</a>
+      <a href="features.html">Features</a>
+      <a href="compare.html">Compare</a>
+      <a href="contract.html">Contract</a>
+      <a href="tutorial.html">Tutorial</a>
+      <a href="docs.html" aria-current="page">Docs</a>
+    </div>
+    <div class="tools">
+      <button class="theme icon" type="button" aria-label="Dark mode" aria-pressed="false" title="Switch theme"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg></button>
+      <a class="github" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg><span>GitHub</span></a>
+      <a class="btn small" href="index.html#setup"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 7 7-7 7m9 0h7"/></svg> Install</a>
+      <button type="button" class="menu icon" aria-expanded="false" aria-controls="navigation" aria-label="Menu"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 17h18"/></svg><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+    </div>
   </div>
-</div></nav>
+</nav>
 
-<div class="layout">
-<aside>
-  <h4>Start</h4>
+<main class="wrap reader" id="main">
+<aside aria-label="On this page">
+  <button class="toc-toggle" type="button" aria-controls="toc" aria-expanded="false"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg> On this page <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+  <div id="toc" class="toc">
+  <div class="filter" hidden>
+    <input type="search" autocomplete="off" placeholder="Filter commands" aria-label="Filter commands and sections">
+    <small role="status"></small>
+  </div>
+  <div class="toc-title">Start</div>
   <a href="#install">Install</a>
   <a href="#concepts">Concepts</a>
-  <h4>Reviewer</h4>
+  <div class="toc-title">Reviewer</div>
   <a href="#reviewer">Overview</a>
+  <a href="#review-modes">Review modes</a>
+  <a href="#repo-config">Repo config</a>
   <a href="#r-review">lenscheck review</a>
   <a href="#r-post">lenscheck post</a>
   <a href="#r-serve">lenscheck serve</a>
@@ -111,10 +59,11 @@
   <a href="#r-provenance">lenscheck provenance</a>
   <a href="#r-flow">lenscheck flow</a>
   <a href="#r-dashboard">lenscheck dashboard</a>
+  <a href="#tracked">Tracked findings</a>
   <a href="#r-policy">lenscheck policy</a>
   <a href="#r-init">lenscheck init</a>
   <a href="#r-action">GitHub Action</a>
-  <h4>Contract</h4>
+  <div class="toc-title">Contract</div>
   <a href="#contract">Overview</a>
   <a href="#c-decorators">Decorators</a>
   <a href="#c-guard">Guard &amp; middleware</a>
@@ -122,72 +71,113 @@
   <a href="#c-diff">diff</a>
   <a href="#c-invariants">invariants</a>
   <a href="#c-suggest">suggest</a>
-  <h4>Together</h4>
-  <a href="#bridge">The bridge</a>
-  <a href="#ci">Full CI</a>
+  <div class="toc-title">Together</div>
+  <a href="#bridge">Runtime evidence</a>
+  <a href="#ci">CI example</a>
+  </div>
 </aside>
-
-<main>
+<article>
+  <div class="eyebrow">Reference · Lenscheck 5.4.0</div>
   <h1>Lenscheck documentation</h1>
-  <p class="sub">Two packages. Every command, flag, and CI recipe in one place.</p>
-
-  <h2 id="install">Install</h2>
+  <p class="lead">Use the reviewer to inspect a pull request from Git snapshots. Add the optional contract package when you need observations from a running application.</p>
+  <div class="jump"><a href="#r-review">Review a PR</a><a href="#r-action">Add the GitHub Action</a><a href="#contract">Runtime contract</a></div>
+  <h2 id="install">Installation</h2>
+  <p>For your first review, install the reviewer and run it from a feature branch. Lenscheck compares the branch with the default branch and writes <code>pr_review.md</code>.</p>
+  <p><a href="review.html">Read your first report</a> to see what the colors mean, how to follow source locations and when a review can fail CI.</p>
+  <pre><code>pip install lenscheck-semantic-reviewer
+lenscheck review</code></pre>
   <table>
     <tr><th>Package</th><th>Install</th><th>Where it runs</th></tr>
-    <tr><td><b>lenscheck-semantic-reviewer</b></td><td><code>pip install lenscheck-semantic-reviewer</code></td><td>Your CI (a GitHub Action / CLI). Never imported by your app.</td></tr>
-    <tr><td><b>lenscheck-contract</b></td><td><code>pip install lenscheck-contract</code></td><td>Inside your Django app (a real dependency).</td></tr>
+    <tr><td><a href="https://pypi.org/project/lenscheck-semantic-reviewer/">lenscheck-semantic-reviewer</a></td><td><code>pip install lenscheck-semantic-reviewer</code></td><td>On your machine or in CI. The reviewer runs independently of your app.</td></tr>
+    <tr><td><a href="https://pypi.org/project/lenscheck-contract/">lenscheck-contract</a></td><td><code>pip install lenscheck-contract</code></td><td>Inside your Django app (a real dependency).</td></tr>
   </table>
   <p>The reviewer needs Python 3.9+, plus <code>git</code> and <code>tar</code>. The contract needs Python 3.10+ and, for the Django features, <code>django&gt;=4.2</code>.</p>
-  <p>The reviewer also comes as Linux packages and an image, from each <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">release</a>:</p>
+  <p>For Linux, download the package in the first column and run the command from your download directory. You can also browse the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">release assets</a> or pull the Docker image.</p>
   <table>
     <tr><th>Form</th><th>Install</th><th>Notes</th></tr>
-    <tr><td><b>.deb</b></td><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">download</a>, then <code>sudo apt install ./lenscheck_latest_all.deb</code></td><td>Debian, Ubuntu. Runs on the system <code>python3</code> (3.9+); pulls in <code>git</code> and <code>tar</code>, recommends <code>gh</code>.</td></tr>
-    <tr><td><b>.rpm</b></td><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">download</a>, then <code>sudo dnf install ./lenscheck-latest.noarch.rpm</code></td><td>Fedora, RHEL. Same as the .deb.</td></tr>
-    <tr><td><b>Docker</b></td><td><code>docker pull ghcr.io/ankushsinghgandhi/lenscheck</code> or <code>docker pull ankushsinghgandhi/lenscheck</code> (Docker Hub)</td><td>The team dashboard by default, data in <code>/data</code>; refuses to serve without <code>LENSCHECK_TOKEN</code> or an SSO proxy. amd64 and arm64.</td></tr>
+    <tr><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">.deb</a></td><td><code>sudo apt install ./lenscheck_latest_all.deb</code></td><td>Debian, Ubuntu. Runs on the system <code>python3</code> (3.9+); pulls in <code>git</code> and <code>tar</code>, recommends <code>gh</code>.</td></tr>
+    <tr><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">.rpm</a></td><td><code>sudo dnf install ./lenscheck-latest.noarch.rpm</code></td><td>Fedora, RHEL. Same as the .deb.</td></tr>
+    <tr><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pkgs/container/lenscheck">GitHub Container Registry</a></td><td><code>docker pull ghcr.io/ankushsinghgandhi/lenscheck</code></td><td rowspan="2">The image serves the team dashboard by default and stores data in <code>/data</code>. Configure <code>LENSCHECK_TOKEN</code> or an SSO proxy before starting it. Supports amd64 and arm64.</td></tr>
+    <tr><td><a href="https://hub.docker.com/r/ankushsinghgandhi/lenscheck">Docker Hub</a></td><td><code>docker pull ankushsinghgandhi/lenscheck</code></td></tr>
   </table>
 
-  <h2 id="concepts">Two vantage points</h2>
+  <h2 id="concepts">Static and runtime analysis</h2>
   <table>
-    <tr><th></th><th>lenscheck-semantic-reviewer</th><th>lenscheck-contract</th></tr>
-    <tr><td><b>Sees</b></td><td>the PR diff, statically (AST)</td><td>the real app at startup + runtime</td></tr>
-    <tr><td><b>Output</b></td><td>a comment on the PR</td><td>fails CI (diff) + blocks calls (guard)</td></tr>
-    <tr><td><b>Setup</b></td><td>none — add the Action</td><td>export in CI + optional middleware</td></tr>
+    <tr><th>Aspect</th><th>lenscheck-semantic-reviewer</th><th>lenscheck-contract</th></tr>
+    <tr><td><b>Sees</b></td><td>the base and head snapshots (Python ASTs)</td><td>the real app at startup + runtime</td></tr>
+    <tr><td><b>Output</b></td><td>reports and optional PR comments</td><td>contract diffs and optional runtime enforcement</td></tr>
+    <tr><td><b>Setup</b></td><td>install the CLI or use the Action</td><td>export in CI + optional middleware</td></tr>
     <tr><td><b>Imported?</b></td><td>no — it's a tool</td><td>yes — decorators + middleware</td></tr>
   </table>
 
   <!-- ============================ REVIEWER ============================ -->
-  <h2 id="reviewer">🔎 lenscheck-semantic-reviewer</h2>
-  <p>A semantic PR reviewer for Python web apps. It reads the diff, tells you which endpoints, login checks, tables and outside calls changed and where to look, and can enforce a confirmed invariant corpus — <b>no LLM</b>, no API key. CLI entrypoint: <code>lenscheck</code>.</p>
+  <h2 id="reviewer">Semantic reviewer</h2>
+  <p>The <code>lenscheck</code> CLI traces changes to routes, login checks, database access and external calls. It parses Python without starting the application or using an LLM.</p>
 
-  <h4 class="cmd" id="r-review">lenscheck review</h4>
-  <p>Run a semantic review of a PR or commit range. With no <code>repo</code>, it reviews the current git repo's branch vs. its default branch.</p>
-  <pre><code>lenscheck review &lt;repo|url&gt; --pr 128 --out pr_review.md --json pr_review.json</code></pre>
+  <h3 id="review-modes">Review modes</h3>
+  <p>When an endpoint writes data or handles personal information and Lenscheck cannot confirm a login check, <code>balanced</code> and <code>quiet</code> ask you to verify it in orange. <code>strict</code> marks it red. Confirmed critical findings stay red in all three modes. <a href="review.html#modes">Compare the PR comments and CI effects</a>.</p>
+  <pre><code>lenscheck review --mode quiet --comment pr_comment.md
+lenscheck map . --mode strict --risky</code></pre>
+  <p>The CLI uses an explicit <code>--mode</code> first. For <code>review</code>, a supplied <a href="#r-policy">policy</a> can provide the mode next. Both commands then fall back to <code>LENSCHECK_MODE</code> and finally <code>balanced</code>. In the <a href="#r-action">GitHub Action</a>, a policy mode takes precedence over the workflow input.</p>
+
+  <h3 id="repo-config">Repo config</h3>
+  <p>Use <code>.lenscheck/config.json</code> in the repository root to describe project-specific checks, fields and routes. For example, a staff decorator might verify a user while a mobile app key identifies only the client.</p>
+  <pre><code>{
+  "auth": {
+    "staff_only": "login",
+    "ApiKeyPermission": "app-key"
+  },
+  "pii_fields": [
+    "guardian_mobile",
+    "roll_number"
+  ],
+  "money_words": ["wallet", "payout"]
+}</code></pre>
+  <ul>
+    <li><code>auth</code> recognizes Django and DRF permissions, view decorators, Flask decorators and FastAPI dependencies. Use <code>login</code> only when the check verifies the user. If that entry alone lowers a finding, the PR comment explains why.</li>
+    <li><code>pii_fields</code> adds personal data field names. Choose specific names because they can match across models, projected fields and raw SQL.</li>
+    <li><code>money_words</code> adds route terms to the built-in payment checks. Both lists extend detection without removing built-in matches.</li>
+  </ul>
+  <p>Reviews use the base branch’s config and flag PRs that change it. Lenscheck warns about invalid config and ignores it. Check <b>Settings → Repo config</b> to see what the dashboard loaded. Locally, edit and commit the file. On a team server, a lead or admin can propose a pull request with <code>LENSCHECK_REPO_WRITE_TOKEN</code> configured.</p>
+
+  <h3 class="cmd" id="r-review">lenscheck review</h3>
+  <p>Compare Git revisions or a GitHub pull request. Replace the example URL and PR number with your own. To review your current branch, run <code>lenscheck review</code> without arguments.</p>
+  <pre><code>lenscheck review https://github.com/acme/shop --pr 128 --out pr_review.md --json pr_review.json --comment pr_comment.md</code></pre>
   <table>
     <tr><th>Flag</th><th>What it does</th></tr>
     <tr><td><code>repo</code></td><td>Positional. Local path or git URL. Defaults to the current git repo.</td></tr>
     <tr><td><code>--pr N</code></td><td>Review a GitHub PR by number (needs a GitHub URL repo).</td></tr>
     <tr><td><code>--commit SHA</code></td><td>Review a single commit (its diff vs its parent).</td></tr>
-    <tr><td><code>--merge SHA</code></td><td>Review a merge commit (base <code>^1</code>, head <code>^2</code>).</td></tr>
+    <tr><td><code>--merge SHA</code></td><td>Compare the first parent with the merge commit itself.</td></tr>
     <tr><td><code>--base / --head</code></td><td>Explicit <code>base..head</code> range.</td></tr>
     <tr><td><code>--out FILE</code></td><td>Markdown review. Default <code>pr_review.md</code>.</td></tr>
     <tr><td><code>--json FILE</code></td><td>Structured review JSON (drives inline comments + labels).</td></tr>
     <tr><td><code>--html FILE</code></td><td>Self-contained HTML viewer.</td></tr>
     <tr><td><code>--invariants FILE</code></td><td>Confirmed invariant corpus JSON to enforce (see <a href="#bridge">the bridge</a>).</td></tr>
-    <tr><td><code>--fail-on {violation,crit}</code></td><td>Exit non-zero on 🔴 invariant violations (<code>violation</code>) or any 🔴 (<code>crit</code>).</td></tr>
+    <tr><td><code>--comment FILE</code></td><td>Write short Markdown for the PR. Use <a href="#r-post">post</a> to publish it.</td></tr>
+    <tr><td><code>--sarif FILE</code></td><td>Write SARIF 2.1.0 for code scanning.</td></tr>
+    <tr><td><code>--policy SOURCE</code></td><td>Apply accepted findings from a team policy.</td></tr>
+    <tr><td><code>--crossrepo PATH ...</code></td><td>Include impact on other local repositories.</td></tr>
+    <tr><td><code>--runtime FILE</code></td><td>Add evidence from a JSON recording.</td></tr>
+    <tr><td><code>--mode MODE</code></td><td>Choose <a href="#review-modes">strict, balanced or quiet</a> for login uncertainty and the PR comment.</td></tr>
+    <tr><td><code>--fail-on {violation,crit}</code></td><td>By default reviews are advisory. <code>violation</code> fails on new team rule violations or weakenings. <code>crit</code> also fails on critical semantic changes.</td></tr>
   </table>
+  <div class="note">A weaker guard, a mismatch with the PR description or a new dependency capability alone does not fail the CLI gate. <a href="review.html#gates">Compare the report, PR label and CI result</a>.</div>
 
-  <h4 class="cmd" id="r-post">lenscheck post</h4>
-  <p>Post a review to a PR — a sticky summary comment, optional inline comments, and one triage label.</p>
-  <pre><code>lenscheck post 128 pr_review.md --json pr_review.json --inline --label</code></pre>
+  <h3 class="cmd" id="r-post">lenscheck post</h3>
+  <p>Publish the <a href="#r-review">review summary</a> with an authenticated GitHub CLI (<code>gh</code>). Lenscheck updates its existing PR comment on subsequent runs. GitHub Actions provides <code>GITHUB_REPOSITORY</code>. Locally, set it to your target <code>OWNER/REPO</code> before posting.</p>
+  <p>Preview the comment, inline notes and label first. Remove <code>--dry-run</code> to publish them.</p>
+  <pre><code>lenscheck post 128 pr_comment.md --json pr_review.json --inline --label --dry-run</code></pre>
   <table>
     <tr><th>Arg</th><th>What it does</th></tr>
-    <tr><td><code>pr file</code></td><td>Positional: the PR number and the markdown review file.</td></tr>
+    <tr><td><code>pr file</code></td><td>Positional: the PR number and the Markdown comment file.</td></tr>
     <tr><td><code>--json FILE</code></td><td>The review JSON (required for <code>--inline</code> / <code>--label</code>).</td></tr>
-    <tr><td><code>--inline</code></td><td>Pin each finding as an inline comment on the exact changed line.</td></tr>
+    <tr><td><code>--inline</code></td><td>Group changes by eligible diff line and post up to ten inline comments. Other changes stay in the summary.</td></tr>
     <tr><td><code>--label</code></td><td>Apply one <code>lenscheck:*</code> triage label for the PR's top severity.</td></tr>
+    <tr><td><code>--dry-run</code></td><td>Print the planned changes without posting them to GitHub.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-serve">lenscheck serve</h4>
+  <h3 class="cmd" id="r-serve">lenscheck serve</h3>
   <p>Open the dashboard on your machine (<code>http://127.0.0.1:8765/dashboard</code>): the Impact report, repo map, flow, cross-repo, audit and rule discovery, on your working copies. A repo is a path or a git URL; an empty branch means the working tree, and a working copy is never fetched or reset. The team server runs the same page with <code>lenscheck dashboard serve</code>.</p>
   <pre><code>cd your-repo &amp;&amp; lenscheck serve --port 8765</code></pre>
   <p><a href="tutorial.html">Your laptop or your team, step by step with screenshots →</a></p>
@@ -203,16 +193,24 @@
     <tr><td><code>LENSCHECK_TOKEN</code> · <code>LENSCHECK_ALLOWED_REPOS</code> · <code>LENSCHECK_BASE_PATH</code></td><td>Auth token, repo allowlist, and base path when hosting the UI.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-invariants">lenscheck invariants</h4>
-  <p>Discover <i>candidate</i> invariants from a repo's history (ranked by how persistently they held), for a human to confirm into a corpus. <span class="pill">the reviewer's own discovery — see also <a href="#c-invariants">lenscheck-contract invariants</a></span></p>
-  <pre><code>lenscheck invariants &lt;repo&gt; --snapshots 40 --out invariants.discovered.json</code></pre>
+  <h3 class="cmd" id="r-invariants">lenscheck invariants</h3>
+  <p>Mine rule candidates from Git history. Review the candidates manually or use <code>--bootstrap</code> to confirm universal and boundary rules and record existing exceptions. Use <code>--baseline FILE</code> to supply shared rules. You can also <a href="#c-invariants">export rules from the contract</a>.</p>
+  <pre><code>lenscheck invariants . --snapshots 40 --out invariants.discovered.json
+lenscheck invariants --confirm --in invariants.discovered.json --corpus invariants.confirmed.json
+lenscheck review --invariants invariants.confirmed.json</code></pre>
   <table>
     <tr><td><code>repo</code></td><td>Repo to sample.</td></tr>
-    <tr><td><code>--snapshots N</code></td><td>How many commits across history to sample.</td></tr>
+    <tr><td><code>--snapshots N</code></td><td>How many commits across history to sample. Defaults to 6.</td></tr>
     <tr><td><code>--out FILE</code></td><td>Discovered corpus. Default <code>invariants.discovered.json</code>.</td></tr>
+    <tr><td><code>--report FILE</code></td><td>Save the discovery summary as Markdown. Defaults to <code>invariants_report.md</code>.</td></tr>
+    <tr><td><code>--confirm</code></td><td>Review candidates interactively. <code>--in FILE</code> selects the candidate list and <code>--corpus FILE</code> selects the confirmed rules file.</td></tr>
+    <tr><td><code>--id ID</code></td><td>Repeat to confirm selected IDs without prompting. <code>--all</code> confirms every candidate. Use <code>--owner NAME</code> to record who owns the rules.</td></tr>
+    <tr><td><code>--drop-baseline</code></td><td>During confirmation, count existing exceptions as violations instead of preserving them as the starting baseline.</td></tr>
+    <tr><td><code>--bootstrap</code></td><td>Write a confirmed baseline to <code>lenscheck-invariants.json</code> or the path given to <code>--out</code>. Optionally seed it with <code>--baseline FILE</code>.</td></tr>
+    <tr><td><code>--blame ID</code></td><td>Find when a rule broke. Limit the search with <code>--route ROUTE</code> or use <code>--exact</code> to narrow the sampled interval to a commit.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-digest">lenscheck digest</h4>
+  <h3 class="cmd" id="r-digest">lenscheck digest</h3>
   <p>Org-wide leadership roll-up from the labels Lenscheck applies to PRs.</p>
   <pre><code>lenscheck digest --org my-org --repos repos.txt --slack $SLACK_WEBHOOK</code></pre>
   <table>
@@ -221,40 +219,58 @@
     <tr><td><code>--slack URL</code></td><td>Slack incoming-webhook to post the digest to.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-crossrepo">lenscheck crossrepo</h4>
-  <p>Shared database tables across two or more repos: who writes, who reads, down to <code>route → handler → file:line</code>, including background jobs. Grouped worst-first: 🔴 multi-writer, 🟡 producer → consumer, read-only. Also lists cross-repo API calls. <span class="pill">new in 3.0</span></p>
+  <h3 class="cmd" id="r-crossrepo">lenscheck crossrepo</h3>
+  <p>Inspect shared tables across services and trace readers and writers back to routes, handlers and source lines. Tables with multiple writers come first, then producer and consumer pairs, then read-only tables. The report also links calls between services.</p>
   <pre><code>lenscheck crossrepo ./orders ./billing --html crossrepo.html</code></pre>
   <table>
     <tr><td><code>repos</code></td><td>Two or more repos as <code>PATH</code> or <code>PATH@BRANCH</code> (a branch is analyzed in a throwaway worktree).</td></tr>
     <tr><td><code>--html FILE</code> / <code>--out FILE</code></td><td>Self-contained HTML report / JSON.</td></tr>
     <tr><td><code>--writes-only</code></td><td>Keep only write coupling (multi-writer + producer/consumer).</td></tr>
     <tr><td><code>--schema FILE</code></td><td>DB unique keys (from <code>schema_dump</code>) → a column-level "coordinate on unique key" rule.</td></tr>
-    <tr><td><code>--changed PATH</code> / <code>--since REF</code></td><td>Blast-radius mode: only the shared tables and API links this repo's changes touch.</td></tr>
-    <tr><td><code>--no-cache</code></td><td>Re-extract every repo (default caches per repo by git HEAD).</td></tr>
+    <tr><td><code>--changed PATH</code> / <code>--since REF</code></td><td>Show shared tables and API links affected by changes in one of the listed repos. By default this compares uncommitted changes with <code>HEAD</code>. Use <code>--since</code> to choose another ref.</td></tr>
+    <tr><td><code>--no-cache</code></td><td>Rebuild all repository facts without the cache.</td></tr>
+    <tr><td><code>--db NAME=ALIAS</code></td><td>Group repositories by database. Repeat for each folder name. Tables with the same name only match within an alias. Unlisted repositories share the default database.</td></tr>
+    <tr><td><code>--compact</code></td><td>Write JSON on one line.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-map">lenscheck map</h4>
+  <p>For example, these two repositories share a database while the audit service uses its own. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CROSSREPO.md">Read the cross-repo guide</a>.</p>
+  <pre><code>lenscheck crossrepo ./orders ./billing ./audit --db orders=main --db billing=main --db audit=logs</code></pre>
+
+  <h3 class="cmd" id="r-map">lenscheck map</h3>
   <p>Every endpoint in a repo, grouped by app, worst-first.</p>
   <pre><code>lenscheck map . --risky --html map.html</code></pre>
   <table>
-    <tr><td><code>--risky</code></td><td>Only 🔴/🟠 endpoints (the security view).</td></tr>
+    <tr><td><code>--mode MODE</code></td><td>Use the same <a href="#review-modes">login ranking</a> as your review. Choose <code>strict</code>, <code>balanced</code> or <code>quiet</code>.</td></tr>
+    <tr><td><code>--risky</code></td><td>Show only critical and high-risk endpoints.</td></tr>
     <tr><td><code>--app APP</code></td><td>One app only.</td></tr>
     <tr><td><code>--json</code> / <code>--html</code></td><td>Write JSON / a self-contained HTML map.</td></tr>
+    <tr><td><code>--out FILE</code></td><td>Save the Markdown map. With no output flags the map prints to the terminal.</td></tr>
+    <tr><td><code>--seed FILE</code></td><td>Write candidate rules. Confirm the rules you want before using them in reviews.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-provenance">lenscheck provenance</h4>
-  <p>Table → endpoint code map plus candidate data-consistency rules, as JSON. Facts only (table, endpoint and FK names, no source), so it is safe to share.</p>
+  <h3 class="cmd" id="r-provenance">lenscheck provenance</h3>
+  <p>Map database tables to endpoints and generate candidate consistency rules. Review table names, endpoints and foreign keys for sensitive information before sharing an export.</p>
   <pre><code>lenscheck provenance . --out facts.json</code></pre>
+  <p>By default JSON goes to standard output. <code>--compact</code> puts it on one line. Use <code>--yaml consistency_rules.yaml</code> to also export rules based on foreign keys.</p>
 
-  <h4 class="cmd" id="r-flow">lenscheck flow</h4>
+  <h3 class="cmd" id="r-flow">lenscheck flow</h3>
   <p>One entrypoint end to end — a route, Celery task, management command or signal — as ordered steps, the conditions that branch it, and the tables each step reads or writes. Follows background jobs and cross-repo hops. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/FLOW.md">Guide</a>.</p>
-  <pre><code>lenscheck flow . "user login"              # by name
-lenscheck flow . --list                    # every entrypoint to pick from
-lenscheck flow . "checkout" --html flow.html
-lenscheck flow . "checkout" --explain      # optional overview written by Claude (needs the Claude Code CLI)</code></pre>
+  <p>Start with <code>--list</code>. Replace <code>checkout</code> with an entrypoint in your repository. If the query matches several handlers, use <code>--pick N</code> with the number shown in the results.</p>
+  <pre><code>lenscheck flow . --list
+lenscheck flow . "checkout" --html flow.html --out flow.json</code></pre>
+  <table>
+    <tr><th scope="col">Option</th><th scope="col">When to use it</th></tr>
+    <tr><td><code>--all</code></td><td>Keep helper calls even when they add no new facts.</td></tr>
+    <tr><td><code>--crossrepo PATH ...</code></td><td>Follow a flow into other repos. Repeat <code>--follow REPO:ROUTE</code> to choose specific readers of a shared table.</td></tr>
+    <tr><td><code>--screen [STEP=]PATH</code></td><td>Attach a screenshot to an HTML step. Repeat for multiple images.</td></tr>
+    <tr><td><code>--journey FILE</code></td><td>Trace several entrypoints in order from a YAML or JSON file.</td></tr>
+    <tr><td><code>--catalog</code></td><td>Group entrypoints by app. Add <code>--journeys DIR</code> to include saved journeys and <code>--json FILE</code> to export the catalog. For a single trace, use <code>--out FILE</code>.</td></tr>
+  </table>
+  <p>Optional <code>--explain</code> sends a summary to the Claude Code CLI and requires <code>--html FILE</code>. Use <code>--explain-model MODEL</code> to choose the model or <code>--refresh-explain</code> to ignore the cached explanation. Ordinary traces work without Claude.</p>
+  <pre><code>lenscheck flow . "checkout" --html flow.html --explain</code></pre>
 
-  <h4 class="cmd" id="r-dashboard">lenscheck dashboard</h4>
-  <p>Every repo on one page: risk trend, open writes, PII inventory, shared tables, invariants, flow catalog, PR feed, weekly Slack digest. Analysis runs ahead of time into one <code>dashboard.json</code>, so the page is instant. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Deployment guide</a>.</p>
+  <h3 class="cmd" id="r-dashboard">lenscheck dashboard</h3>
+  <p>Track trends, open writes, personal data, shared tables and PRs across repositories. The worker refreshes <code>dashboard.json</code> for the overview and can post a weekly Slack digest. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Deployment guide</a>.</p>
   <pre><code>lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
 lenscheck serve                                            # your laptop → http://127.0.0.1:8765/dashboard
 lenscheck dashboard serve                                  # the team server, behind your SSO proxy
@@ -267,28 +283,43 @@ lenscheck dashboard worker --once --clone-dir /data/repos  # one cycle, from cro
     <tr><td><code>worker</code></td><td>Sync, poll and refresh on a schedule, plus a Monday digest to <code>--alert-webhook</code>. <code>--once</code> runs one cycle.</td></tr>
     <tr><td><code>sync</code></td><td>Clone or update every monitored repo under <code>--clone-dir</code>. A token reaches git only through the environment.</td></tr>
     <tr><td><code>poll</code></td><td>The PR bot for repos without GitHub Actions: comment, label, and a <code>lenscheck</code> commit status you can require.</td></tr>
-    <tr><td><code>digest</code></td><td>The weekly summary; <code>--slack URL</code> posts it.</td></tr>
+    <tr><td><code>digest</code></td><td>Generate the weekly summary. Use <code>--slack URL</code> to post it.</td></tr>
   </table>
 
-  <h4 class="cmd" id="r-policy">lenscheck policy</h4>
+  <p><b>Choose repositories.</b> For <code>refresh</code> and <code>poll</code>, pass paths or use <code>--repos-file FILE</code> with one path per line. For monitored repositories, use <code>--policy SOURCE</code> and <code>--clone-dir DIR</code>. Use the same <code>--out DIR</code> across jobs that share dashboard data.</p>
+  <p><b>Preview the PR bot.</b> Use <code>poll --dry-run</code> before enabling posting. The bot and worker default to <code>--fail-on violation</code>. The GitHub Action defaults to advisory mode. <a href="tutorial.html#team">Set up the team server</a>.</p>
+  <pre><code>lenscheck dashboard poll ./orders ./billing --dry-run</code></pre>
+  <p><b>Schedule updates.</b> The worker polls every 300 seconds and refreshes every 900 seconds. Change those intervals with <code>--poll-every</code> and <code>--refresh-every</code>. Set <code>--name</code> for the dashboard title and <code>--url</code> for digest links.</p>
+
+  <h3 id="tracked">Tracked findings</h3>
+  <p>Select <b>Track</b> on an Audit row and open <b>Tracked</b>. Mark a finding resolved with a PR or commit note, or reopen it. Only <b>Recheck</b> verifies a fix by running the audit again.</p>
+  <ul>
+    <li><b>Local dashboard</b> checks your working tree, including uncommitted edits. Your list lives in <code>~/.cache/lenscheck/tracked.json</code>.</li>
+    <li><b>Team server</b> checks the latest commit on the selected branch. The team shares <code>&lt;out&gt;/tracked.json</code>.</li>
+  </ul>
+  <p>A red finding that drops to orange stays open. Red and orange findings need to drop below orange, and yellow needs to drop to green. A resolved finding reopens if the issue persists. If the endpoint disappears, check for a renamed route before closing the investigation.</p>
+
+  <h3 class="cmd" id="r-policy">lenscheck policy</h3>
   <p>One settings file (<code>lenscheck-policy.json</code>) for the org: per repo and PR base branch, who reviews (the Action or the bot) and how strict the gate is; plus monitored repos, SSO groups → five roles, and accepted findings. Keep it on a protected branch of a separate repo — a PR must never edit its own gate.</p>
   <pre><code>{"version": 1,
  "default": {"runner": "actions", "rules": [{"base": "*", "fail_on": "violation"}]},
- "repos": {"acme/shop": {"runner": "actions", "rules": [
+ "repos": {"acme/shop": {"runner": "actions", "mode": "balanced", "rules": [
      {"base": "main", "fail_on": "violation"},
      {"base": "release/*", "fail_on": "crit"},
      {"base": "*", "fail_on": "none"}]}},
- "monitor": ["acme/shop", "acme/billing"]}
-
-lenscheck policy validate file:lenscheck-policy.json
+ "monitor": ["acme/shop", "acme/billing"]}</code></pre>
+  <p>Set <code>mode</code> beside <code>runner</code> for the default or an individual repository. The dashboard uses it for Audit, the repo map and trends. Switching to or from <code>strict</code> restarts the trend because the counts change.</p>
+  <p>Save the example as <code>lenscheck-policy.json</code>. Validate the file and check which rule applies to a release branch.</p>
+  <pre><code>lenscheck policy validate file:lenscheck-policy.json
 lenscheck policy check --policy file:lenscheck-policy.json --repo acme/shop --base release/2 --runner actions</code></pre>
+  <p>Choose <code>--runner actions</code> or <code>--runner bot</code>. A rule set to <code>off</code> skips review. A rule set to <code>none</code> still runs the review. If the policy cannot be read, <code>check</code> runs with <code>--fallback-fail-on</code> (default <code>none</code>). Use <code>--github-output FILE</code> to append the run decision, gate, mode and reason.</p>
 
-  <h4 class="cmd" id="r-init">lenscheck init</h4>
-  <p>Writes <code>.github/workflows/lenscheck.yml</code> in advisory mode (comments, never blocks). <code>--gate</code> blocks merges on a confirmed-rule violation; <code>--force</code> overwrites.</p>
+  <h3 class="cmd" id="r-init">lenscheck init</h3>
+  <p>Writes <code>.github/workflows/lenscheck.yml</code> in advisory mode. <code>--gate</code> sets <code>fail_on: violation</code>. To check your confirmed rules, also set the <code>invariants</code> input to the rules file. If a workflow already exists, edit it directly or use <code>--force</code> to replace it.</p>
   <pre><code>lenscheck init</code></pre>
 
   <h3 id="r-action">GitHub Action</h3>
-  <p>The zero-setup path. Add it to a <code>pull_request</code> workflow.</p>
+  <p>Add this example to a pull request workflow. It explicitly enables inline comments and a critical gate. Omit those two inputs for the default advisory review.</p>
   <pre><code>name: lenscheck
 on: pull_request
 permissions: { contents: read, pull-requests: write, issues: write }
@@ -301,27 +332,29 @@ jobs:
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          mode: balanced         # strict | balanced | quiet
           fail_on: crit          # violation | crit | none
           inline: true
           label: true</code></pre>
   <table>
     <tr><th>Input</th><th>Default</th><th>What it does</th></tr>
     <tr><td><code>github_token</code></td><td><code>${{ github.token }}</code></td><td>Token for PR data + posting the comment.</td></tr>
+    <tr><td><code>mode</code></td><td><code>balanced</code></td><td>Choose <a href="#review-modes">strict, balanced or quiet</a>. A mode set by the policy overrides this input.</td></tr>
     <tr><td><code>fail_on</code></td><td><code>none</code></td><td><code>violation</code>, <code>crit</code>, or <code>none</code> — when to fail the build.</td></tr>
-    <tr><td><code>mode</code></td><td><code>balanced</code></td><td><code>strict</code> (an unknown login is 🔴, every item listed), <code>balanced</code> (🟠 “verify”), or <code>quiet</code> (the comment shows only 🔴/🟠). A confirmed 🔴 is 🔴 in every mode; the settings file’s mode wins.</td></tr>
     <tr><td><code>invariants</code></td><td>—</td><td>Path to a confirmed invariants JSON to enforce.</td></tr>
     <tr><td><code>comment</code></td><td><code>true</code></td><td>Post the review as a sticky PR comment.</td></tr>
-    <tr><td><code>inline</code></td><td><code>true</code></td><td>Pin each finding on its exact changed line.</td></tr>
+    <tr><td><code>inline</code></td><td><code>false</code></td><td>Post comments on eligible changed lines.</td></tr>
     <tr><td><code>label</code></td><td><code>true</code></td><td>Apply one <code>lenscheck:*</code> triage label (needs <code>issues: write</code>).</td></tr>
     <tr><td><code>scan_deps</code></td><td><code>true</code></td><td>Scan bumped dependencies for new capabilities via PyPI.</td></tr>
     <tr><td><code>policy</code></td><td>—</td><td>Branch rules: <code>github:OWNER/REPO/PATH@REF</code> or a path. Decides, per PR base branch, whether to run and the <code>fail_on</code>.</td></tr>
     <tr><td><code>policy_token</code></td><td><code>github_token</code></td><td>Token that can read the policy repo.</td></tr>
+    <tr><td><code>upload_sarif</code></td><td><code>false</code></td><td>Upload results to GitHub code scanning. Requires <code>security-events: write</code>.</td></tr>
   </table>
-  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>) and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
+  <p>Check <code>ran</code> in later steps. It is <code>false</code> when policy skips the review. On a completed run, <code>review_markdown</code>, <code>review_comment</code> and <code>review_sarif</code> point to <code>pr_review.md</code>, <code>pr_comment.md</code> and <code>pr_review.sarif</code>.</p>
 
   <!-- ============================ CONTRACT ============================ -->
-  <h2 id="contract">🛡️ lenscheck-contract</h2>
-  <p>Your Django backend keeps a list of what it does — and can't lie about it. It records routes, models, and effects at runtime, diffs that contract in CI, and blocks undeclared effects while the app runs. CLI entrypoint: <code>lenscheck-contract</code>.</p>
+  <h2 id="contract">Runtime contract</h2>
+  <p>The separate <code><a href="https://github.com/AnkushSinghGandhi/lenscheck-contract">lenscheck-contract</a></code> package records framework routes, models and declared effects. The examples below use Django.</p>
 
   <h3 id="c-decorators">Decorators</h3>
   <p>Optional — Level&nbsp;1 works with zero code. Declare what matters and the guard can enforce it.</p>
@@ -343,7 +376,7 @@ def nightly(): ...</code></pre>
   </table>
 
   <h3 id="c-guard">Guard &amp; middleware</h3>
-  <p>The guard hooks the socket layer once — so <code>requests</code>, <code>httpx</code>, <code>urllib</code>, <code>boto3</code>, <code>smtplib</code> and anything else are all covered. An undeclared call in <code>error</code> mode never leaves the process.</p>
+  <p>The guard monitors socket calls from clients such as <code>requests</code>, <code>httpx</code> and <code>urllib</code>. Start with <code>record</code> in tests to identify the destinations each handler uses.</p>
   <pre><code># settings.py
 MIDDLEWARE = ["lenscheck_contract.middleware.ContractMiddleware", ...]
 
@@ -359,7 +392,7 @@ guard.install(mode="error", allow=["net:*.internal"])   # off | record | warn | 
   </table>
   <p>Don't know what to declare? Run tests in <code>record</code> mode, dump <code>guard.suggestions()</code>, and feed it to <a href="#c-suggest"><code>lenscheck-contract suggest</code></a>.</p>
 
-  <h4 class="cmd" id="c-export">lenscheck-contract export</h4>
+  <h3 class="cmd" id="c-export">lenscheck-contract export</h3>
   <p>Write the contract as JSON. Reads Django's real router + model registry — routes built in loops and DRF routers included.</p>
   <pre><code>lenscheck-contract export --settings myproj.settings -o contract.json</code></pre>
   <table>
@@ -370,7 +403,7 @@ guard.install(mode="error", allow=["net:*.internal"])   # off | record | warn | 
     <tr><td><code>--no-django</code></td><td>Declarations only; skip Django probing.</td></tr>
   </table>
 
-  <h4 class="cmd" id="c-diff">lenscheck-contract diff</h4>
+  <h3 class="cmd" id="c-diff">lenscheck-contract diff</h3>
   <p>Compare two contract files (base vs head) and print what a reviewer cares about. This is the CI gate.</p>
   <pre><code>lenscheck-contract diff base.json head.json --markdown --fail-on risky</code></pre>
   <table>
@@ -379,7 +412,7 @@ guard.install(mode="error", allow=["net:*.internal"])   # off | record | warn | 
     <tr><td><code>--fail-on {never,risky,review,any}</code></td><td>Exit 1 at this severity. Default <code>never</code>. <code>risky</code> = auth weakening, new egress, dropped fields, relaxed uniqueness.</td></tr>
   </table>
 
-  <h4 class="cmd" id="c-invariants">lenscheck-contract invariants</h4>
+  <h3 class="cmd" id="c-invariants">lenscheck-contract invariants</h3>
   <p>Emit a confirmed-invariant corpus <b>for the reviewer's <code>--invariants</code></b>. This is the bridge — see below.</p>
   <pre><code>lenscheck-contract invariants --settings myproj.settings -o invariants.json</code></pre>
   <table>
@@ -387,7 +420,7 @@ guard.install(mode="error", allow=["net:*.internal"])   # off | record | warn | 
     <tr><td><code>--settings / --root / --import-module / --no-django</code></td><td>Same as <code>export</code>.</td></tr>
   </table>
 
-  <h4 class="cmd" id="c-suggest">lenscheck-contract suggest</h4>
+  <h3 class="cmd" id="c-suggest">lenscheck-contract suggest</h3>
   <p>Turn a recorded run into ready-to-paste decorators.</p>
   <pre><code>lenscheck-contract suggest observed.json     # prints @contract.effects(...) per handler</code></pre>
   <table>
@@ -395,22 +428,22 @@ guard.install(mode="error", allow=["net:*.internal"])   # off | record | warn | 
   </table>
 
   <!-- ============================ BRIDGE ============================ -->
-  <h2 id="bridge">🔗 The bridge: runtime truth → the reviewer</h2>
-  <p>On its own the reviewer <i>guesses</i> your invariants from git history. <code>lenscheck-contract</code> hands it the truth: your app's <b>declared egress destinations become an enforced allowlist</b>, and its auth/PII rules are confirmed. A brand-new domain sneaking into a PR then becomes a <span class="c-crit">🔴 critical</span> alert — grounded in fact.</p>
-  <pre><code># 1. export the real contract as an invariant corpus (runs your app)
+  <h2 id="bridge">Use runtime evidence in a review</h2>
+  <p>Export the application’s declared destinations and access rules to an invariant file. The reviewer can use this file to flag new destinations in a pull request.</p>
+  <pre><code># 1. Export the contract from the trusted base revision
 lenscheck-contract invariants --settings myproj.settings -o invariants.json
 
-# 2. hand it to the reviewer — it stops guessing, it enforces
-lenscheck review &lt;repo&gt; --pr 128 --invariants invariants.json --fail-on violation</code></pre>
-  <div class="note"><b>What gets enforced:</b> <code>external-egress-allowlist</code> (your declared <code>net:</code> destinations), <code>auth-before-write</code>, and <code>pii-egress-authed</code> — all marked <code>confirmed</code>, so the reviewer treats them as hard rules, not hunches.</div>
+# 2. Review the pull request using the exported rules
+lenscheck review https://github.com/acme/shop --pr 128 --invariants invariants.json --fail-on violation</code></pre>
+  <div class="note"><b>What gets enforced:</b> <code>external-egress-allowlist</code> (your declared <code>net:</code> destinations), <code>auth-before-write</code>, and <code>pii-egress-authed</code> — all marked <code>confirmed</code> for review.</div>
 
-  <h2 id="ci">Full CI — both tools on one PR</h2>
+  <h2 id="ci">Run both checks in CI</h2>
   <pre><code>name: pr-checks
 on: pull_request
 permissions: { contents: read, pull-requests: write, issues: write }
 
 jobs:
-  # 1) the reviewer — comments on the PR (soft heads-up)
+  # 1) Review the PR and fail on critical semantic changes
   review:
     runs-on: ubuntu-latest
     steps:
@@ -419,7 +452,7 @@ jobs:
       - uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5
         with: { github_token: "${{ secrets.GITHUB_TOKEN }}", fail_on: crit }
 
-  # 2) the contract — hard gate on structural change (+ feeds the reviewer)
+  # 2) Check structural changes independently
   contract:
     runs-on: ubuntu-latest
     steps:
@@ -427,15 +460,33 @@ jobs:
         with: { fetch-depth: 0 }
       - run: pip install -e . lenscheck-contract
       - run: lenscheck-contract export --settings app.settings -o head.json
-      - run: lenscheck-contract invariants --settings app.settings -o invariants.json
-      - run: git checkout ${{ github.base_ref }}
+      - run: git checkout "${{ github.event.pull_request.base.sha }}"
       - run: lenscheck-contract export --settings app.settings -o base.json
       - run: lenscheck-contract diff base.json head.json --markdown --fail-on risky</code></pre>
-  <p>The third catch — the runtime <b>guard</b> — runs in your test/staging job, because it needs the app actually running (<code>guard.install(mode="error")</code>).</p>
+  <p>Run the runtime guard in your tests or staging environment. It needs a running app to observe calls. See <a href="#c-guard">guard settings</a>.</p>
 
-  <p style="margin-top:40px"><a href="index.html">← Back to home</a> &nbsp;·&nbsp; <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Reviewer on GitHub</a> &nbsp;·&nbsp; <a href="https://github.com/AnkushSinghGandhi/lenscheck-contract">Contract on GitHub</a></p>
+</article>
 </main>
-</div>
-<script>function lcTheme(){var d=document.documentElement,dark=d.getAttribute('data-theme')==='dark';if(dark){d.removeAttribute('data-theme');try{localStorage.setItem('lc-theme','light')}catch(e){}}else{d.setAttribute('data-theme','dark');try{localStorage.setItem('lc-theme','dark')}catch(e){}}}</script>
+
+<footer><div class="wrap">
+  <div class="foot-main">
+    <div><a class="logo" href="index.html"><img src="images/lenscheck-mark.svg" alt="" width="30" height="30">Lenscheck</a>
+      <p>Open-source semantic review for Python backends.</p>
+      <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">GitHub <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a> &nbsp; <a href="https://github.com/sponsors/AnkushSinghGandhi">Sponsor <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+    </div>
+    <div><h3>Product</h3>
+      <a href="index.html#how">How it works</a><a href="features.html">Features</a><a href="compare.html">Compare</a><a href="contract.html">Contract</a>
+    </div>
+    <div><h3>Resources</h3>
+      <a href="docs.html">Documentation</a><a href="review.html">Reading a review</a><a href="tutorial.html">Tutorial</a><a href="tutorial.html#team">Dashboard guide</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md">Rules</a>
+    </div>
+    <div><h3>Project</h3>
+      <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases">Releases</a><a href="https://pypi.org/project/lenscheck-semantic-reviewer/">PyPI</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions">Discussions</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md">Contributing</a>
+    </div>
+  </div>
+  <div class="legal"><span>© 2026 <a href="https://warriorwhocodes.com">Ankush Singh Gandhi</a></span>
+    <a href="mailto:ankushsinghgandhi@gmail.com">Contact</a><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>
+  </div>
+</div></footer>
 </body>
 </html>
