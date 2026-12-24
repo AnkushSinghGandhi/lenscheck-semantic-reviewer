@@ -6,7 +6,7 @@
 
 **Contents:** [Principle](#principle) · [Architecture](#architecture) · [Parsers](#parsers-per-language) ·
 [Phases](#phases) · [What "supported" means](#what-supported-means) · [Candidate languages](#candidate-languages) ·
-[Limits](#what-no-language-can-fully-resolve) · [Open decisions](#open-decisions) · [How to help](#how-to-help)
+[Limits](#what-no-language-can-fully-resolve) · [Decisions](#decisions) · [How to help](#how-to-help)
 
 ---
 
@@ -189,13 +189,13 @@ handler = getattr(module, settings.HANDLER_NAME)   # chosen by configuration at 
 handler(request)                                    # → unknown, with the reason shown
 ```
 
-## Open decisions
+## Decisions
 
-1. **When:** after the current Python accuracy work, or alongside it.
-2. **Pilot language:** Java / Spring Boot (the largest backend ecosystem) or Go / Gin (the cheapest to get
-   right).
-3. **Tooling:** non-Python frontends need a JVM, a Go toolchain or Node. That ends the "only
-   `pip install`" setup for those languages. Python users would see no change.
+1. **When:** Step 0 starts once the current Django auth accuracy work lands, then the pilot. Not alongside
+   it: both change the engine's call walk.
+2. **Pilot language:** Java / Spring Boot, the largest backend ecosystem.
+3. **Tooling:** JavaParser with its Symbol Solver, in its own JVM process that hands frames to the shared
+   engine as JSON. Java users need a JVM, which a Java project already has; Python users see no change.
 
 ## How to help
 
