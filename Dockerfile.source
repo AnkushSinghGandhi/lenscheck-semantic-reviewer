@@ -1,0 +1,28 @@
+# The team dashboard built straight from this repo's source, for platforms that build from git (Devtron and the like):
+#   docker build -f Dockerfile.source -t lenscheck .
+# Same image as the release one (Dockerfile, which installs the release .deb): the code is staged the way
+# .github/workflows/publish.yml stages it for the .deb, under /usr/lib/lenscheck, and run by packaging/lenscheck on
+# Debian's python3. Build from a release tag, not from main.
+FROM python:3.12-slim AS stage
+COPY pyproject.toml PYPI_README.md /src/
+COPY lenscheck /src/lenscheck
+RUN pip install --no-deps --no-compile --target /stage /src && rm -rf /stage/bin
+
+FROM debian:stable-slim
+# python3, git and tar run it · gh: the PR bot posts its comments through `gh api`
+RUN apt-get update && apt-get install -y --no-install-recommends python3 git tar gh ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*'      # a mounted repo is owned by another uid: read it anyway
+COPY --from=stage /stage /usr/lib/lenscheck
+COPY packaging/lenscheck /usr/bin/lenscheck
+RUN chmod 0755 /usr/bin/lenscheck && useradd -m -u 1000 lenscheck && mkdir -p /data && chown lenscheck /data
+USER lenscheck
+WORKDIR /data
+
+# 0.0.0.0 so the published port reaches it; with no LENSCHECK_TOKEN and no SSO proxy (LENSCHECK_TRUST_PROXY=1) the
+# server refuses to start, the same rule as everywhere else
+ENV HOST=0.0.0.0 PORT=8765 PYTHONUNBUFFERED=1 \
+    LENSCHECK_DASHBOARD_DIR=/data/dashboard LENSCHECK_CLONE_DIR=/data/repos
+EXPOSE 8765
+VOLUME /data
+CMD ["lenscheck", "dashboard", "serve", "--no-open"]

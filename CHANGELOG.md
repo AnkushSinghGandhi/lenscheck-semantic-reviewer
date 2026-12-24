@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.4.1 — 2026-12-24
+
+### Added
+
+- **`Dockerfile.source`: build the dashboard image straight from the repo**, without the release .deb, for
+  platforms that build from git (Devtron and the like) or a fork: `docker build -f Dockerfile.source -t lenscheck .`
+  at a release tag. It makes the same image as the release one.
+
 ## 5.4.0 — 2026-12-22
 
 ### Added
