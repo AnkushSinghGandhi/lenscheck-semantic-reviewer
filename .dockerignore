@@ -1,3 +1,9 @@
-# only the .deb the image installs (the publish workflow builds it first)
+# the release image (Dockerfile) needs only the .deb; the source build (Dockerfile.source) only the code and the
+# files that package it. Everything else stays out of the build context.
 *
 !dist/lenscheck_*_all.deb
+!pyproject.toml
+!PYPI_README.md
+!lenscheck/
+!packaging/lenscheck
+**/__pycache__

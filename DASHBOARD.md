@@ -418,6 +418,9 @@ Behind an SSO proxy (oauth2-proxy), set `LENSCHECK_TRUST_PROXY=1` instead of a t
 to the outside; only the proxy should reach it. Pin a full version tag in production so a rebuild never
 changes the engine by surprise.
 
+A platform that builds from git (Devtron and the like) or a fork can build the same image from source, without
+the .deb: check out a release tag and `docker build -f Dockerfile.source -t lenscheck .`.
+
 ## The data file
 
 `dashboard.json` (schema 1) is plain JSON, safe to read from your own tools: `totals`, `repos[]`
