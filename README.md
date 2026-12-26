@@ -22,7 +22,7 @@
   <a href="https://lenscheck.dev/docs.html"><b>Docs</b></a> ·
   <a href="https://lenscheck.dev/features.html">Features</a> ·
   <a href="https://lenscheck.dev/compare.html">Compare</a> ·
-  <a href="USAGE.md">Full usage guide</a> ·
+  <a href="SETUP.md">Full usage guide</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -110,7 +110,7 @@ When you're ready, there are three more steps:
 2. **Run one dashboard** for every repo.
 3. **Set branch rules**, for example strict on `main` and relaxed on feature branches.
 
-All of it is in the **[usage guide](USAGE.md#set-it-up-for-your-team-4-steps)**.
+All of it is in the **[usage guide](SETUP.md#set-it-up-for-your-team-4-steps)**.
 
 ## What it catches
 
@@ -157,7 +157,7 @@ For each endpoint it follows the same edges:
 - **personal data**
 
 A review is the difference in those facts between the base and the head of a PR
-([reading a review](USAGE.md#reading-a-review)).
+([reading a review](SETUP.md#reading-a-review)).
 
 ## Our rule: never hide a real critical
 
@@ -170,7 +170,7 @@ reviewer a minute. A real critical shown as low can cost a breach. So:
 - What it cannot see yet is listed as a known gap in the same file. Nothing is dropped silently.
 
 You choose how loud it is with a **mode**: `strict`, `balanced` (the default) or `quiet`. A confirmed 🔴 is 🔴 in
-all three ([review modes](USAGE.md#review-modes)).
+all three ([review modes](SETUP.md#review-modes)).
 
 ## Used in production
 
@@ -184,8 +184,8 @@ Using Lenscheck at your company? Open a PR that adds you here, or say hello in
 | I want to… | Read |
 |---|---|
 | Try it step by step | [Tutorial](https://lenscheck.dev/tutorial.html) (your laptop, then your team) |
-| Look up a command or flag | [Docs](https://lenscheck.dev/docs.html) · [Usage guide](USAGE.md#all-commands) |
-| Set it up for a team (Action, rules, gate) | [Usage guide](USAGE.md#set-it-up-for-your-team-4-steps) |
+| Look up a command or flag | [Docs](https://lenscheck.dev/docs.html) · [Usage guide](SETUP.md#all-commands) |
+| Set it up for a team (Action, rules, gate) | [Usage guide](SETUP.md#set-it-up-for-your-team-4-steps) |
 | Run the team dashboard (Docker, Kubernetes, SSO) | [DASHBOARD.md](DASHBOARD.md) · [Local vs hosted](LOCAL_VS_HOSTED.md) |
 | Understand a finding and fix it | [RULES.md](RULES.md) (every rule, with its CWE / OWASP) |
 | Trace one feature end to end | [FLOW.md](FLOW.md) |
@@ -300,7 +300,7 @@ you bootstrap fail only on **new** breaks.
 
 **Already on SonarQube or code scanning?** Run Lenscheck next to them. It adds the layer they don't see: which
 endpoints share a table, auth before write, and where personal data goes
-([more](USAGE.md#already-on-sonarqube-or-code-scanning)).
+([more](SETUP.md#already-on-sonarqube-or-code-scanning)).
 
 ## License
 
