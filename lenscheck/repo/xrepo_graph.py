@@ -164,6 +164,6 @@ def render_markdown(imp):
         flag = "" if a["confidence"] == "exact" else " ⚠ verify (matched on a partial route/name)"
         L.append(f"- **{a['repo']}** `{a['handler'] or a['route']}` `{a['loc']}` — {by_kind[a['kind']]}"
                  f" (depth {a['depth']}){flag}")
-        L.append(f"  - path: " + " → ".join(f"`{h}`" for h in a["path"]))
+        L.append("  - path: " + " → ".join(f"`{h}`" for h in a["path"]))
     L.append("")
     return "\n".join(L)

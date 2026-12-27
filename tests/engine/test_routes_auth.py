@@ -1,5 +1,4 @@
 """Found by the blind eval on public repos: routers that were never discovered, and auth claims that were wrong."""
-import os
 
 from lenscheck.engine import analyze_repo
 
