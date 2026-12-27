@@ -44,3 +44,21 @@ def test_repo_http_clients(tmp_path):
     assert not ext["db/"], ext["db/"]
     assert not ext["blob/"], ext["blob/"]          # `-> Session` read where get_store is defined: objectstore's
     assert any(x.startswith("requests.get -> https://x.example/y") for x in ext["mod/"]), ext["mod/"]
+
+
+def test_slack_sdk_external_calls(tmp_path):
+    r = tmp_path / "svc"
+    _write(r, "app/urls.py",
+           "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('notify/', views.notify), path('local/', views.local)]\n")
+    _write(r, "app/views.py",
+           "from slack_sdk import WebClient as Slack\n"
+           "def notify(request):\n"
+           '    Slack(token=TOKEN).chat_postMessage(channel="#orders", text=request.user.email)\n'
+           '    client = Slack(token=TOKEN)\n'
+           '    client.files_upload_v2(file="report")\n'
+           "def local(request):\n    LocalClient().messages.create()\n")
+    ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
+    assert not ext["local/"]
+    assert any(x.startswith("slack_sdk.chat_postMessage") for x in ext["notify/"]), ext["notify/"]
+    assert any(x.startswith("slack_sdk.files_upload_v2") for x in ext["notify/"]), ext["notify/"]
