@@ -35,7 +35,7 @@ runs it, uses no AI and uploads nothing. It turns a big diff into the few things
 - a safety check that got weaker
 - a rule your team has always followed that this PR breaks
 
-![A Lenscheck review comment on a pull request](docs/images/readme/pr-comment.png)
+![Git says a PR is 14 lines added and looks fine; Lenscheck's comment on the same PR says a new endpoint is open to anyone and personal data leaves the app](docs/images/readme/demo.gif)
 
 <sub>Every screenshot here comes from `acme`, a small demo organisation built for these docs.</sub>
 
@@ -46,9 +46,10 @@ runs it, uses no AI and uploads nothing. It turns a big diff into the few things
 ## Contents
 
 - [Quick start](#quick-start) · [Add it to your PRs](#add-it-to-your-prs) · [What it catches](#what-it-catches)
-- [How it works](#how-it-works) · [Our rule](#our-rule-never-hide-a-real-critical) · [Used in production](#used-in-production)
+- [Why Lenscheck?](#why-lenscheck) · [How it works](#how-it-works) · [Our rule](#our-rule-never-hide-a-real-critical) · [Used in production](#used-in-production)
 - [Documentation](#documentation) · [Framework support](#framework-support) · [How accurate is it?](#how-accurate-is-it)
-- [Architecture](#architecture) · [Contributing](#contributing) · [Roadmap](#roadmap) · [FAQ](#faq) · [License](#license)
+- [Architecture](#architecture) · [Contributing](#contributing) · [Roadmap](#roadmap) · [FAQ](#faq)
+- [Support the project](#support-the-project) · [License](#license)
 
 ---
 
@@ -96,6 +97,8 @@ From the next PR on, Lenscheck adds:
 - one **triage label**: `lenscheck:🔴security`, `lenscheck:🟠payment`, `lenscheck:🟡new-write` or
   `lenscheck:🟢safe-refactor`
 
+![A Lenscheck review comment on a pull request](docs/images/readme/pr-comment.png)
+
 It never blocks a merge until you ask it to:
 
 ```yaml
@@ -135,6 +138,31 @@ Severity:
 - 🟢 read-only or refactor
 
 All the features, with screenshots: **[lenscheck.dev/features](https://lenscheck.dev/features.html)**.
+
+## Why Lenscheck?
+
+Code review tools fall into two camps:
+
+- **LLM reviewers** read like a teammate, but can guess wrong.
+- **Static scanners** are exact, but flag whole files instead of what the PR changed.
+
+Lenscheck is deterministic like a scanner and looks at behavior like a reviewer.
+
+| | LLM reviewers<br><sub>CodeRabbit, Copilot</sub> | Static scanners<br><sub>SonarQube, Semgrep</sub> | Lenscheck |
+|---|:---:|:---:|:---:|
+| Same PR, same review | ✗ | ✓ | ✓ |
+| Your code isn't sent to an AI vendor | ✗ | ✓ | ✓ |
+| Reviews the behavior change, not whole files | ~ | ~ | ✓ |
+| Per endpoint: routes, auth, tables, outside calls, PII | ~ | ~ | ✓ |
+| A pure rename makes no noise | ✗ | ✗ | ✓ |
+| Learns your repo's own rules | ✗ | ✗ | ✓ |
+| Says "verify", never "safe", when it couldn't see | ✗ | ~ | ✓ |
+
+<sub>✓ yes · ~ partly, or with extra setup · ✗ no. Each tool's default PR review, December 2026.
+Every row, per tool: [lenscheck.dev/compare](https://lenscheck.dev/compare.html).</sub>
+
+Lenscheck doesn't replace your tests, type checker or scanner. It covers a different layer: what each endpoint
+does, and whether a change broke a promise. Run it next to them.
 
 ## How it works
 
@@ -259,6 +287,9 @@ cd lenscheck-semantic-reviewer
 pip install pytest && pytest          # no install step: the package imports straight from the checkout
 ```
 
+- **First contribution?** Pick a
+  [good first issue](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+  Each one names the file and line to change, the test to add, and when it is done. Comment on it to take it.
 - **Start here:** [CONTRIBUTING.md](CONTRIBUTING.md) explains the dev setup, how a change is measured and what a
   good PR looks like.
 - **Found a wrong finding?** Use the
@@ -275,6 +306,12 @@ pip install pytest && pytest          # no install step: the package imports str
 
 See also: [GOVERNANCE.md](GOVERNANCE.md) · [SECURITY.md](SECURITY.md) (report vulnerabilities privately) ·
 [CHANGELOG.md](CHANGELOG.md).
+
+Thanks to everyone who has contributed:
+
+<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=AnkushSinghGandhi/lenscheck-semantic-reviewer" alt="Contributors">
+</a>
 
 ## Roadmap
 
@@ -301,6 +338,14 @@ you bootstrap fail only on **new** breaks.
 **Already on SonarQube or code scanning?** Run Lenscheck next to them. It adds the layer they don't see: which
 endpoints share a table, auth before write, and where personal data goes
 ([more](SETUP.md#already-on-sonarqube-or-code-scanning)).
+
+## Support the project
+
+Lenscheck is free, with no paid tier. To help it keep going:
+
+- ⭐ **Star the repo.** It helps other teams find it.
+- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).**
+- 📣 **Tell us you use it.** Add your company to [Used in production](#used-in-production).
 
 ## License
 
