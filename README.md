@@ -46,7 +46,7 @@ runs it, uses no AI and uploads nothing. It turns a big diff into the few things
 ## Contents
 
 - [Quick start](#quick-start) · [Add it to your PRs](#add-it-to-your-prs) · [What it catches](#what-it-catches)
-- [Why Lenscheck?](#why-lenscheck) · [How it works](#how-it-works) · [Our rule](#our-rule-never-hide-a-real-critical) · [Used in production](#used-in-production)
+- [Why Lenscheck?](#why-lenscheck) · [How it works](#how-it-works) · [Our rule](#our-rule-never-hide-a-real-critical)
 - [Documentation](#documentation) · [Framework support](#framework-support) · [How accurate is it?](#how-accurate-is-it)
 - [Architecture](#architecture) · [Contributing](#contributing) · [Roadmap](#roadmap) · [FAQ](#faq)
 - [Support the project](#support-the-project) · [License](#license)
@@ -200,13 +200,6 @@ reviewer a minute. A real critical shown as low can cost a breach. So:
 You choose how loud it is with a **mode**: `strict`, `balanced` (the default) or `quiet`. A confirmed 🔴 is 🔴 in
 all three ([review modes](SETUP.md#review-modes)).
 
-## Used in production
-
-- **[Careers360](https://www.careers360.com)** uses Lenscheck to review its Django backend services.
-
-Using Lenscheck at your company? Open a PR that adds you here, or say hello in
-[Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
-
 ## Documentation
 
 | I want to… | Read |
@@ -345,7 +338,7 @@ Lenscheck is free, with no paid tier. To help it keep going:
 
 - ⭐ **Star the repo.** It helps other teams find it.
 - 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).**
-- 📣 **Tell us you use it.** Add your company to [Used in production](#used-in-production).
+- 📣 **Tell us you use it** in [Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
 
 ## License
 
