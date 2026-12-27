@@ -578,6 +578,7 @@
       <h2>It never says “safe” when it means “unknown”.</h2>
       <p class="lead">Every fact carries how sure Lenscheck is. If it couldn't trace something, it says so and points at the line to read — it never fills the gap with a guess.</p>
       <p class="lead" style="font-size:1rem">When it names a table it is right — <b>0 invented</b> in a real-world spot check. What it can and can't see is measured and written down in <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md">COVERAGE.md</a>, on <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/COVERAGE.md#3-open-source-apps-it-is-measured-on">24 open-source Django, Flask and FastAPI apps</a>.</p>
+      <p class="lead" style="font-size:1rem">The tool itself is held to the same standard: every release file and image is <b>signed</b> (Sigstore) with an SBOM and build provenance (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SECURITY.md#verifying-a-release">how to verify</a>), dependencies and base images are pinned by hash, and the project has the <a href="https://www.bestpractices.dev/projects/18855">OpenSSF Best Practices</a> badge and an <a href="https://scorecard.dev/viewer/?uri=github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">OpenSSF Scorecard</a>.</p>
     </div>
     <div class="ladder">
       <div class="rung"><span class="sym" style="color:var(--w-ok)">✓</span><span class="name">VERIFIED</span><p>Traced from the route to the line. You can check it in one click.</p></div>
@@ -714,15 +715,26 @@
   </div>
 </div></section>
 
+<!-- ============ WHAT'S NEW ============ -->
+<section id="new"><div class="wrap">
+  <div class="eyebrow">What's new</div>
+  <h2>Recent releases.</h2>
+  <div class="promise">
+    <div><div class="k">5.3</div><h3>Tell it what your code means</h3><p>A <b>.lenscheck/config.json</b> says which of your own classes and decorators check a login (or only an app key), your personal-data fields and your money words. A finding that is lower only because of your config says so. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SETUP.md#tell-it-what-your-code-means">How</a></p></div>
+    <div><div class="k">5.4</div><h3>Tracked findings</h3><p><b>Track</b> a finding from the dashboard's Audit, mark it resolved with a note, and <b>Recheck</b> runs the audit on the newest code. Only a recheck verifies it: a fix that leaves it at 🟠 or worse reopens it.</p></div>
+    <div><div class="k">5.5 – 5.6</div><h3>Signed releases, first contributors</h3><p>Every release file and image is signed. 5.6.0 is the first release with community pull requests: <b>lenscheck --version</b>, and positional arguments followed like keyword ones. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CHANGELOG.md">Changelog</a></p></div>
+  </div>
+</div></section>
+
 <!-- ============ WHAT'S NEXT ============ -->
 <section id="next"><div class="wrap">
   <div class="eyebrow">What's next</div>
   <h2>Beyond Python, and written down.</h2>
-  <p class="lead">Lenscheck reads Python today (Django, DRF, Flask, FastAPI). The roadmap is how it can reach other backend languages without turning into parsers that only see syntax. It is planned, not started.</p>
+  <p class="lead">Lenscheck reads Python today (Django, DRF, Flask, FastAPI). The roadmap is how it can reach other backend languages without turning into parsers that only see syntax. Work has started: the shared engine (Step 0) and a Java / Spring Boot pilot are being built on a branch, behind an experimental flag.</p>
   <div class="promise">
-    <div><div class="k">Step 0</div><h3>One engine, many languages</h3><p>Split the engine at a per-function fact model, so each language only adds a frontend. Done when every fact on the evaluation corpus is <b>unchanged</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/design/step-0-function-ir.md">Design</a></p></div>
-    <div><div class="k">Next</div><h3>Java, TypeScript, Go, C#</h3><p>One pilot language end to end first: routes, auth, DB, outside calls. It is listed as supported only on blind labels, with <b>no open endpoint ever shown as login-protected</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md">Roadmap</a></p></div>
-    <div><div class="k">Paper</div><h3>How it works, measured</h3><p>A research paper on the per-endpoint fact model, reviews as fact deltas, the no-harm method and blind-label results on public apps. <b>Draft, not peer-reviewed yet.</b> <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/paper/README.md">Read the draft</a></p></div>
+    <div><div class="k">Step 0</div><h3>One engine, many languages</h3><p><b>In progress.</b> Split the engine at a per-function fact model, so each language only adds a frontend. Done when every fact on the evaluation corpus is <b>unchanged</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/design/step-0-function-ir.md">Design</a></p></div>
+    <div><div class="k">Next</div><h3>Java first, then TypeScript and Go</h3><p>One pilot language end to end first: routes, auth, DB, outside calls. It is listed as supported only on blind labels, with <b>no open endpoint ever shown as login-protected</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md">Roadmap</a></p></div>
+    <div><div class="k">Join in</div><h3>One issue per language</h3><p>Each language has an issue with its plan, the frameworks it starts with and what "supported" will mean: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/29">Java (Spring Boot)</a>, <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/30">TypeScript (NestJS, Express)</a>, <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31">Go (Gin, net/http)</a>.</p></div>
   </div>
   <p class="fine">Have a Java, TypeScript or Go backend you could share as an evaluation repo, or a framework you want first? Open an issue with the <code>language-support</code> label.</p>
 </div></section>
