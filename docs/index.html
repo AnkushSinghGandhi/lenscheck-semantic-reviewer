@@ -193,6 +193,22 @@
   .promise p b{color:var(--well-ink)}
   .promise p a{color:var(--accent)}
   @media(max-width:860px){.promise{grid-template-columns:1fr}.promise > div{border-right:0;border-bottom:1px solid var(--well-line)}.promise > div:last-child{border-bottom:0}}
+  .promise.four{grid-template-columns:repeat(4,1fr)}
+  @media(max-width:1100px) and (min-width:861px){.promise.four{grid-template-columns:repeat(2,1fr)}.promise.four > div:nth-child(2){border-right:0}.promise.four > div:nth-child(-n+2){border-bottom:1px solid var(--well-line)}}
+  @media(max-width:860px){.promise.four{grid-template-columns:1fr}}
+  /* ---- open issues, filled from the GitHub API ---- */
+  .issues{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px}
+  .issues .col{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px 22px;display:flex;flex-direction:column}
+  .issues h3{margin:0 0 12px;font-size:1.05rem}
+  .issues ul{list-style:none;margin:0 0 14px;padding:0;flex:1}
+  .issues li{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14.5px;line-height:1.4}
+  .issues li:first-child{border-top:0}
+  .issues .num{font:600 12.5px/1.6 var(--mono);color:var(--muted-2);flex:none}
+  .issues li a{color:var(--ink);text-decoration:none}
+  .issues li a:hover{color:var(--accent-ink);text-decoration:underline}
+  .issues .muted{color:var(--muted)}
+  .issues .all{font:600 13px/1 var(--mono);color:var(--accent-ink)}
+  @media(max-width:860px){.issues{grid-template-columns:1fr}}
   .fine{font:500 12px/1.7 var(--mono);color:var(--muted-2);margin-top:14px;max-width:96ch}
   .fine code{font-size:11.5px}
 
@@ -726,17 +742,57 @@
   </div>
 </div></section>
 
-<!-- ============ WHAT'S NEXT ============ -->
+<!-- ============ ROADMAP ============ -->
 <section id="next"><div class="wrap">
-  <div class="eyebrow">What's next</div>
-  <h2>Beyond Python, and written down.</h2>
-  <p class="lead">Lenscheck reads Python today (Django, DRF, Flask, FastAPI). The roadmap is how it can reach other backend languages without turning into parsers that only see syntax. Work has started: the shared engine (Step 0) and a Java / Spring Boot pilot are being built on a branch, behind an experimental flag.</p>
-  <div class="promise">
-    <div><div class="k">Step 0</div><h3>One engine, many languages</h3><p><b>In progress.</b> Split the engine at a per-function fact model, so each language only adds a frontend. Done when every fact on the evaluation corpus is <b>unchanged</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/design/step-0-function-ir.md">Design</a></p></div>
-    <div><div class="k">Next</div><h3>Java first, then TypeScript and Go</h3><p>One pilot language end to end first: routes, auth, DB, outside calls. It is listed as supported only on blind labels, with <b>no open endpoint ever shown as login-protected</b>. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md">Roadmap</a></p></div>
-    <div><div class="k">Join in</div><h3>One issue per language</h3><p>Each language has an issue with its plan, the frameworks it starts with and what "supported" will mean: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/29">Java (Spring Boot)</a>, <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/30">TypeScript (NestJS, Express)</a>, <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31">Go (Gin, net/http)</a>.</p></div>
+  <div class="eyebrow">Roadmap</div>
+  <h2>Where Lenscheck is going.</h2>
+  <p class="lead">Lenscheck reads Python today (Django, DRF, Flask, FastAPI). Next it learns other backend languages through one shared engine, so a new language adds a frontend instead of a new tool. A language is called <b>supported</b> only after blind labels on public repos, with no open endpoint ever shown as login-protected. No dates: each step ships when it is measured.</p>
+  <div class="promise four">
+    <div><div class="k">Now</div><h3>Python, signed and measured</h3><p>Django, DRF, Flask and FastAPI. PR comments, a CI gate, a team dashboard, your own repo config and tracked findings. Every release signed, every engine change measured on 24 open-source apps. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CHANGELOG.md">Changelog</a></p></div>
+    <div><div class="k">Building</div><h3>One engine, Java first</h3><p><b>Step 0:</b> split the engine at a per-function fact model, with every fact on the corpus unchanged. <b>Java / Spring Boot pilot</b>, behind an experimental flag: routes and Spring Security auth work; DB, outside calls and personal data are next. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/29">Java issue</a> · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/design/step-0-function-ir.md">Design</a></p></div>
+    <div><div class="k">Next</div><h3>TypeScript, Go, sharper ranking</h3><p>After the Java pilot is measured: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/30">TypeScript (NestJS, Express)</a> and <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31">Go (Gin, net/http)</a>. In Python, open ranking questions from the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions/15">ranking RFC</a>, starting with one money-word list (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/77">#77</a>).</p></div>
+    <div><div class="k">Ideas</div><h3>Open for discussion</h3><p>GitLab and Bitbucket (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/53">#53</a>), a VS Code extension (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/54">#54</a>), column-level tracking (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/52">#52</a>), signed webhooks (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/50">#50</a>), then C#, Kotlin, PHP and others. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md">Full roadmap</a></p></div>
   </div>
   <p class="fine">Have a Java, TypeScript or Go backend you could share as an evaluation repo, or a framework you want first? Open an issue with the <code>language-support</code> label.</p>
+</div></section>
+
+<!-- ============ OPEN ISSUES ============ -->
+<section id="issues"><div class="wrap">
+  <div class="eyebrow">Help build it</div>
+  <h2>Open issues, live from GitHub.</h2>
+  <p class="lead">Each issue says what to change, where in the code, and when it's done. Comment on one to take it. New here? <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> gets you from clone to a real finding in two minutes.</p>
+  <div class="issues">
+    <div class="col" data-label="good first issue"><h3>Good first issues</h3><ul><li class="muted">Loading…</li></ul><a class="all" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/good%20first%20issue">All good first issues →</a></div>
+    <div class="col" data-label="intermediate"><h3>Intermediate</h3><ul><li class="muted">Loading…</li></ul><a class="all" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/intermediate">All intermediate issues →</a></div>
+    <div class="col" data-label="discussion"><h3>Discussions</h3><ul><li class="muted">Loading…</li></ul><a class="all" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/discussion">All discussions →</a></div>
+  </div>
+  <script>
+  (function () {
+    // the public issues API, unauthenticated: 60 requests an hour per visitor, plenty for one page view
+    var cols = document.querySelectorAll("#issues .col");
+    function show(list, items) {
+      list.textContent = "";
+      if (!items.length) { var none = document.createElement("li"); none.className = "muted"; none.textContent = "None open right now."; list.appendChild(none); return; }
+      items.slice(0, 6).forEach(function (it) {
+        var li = document.createElement("li"), a = document.createElement("a"), n = document.createElement("span");
+        a.href = it.html_url; a.textContent = it.title; n.className = "num"; n.textContent = "#" + it.number;
+        li.appendChild(n); li.appendChild(a); list.appendChild(li);
+      });
+    }
+    fetch("https://api.github.com/repos/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?state=open&per_page=100")
+      .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+      .then(function (all) {
+        var issues = all.filter(function (i) { return !i.pull_request; });
+        cols.forEach(function (c) {
+          var want = c.getAttribute("data-label");
+          show(c.querySelector("ul"), issues.filter(function (i) { return i.labels.some(function (l) { return l.name === want; }); }));
+        });
+      })
+      .catch(function () {
+        cols.forEach(function (c) { var ul = c.querySelector("ul"); ul.textContent = ""; var li = document.createElement("li"); li.className = "muted"; li.textContent = "Couldn't load the list here: the link below opens it on GitHub."; ul.appendChild(li); });
+      });
+  })();
+  </script>
 </div></section>
 
 <!-- ============ COMMUNITY ============ -->
