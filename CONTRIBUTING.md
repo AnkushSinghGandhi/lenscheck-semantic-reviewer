@@ -27,6 +27,24 @@ pip install pytest
 pytest
 ```
 
+## See a finding in two minutes
+
+From the repository root, run the map on the small Django fixture:
+
+```bash
+python -m lenscheck map tests/fixtures/blog
+```
+
+The map should show these findings:
+
+```text
+🔴 api/open-write   open (AllowAny)   unauthenticated — performs DB writes
+🟠 api/orders       ...               on a money/payment path
+🟠 api/stats        open (AllowAny)   is open to the public: no login needed
+```
+
+Red marks the highest-risk path; orange marks something worth reviewing. The red result comes from `OpenWrite` in [`tests/fixtures/blog/views.py`](tests/fixtures/blog/views.py#L33): `permission_classes = [AllowAny]` on line 34 leaves `Order.objects.create(total=0)` on line 37 open to unauthenticated requests. To watch the finding change, make the permission require `IsAuthenticated` in a disposable copy of the fixture and rerun the command. The tracked fixture is shared by tests, so do not commit that experiment.
+
 ## Making a change
 
 - **Match the surrounding code**: comment density, naming, and the idiom already in the file you're touching.
