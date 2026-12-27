@@ -35,3 +35,68 @@ def test_library_names_shadowed_by_repo_packages(tmp_path):
            for e in analyze_repo(str(r))}
     assert "Audit:write" not in eps["home/"], eps["home/"]        # Django's redirect, despite app/integrations/django
     assert "Audit:write" in eps["stash/"], eps["stash/"]          # shop.helpers.cachex is the repo's
+
+
+def test_src_layout_absolute_module_import_follows_writes(tmp_path):
+    r = tmp_path / "svc"
+    _write(r, "src/shop/__init__.py")
+    _write(r, "src/shop/models.py", "from django.db import models\nclass Refund(models.Model): pass\n")
+    _write(r, "src/shop/services.py",
+           "from shop.models import Refund\n"
+           "def refund(order_id):\n"
+           "    Refund.objects.create()\n")
+    _write(r, "src/shop/views.py",
+           "from django.http import JsonResponse\n"
+           "from shop import services\n"
+           "def refund_order(request):\n"
+           "    services.refund(1)\n"
+           "    return JsonResponse({})\n")
+    _write(r, "src/shop/urls.py",
+           "from django.urls import path\n"
+           "from shop import views\n"
+           "urlpatterns = [path('refund/', views.refund_order)]\n")
+
+    from lenscheck.engine.analyzer import RepoIndex
+    idx = RepoIndex(str(r))
+    views_path = str(r / "src/shop/views.py")
+    assert idx.imports_for(views_path).get("services") == str(r / "src/shop/services.py")
+
+    eps = {e.route: {x.split(" @ ")[0].replace(" (via call)", "") for x in e.e3_db_tables.items}
+           for e in analyze_repo(str(r))}
+    assert "Refund:write" in eps["refund/"], eps
+
+
+def test_pyproject_setuptools_source_root_and_repo_boundary(tmp_path):
+    outside = tmp_path / "outside"
+    _write(outside, "pkg/leak.py", "def boom(): pass\n")
+
+    r = tmp_path / "svc"
+    _write(r, "pyproject.toml",
+           '[tool.setuptools.packages.find]\nwhere = ["lib", "../outside"]\n')
+    _write(r, "lib/shop/__init__.py")
+    _write(r, "lib/shop/models.py", "from django.db import models\nclass Ledger(models.Model): pass\n")
+    _write(r, "lib/shop/services.py",
+           "from shop.models import Ledger\n"
+           "def record():\n"
+           "    Ledger.objects.create()\n")
+    _write(r, "lib/shop/views.py",
+           "from django.http import JsonResponse\n"
+           "from shop import services\n"
+           "from pkg import leak\n"
+           "def post_entry(request):\n"
+           "    services.record()\n"
+           "    return JsonResponse({})\n")
+    _write(r, "lib/shop/urls.py",
+           "from django.urls import path\n"
+           "from shop import views\n"
+           "urlpatterns = [path('ledger/', views.post_entry)]\n")
+
+    from lenscheck.engine.analyzer import RepoIndex
+    idx = RepoIndex(str(r))
+    views_path = str(r / "lib/shop/views.py")
+    assert idx.imports_for(views_path).get("services") == str(r / "lib/shop/services.py")
+    assert "leak" not in idx.imports_for(views_path)
+
+    eps = {e.route: {x.split(" @ ")[0].replace(" (via call)", "") for x in e.e3_db_tables.items}
+           for e in analyze_repo(str(r))}
+    assert "Ledger:write" in eps["ledger/"], eps

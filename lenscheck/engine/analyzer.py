@@ -192,6 +192,7 @@ class RepoIndex:
 
     def __init__(self, root: str, config=None):
         self.root = root
+        self.source_roots = self._discover_source_roots()
         # a PR review passes the base's config, so a PR cannot change the rules it is checked by
         self.config = load_config(root) if config is None else config
         # personal data: the built-in names plus the config's `pii_fields` (read by every FactCollector)
@@ -229,6 +230,60 @@ class RepoIndex:
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
         self._build()
+
+    def _discover_source_roots(self) -> list[str]:
+        """Return ordered directories inside `self.root` to resolve absolute imports against:
+        the repo root itself, `src/` if present, and any setuptools `where` / `package-dir`
+        directories declared in `pyproject.toml` that stay inside the repo."""
+        real_root = os.path.realpath(self.root)
+        roots = [self.root]
+        seen = {real_root}
+
+        def _add(rel: str) -> None:
+            if not isinstance(rel, str) or not rel.strip():
+                return
+            cand = os.path.normpath(os.path.join(self.root, rel))
+            real_cand = os.path.realpath(cand)
+            try:
+                if os.path.commonpath([real_root, real_cand]) != real_root:
+                    return
+            except ValueError:
+                return
+            if real_cand not in seen and os.path.isdir(cand):
+                seen.add(real_cand)
+                roots.append(cand)
+
+        _add("src")
+        pyproject = os.path.join(self.root, "pyproject.toml")
+        if os.path.isfile(pyproject):
+            try:
+                import tomllib
+                with open(pyproject, "rb") as fh:
+                    data = tomllib.load(fh)
+                st = (data.get("tool") or {}).get("setuptools") or {}
+                where = ((st.get("packages") or {}).get("find") or {}).get("where")
+                if isinstance(where, str):
+                    _add(where)
+                elif isinstance(where, list):
+                    for item in where:
+                        _add(item)
+                pkg_dir = st.get("package-dir")
+                if isinstance(pkg_dir, dict):
+                    for item in pkg_dir.values():
+                        _add(item)
+            except Exception:
+                pass
+        return roots
+
+    def _resolve_abs_module(self, module: str | None, name: str) -> str | None:
+        if not module:
+            return None
+        parts = module.split(".")
+        for src_root in self.source_roots:
+            f = os.path.join(src_root, *parts, name + ".py")
+            if os.path.isfile(f):
+                return f
+        return None
 
     def _iter_py(self):
         # sorted traversal (dirs + files) so the index is filesystem-order-independent: on a same-name
@@ -311,10 +366,10 @@ class RepoIndex:
                 aliases.update({a.asname: a.name for a in node.names if a.asname})
                 if not node.level:
                     # `from pkg.sub import mod` — a repo module imported absolutely; `mod.fn()` follows like a
-                    # relative one. shortcut: resolved against the repo root only (not a src/ layout or sys.path)
+                    # relative one. Checked against repo root plus src/ and setuptools source roots inside the repo.
                     for alias in node.names:
-                        f = os.path.join(self.root, *(node.module or "").split("."), alias.name + ".py")
-                        if node.module and os.path.isfile(f):
+                        f = self._resolve_abs_module(node.module, alias.name)
+                        if f:
                             mod_imports[alias.asname or alias.name] = f
                         elif node.module:
                             pending.append((path, alias.asname or alias.name, node.module.split(".") + [alias.name]))
