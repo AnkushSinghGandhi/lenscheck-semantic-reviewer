@@ -13,6 +13,9 @@
   <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/badge/python-3.9%2B-3776ab" alt="Python 3.9+"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml"><img src="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
+  <a href="https://www.bestpractices.dev/projects/18855"><img src="https://www.bestpractices.dev/projects/18855/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://www.bestpractices.dev/projects/18855/baseline"><img src="https://www.bestpractices.dev/projects/18855/baseline" alt="OpenSSF Baseline"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"><img src="https://api.scorecard.dev/projects/github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions"><img src="https://img.shields.io/badge/discussions-ask%20a%20question-7c6cf0" alt="GitHub Discussions"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag"><img src="https://img.shields.io/badge/swag%20issues-open%20%F0%9F%8E%81-ff69b4" alt="Issues that earn Lenscheck swag"></a>
 </p>
