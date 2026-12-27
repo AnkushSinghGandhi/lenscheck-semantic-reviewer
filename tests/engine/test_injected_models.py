@@ -151,6 +151,37 @@ def test_a_keyword_argument_at_the_call_site_beats_the_param_default(tmp_path):
         assert _facts(eps[cmd]) == {("FreshQueue", "write")}, (cmd, _facts(eps[cmd]))
 
 
+def test_a_positional_argument_carries_its_class_like_the_keyword_form(tmp_path):
+    engine = ENGINE2 + ("def run_only(lead, sink=sinks.DEFAULT_SINK, /):\n    sink.finish(lead)\n"
+                        "class Runner:\n"
+                        "    def run(self, lead, sink=sinks.DEFAULT_SINK):\n        sink.finish(lead)\n"
+                        "    @staticmethod\n"
+                        "    def fixed(lead, sink=sinks.DEFAULT_SINK):\n        sink.finish(lead)\n")
+    calls = {"ctor": "run_delivery(1, OtherSink())", "var": "s = OtherSink()\n    run_delivery(1, s)",
+             "keyword": "run_delivery(1, sink=OtherSink())", "only": "run_only(1, OtherSink())",
+             "method": "Runner().run(1, OtherSink())", "static": "Runner.fixed(1, OtherSink())"}
+    files = {"app/sinks.py": SINKS, "app/engine.py": engine, "app/dispatch.py":
+             "from .engine import Runner, run_delivery, run_only\nfrom .sinks import OtherSink\n"
+             + "".join(f"def by_{name}():\n    {body}\n" for name, body in calls.items())}
+    for name in calls:
+        files.update(_cmd(name, f"dispatch.by_{name}()"))
+    eps, _ = _eps(tmp_path, files)
+    for name in calls:
+        assert _facts(eps[f"command:{name}"]) == {("FreshQueue", "write")}, (name, _facts(eps[f"command:{name}"]))
+
+
+def test_an_unknown_positional_argument_is_not_guessed_and_a_spread_shifts_nothing(tmp_path):
+    eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
+        "from .engine import run_delivery\nfrom .sinks import OtherSink\n"
+        "def by_unknown(target):\n    lead, sink = target\n    run_delivery(lead, sink)\n"
+        "def by_spread(leads):\n    run_delivery(*leads, OtherSink())\n",
+        **_cmd("unk", "dispatch.by_unknown(None)"), **_cmd("spread", "dispatch.by_spread([])")})
+    unk = eps["command:unk"]
+    assert _facts(unk) == set() and "not followed: sink" in unk.e3_db_tables.note, unk.e3_db_tables
+    # after `*leads` the position is unknown, so `OtherSink()` is not tied to a parameter
+    assert _facts(eps["command:spread"]) == {("Job", "write")}
+
+
 def test_an_unknown_argument_is_not_guessed_when_another_class_fits(tmp_path):
     # a real delivery worker: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)`. The sink may be LeadSink or
     # OtherSink (both have finish()), so following the default would be a guess: say so instead. A caller that
