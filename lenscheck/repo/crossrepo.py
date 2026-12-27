@@ -334,9 +334,9 @@ def _engine_fingerprint():
     it unchanged — without this a clean repo would keep returning pre-upgrade facts from a stale entry."""
     global _ENGINE_FP
     if _ENGINE_FP is None:
-        from lenscheck.engine import analyzer, frameworks
+        from lenscheck.engine import analyzer, frameworks, ir, walk      # walk + ir: the shared walk and scorers
         h = hashlib.sha1()
-        for mod in (provenance, analyzer, frameworks):
+        for mod in (provenance, analyzer, frameworks, ir, walk):
             try:
                 with open(mod.__file__, "rb") as f:
                     h.update(f.read())

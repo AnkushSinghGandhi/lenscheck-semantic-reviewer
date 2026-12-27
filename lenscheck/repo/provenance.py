@@ -23,6 +23,7 @@ import warnings
 warnings.filterwarnings("ignore", category=SyntaxWarning)
 
 from lenscheck.engine import analyze_repo                                      # noqa: E402
+# Python-only (Step 0): table names and routes from the Python index
 from lenscheck.engine.analyzer import RepoIndex, full_routes  # noqa: E402
 
 # Stable subprocess contract. Bump only on a breaking change to the JSON shape; consumers (e.g. QDD)

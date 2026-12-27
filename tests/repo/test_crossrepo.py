@@ -406,3 +406,15 @@ def test_api_links_respect_the_http_method_when_both_sides_know_it(tmp_path):
     assert ("read_leads", "GET", "svcB") not in got, "a GET call must not link to a POST-only route"
     assert ("make_lead", "POST", "svcB") in got
     assert {("read_leads", "GET", "svcC"), ("make_lead", "POST", "svcC")} <= got   # unknown verbs: kept
+
+
+def test_the_fingerprint_covers_the_shared_walk(tmp_path, monkeypatch):
+    # the walk and the scorers live in walk.py (Step 0): changing them must invalidate cached facts too
+    from lenscheck.engine import walk
+    monkeypatch.setattr(crossrepo, "_ENGINE_FP", None)
+    before = crossrepo._engine_fingerprint()
+    other = tmp_path / "walk.py"
+    other.write_text("# a changed scorer\n")
+    monkeypatch.setattr(walk, "__file__", str(other))
+    monkeypatch.setattr(crossrepo, "_ENGINE_FP", None)
+    assert crossrepo._engine_fingerprint() != before

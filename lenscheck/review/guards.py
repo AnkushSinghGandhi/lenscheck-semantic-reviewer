@@ -11,6 +11,7 @@ import ast
 import re
 
 from lenscheck.review.diff import CRIT, HIGH, MED, LOW  # noqa: F401  (severity emojis, shared vocabulary)
+# Python-only (Step 0): reads guards from Python's ast and trace
 from lenscheck.engine.trace import trace
 
 SENSITIVE = ("write", "external", "async")

@@ -22,6 +22,7 @@ import urllib.request
 
 from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
 from lenscheck.engine.analyzer import allows_anyone, enqueued_task, SECRET_KEYS   # noqa: E402
+# Python-only (Step 0): RepoIndex for the files it could not parse and the repo config
 from lenscheck.engine.analyzer import CONFIG_LOGIN, CONFIG_PATH, RepoIndex, load_config   # noqa: E402
 from lenscheck.gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)

@@ -1,8 +1,9 @@
 # Design: Step 0, the function-level IR
 
-> **Status: draft, not started.** Part of the [roadmap](../../ROADMAP.md). Step 0 adds no language and
+> **Status: done (2026-12-22).** Part of the [roadmap](../../ROADMAP.md). Step 0 adds no language and
 > changes no behaviour. It splits the engine where a second language could plug in, and proves the split
-> by showing that nothing measurable moved.
+> by showing that nothing measurable moved: every `Endpoint` of the 40-repo evaluation corpus is byte-identical
+> before and after each step. See [What was built](#what-was-built) for where it differs from this draft.
 
 **Contents:** [Goal](#goal) · [The engine today](#the-engine-today) · [The hard part](#the-hard-part-facts-depend-on-context) ·
 [Design](#design-the-frontend-serves-frames) · [Schema](#schema) · [What stays in the frontend](#what-stays-in-the-frontend) ·
@@ -203,3 +204,21 @@ shared, and the roadmap is revised before any pilot.
    chain) fits the same shape?
 3. Where does `RepoIndex.skipped` (files that did not parse) belong: on the frontend, or as a `Frame`-level
    note?
+
+## What was built
+
+- `lenscheck/engine/ir.py`: `Target`, `Fact`, `Frame`, and `Edge` with its statuses.
+- `lenscheck/engine/walk.py`: the adaptive walk, the scorers, and `walk_endpoint(ep, frontend, walks)`, the entry
+  any frontend calls. It imports no `ast` and no `RepoIndex` (`tests/test_layers.py`), and a fake frontend tests
+  it alone (`tests/engine/test_walk.py`).
+- `PythonFrontend.frame(target, mode)` in `analyzer.py`. `mode` sets `_EXT` only while the frontend works for
+  that frame, including when the walk later asks for a lazy callee, so the walk never sees it.
+- **Callees stay lazy.** A capped walk never resolves the callees it skips, as before; a list would have resolved
+  them and could have started the extended walk where it did not run before.
+- **No `roots()` for Python.** Python's discovery decides the extended walk's roots per handler, so it keeps
+  calling the walk itself through `walk_endpoint`. A frontend in another process (Java) builds its endpoints and
+  calls `walk_endpoint` the same way. `walks` is a generator, so the Python frontend decides on the extended walk
+  only after the base walk ran.
+- Open questions: a leak is `Fact("leak", field, sink)`; a frontend decides auth before the walk; the files a
+  frontend could not parse stay on the frontend.
+- The evaluation harness: `nh.py exact` (every `to_dict(Endpoint)`, `PYTHONHASHSEED=0`) and `nh.py same`.

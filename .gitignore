@@ -53,3 +53,6 @@ invariants.discovered.json
 invariants.confirmed.json
 invariants_report.md
 stage/
+
+# the Java frontend's Maven build output
+java/target/

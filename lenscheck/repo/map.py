@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 from lenscheck.rules import invariants as inv_mod
+# Python-only (Step 0): RepoIndex and ast for the file list
 from lenscheck.engine.analyzer import RepoIndex, analyze_repo
 from lenscheck.review.diff import (endpoint_risk, resolve_mode, auth_str, items, ops_of, is_open, unknowns, build_graph,
                      task_enqueues, inline_scripts, CRIT, HIGH, MED, LOW)

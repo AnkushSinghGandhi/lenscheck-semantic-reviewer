@@ -44,6 +44,12 @@ Measured on real code (see below), these are the biggest gaps, most common first
    stays on a server is not in the code. A signature or token checked inside the handler (a signed webhook, a
    secret in the URL) is not read: such an endpoint shows as open.
 
+**One walk, several frontends.** The call walk and the scoring are shared and know no language
+(`lenscheck/engine/walk.py`, fed one frame per function by a frontend; see
+[the Step 0 design](docs/design/step-0-function-ir.md)). These features still read the Python frontend's own
+internals, so they work on Python code only: flow and trace, the guard check, the dependency scan, table names in
+provenance, the map's file list, the cross-repo index, and the review's list of files it could not parse.
+
 ## How accurate is it?
 
 ### 1. Labelled fixture corpus (regression suite)

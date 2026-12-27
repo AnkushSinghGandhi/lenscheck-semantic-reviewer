@@ -17,7 +17,7 @@ Stay honest: a version we can't fetch/parse is reported as ⚠ *unresolved*, nev
 The pure pieces (parse / scan / delta / severity / render) take plain strings and dirs so they are
 fully unit-testable offline; the network fetch is an injectable `source_provider`.
 """
-import ast
+import ast        # Python-only (Step 0): the imports of a bumped package
 import io
 import json
 import os

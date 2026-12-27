@@ -15,6 +15,7 @@ import os
 import re
 import sys
 
+# Python-only (Step 0): traces Python frames itself (trace.py), not the shared walk
 from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints, parse_source
 from lenscheck.engine.trace import trace, first_doc_line
 

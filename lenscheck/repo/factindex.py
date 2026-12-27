@@ -9,6 +9,7 @@ import os
 import tempfile
 
 from lenscheck.repo import provenance                                                       # noqa: E402
+# Python-only (Step 0): loads the Python index
 from lenscheck.engine.analyzer import RepoIndex, analyze_repo, SKIP_DIRS      # noqa: E402
 
 SCHEMA = 1

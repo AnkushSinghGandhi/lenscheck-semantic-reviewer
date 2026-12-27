@@ -21,6 +21,11 @@ from collections import namedtuple
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+from lenscheck.engine.ir import NA, OPEN_ITEM, POTENTIAL, UNKNOWN, VERIFIED, Edge, Fact, Frame, Target
+from lenscheck.engine.walk import (DEPTH_CEILING, DRY_STREAK_K, FOLLOW_BUDGET, PERSON_MODELS,  # noqa: F401
+                                   EndpointFacts, _first_loc, _score_async, _score_cache, _score_db,
+                                   _score_external, _score_pii, walk_endpoint)
+
 # ---- config --------------------------------------------------------------------------
 
 SKIP_DIRS = {".git", "venv", ".venv", "node_modules", "__pycache__", "migrations",
@@ -97,17 +102,7 @@ RESPONSE_CALLS = {"Response", "JsonResponse", "HttpResponse", "HttpResponseBadRe
 # calls we propagate taint *through* (they serialize/wrap, they don't sanitize)
 TAINT_WRAPPERS = {"dumps", "dump", "str", "format", "dict", "list", "tuple", "join"}
 
-VERIFIED, POTENTIAL, UNKNOWN, NA = "✓", "⚠", "?", "n/a"
-
-
 # ---- fact model ----------------------------------------------------------------------
-
-@dataclass
-class Edge:
-    status: str                       # ✓ / ⚠ / ? / n/a
-    items: list = field(default_factory=list)   # human-readable resolved facts
-    note: str = ""
-
 
 @dataclass
 class Endpoint:
@@ -2720,7 +2715,7 @@ def _fold_str(node, str_vars: dict) -> Optional[str]:
 def allows_anyone(item):
     """Does this auth item let anyone in? DRF ANDs a permission list: `[IsAuthenticated, AllowAnyOrReadScope]` still
     needs a login, so a list is open only when every class in it is an AllowAny (or it is empty)."""
-    if item == "@login_not_required":
+    if item == "@login_not_required" or item.startswith(OPEN_ITEM):
         return True
     key, _, rest = item.partition("=")
     if key in ("permission_classes", "DEFAULT_PERMISSION_CLASSES") and rest.startswith("[") and "]" in rest:
@@ -3639,44 +3634,26 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     class/func handler upstream and passes its methods here; Flask/FastAPI pass the single
     decorated function. The FactCollector + scorers below are pure Python analysis.
     `ext_roots` = (methods, class_methods) for the extended walk only (a view's inherited get())."""
-    global _EXT, _ext_seen
+    global _ext_seen
+    frontend = PythonFrontend(index)
     ext_methods, ext_class_methods = ext_roots or (method_nodes, class_methods)
     # same roots and the older walk met nothing the extended one handles → it would add nothing
     _ext_seen = list(ext_methods) != list(method_nodes) or (ext_class_methods or {}) != (class_methods or {}) \
         or any(getattr(m, "lc_file", owner_file) != owner_file for m in ext_methods)
     ep.lc_walk = {"method_nodes": ext_methods, "owner_file": owner_file, "self_type": self_type,
                   "class_methods": ext_class_methods or {}, "bindings": bindings}
-    agg = FactCollector(_rel(index, owner_file), known_models=set(index.classes))
-    stops = []
-    for ext in (False, True):     # older engine first: scorers keep each fact's first location
-        if ext and not _ext_seen:
-            break
-        followed = set()
-        seen = set()                                    # every fact key found ANYWHERE in this endpoint
-        stop = {"reason": "dried_out", "depth": 0, "first_fact": None}   # adaptive-follow outcome
-        roots, cmethods = (ext_methods, ext_class_methods) if ext else (method_nodes, class_methods)
-        _EXT = ext
-        try:
-            for m in roots:                             # an inherited method reports from (and imports of) its own file
-                _walk_follow(m, agg, index, getattr(m, "lc_file", owner_file) if (ext or per_method_file) else owner_file,
-                             cmethods or {}, followed, depth=0, self_type=self_type, seen=seen, dry_streak=0,
-                             stop=stop, bindings=bindings)
-        finally:
-            _EXT = True
-        stops.append(stop)
-    ep.follow_depth = max(s["depth"] for s in stops)    # deepest fact-bearing hop reached (observability)
-    # 'dried_out' complete, else possibly-incomplete (either walk hitting a cap may have missed facts)
-    ep.follow_stop = next((s["reason"] for s in stops if s["reason"] != "dried_out"), "dried_out")
-    agg.db += implicit_db or []       # after the walks, so every walked fact keeps its first location
-    if not http:          # a command/task/signal has no HTTP response: a returned value goes nowhere public
-        agg.leaks = [lk for lk in agg.leaks if lk[1] != "response"]
-    ep.e3_db_tables = _score_db(agg)
-    ep.e4_external = _score_external(agg)
-    ep.e5_async = _score_async(agg)
-    ep.e6_pii = _score_pii(agg)
-    ep.e7_cache = _score_cache(agg)
-    ep.writes_cols = [{"model": m, "cols": (sorted(c) if c is not None else None), "loc": f"{f}:{ln}"}
-                      for (m, f, ln), c in sorted(agg.write_cols.items())]
+
+    def walks():                  # older engine first: scorers keep each fact's first location
+        for ext in (False, True):
+            if ext and not _ext_seen:                   # asked only after the base walk ran
+                return
+            methods, cmethods = (ext_methods, ext_class_methods) if ext else (method_nodes, class_methods)
+            roots = []
+            for m in methods:                           # an inherited method reports from (and imports of) its own file
+                f = getattr(m, "lc_file", owner_file) if (ext or per_method_file) else owner_file
+                roots.append(Target(None, f, _Target(None, m, f, cmethods or {}, self_type, None, bindings, None)))
+            yield ("extended" if ext else "base"), roots
+    agg = walk_endpoint(ep, frontend, walks(), http, implicit_db)
     # resolve each touched model to its real SQL table (declared db_table/__tablename__, else convention)
     for model in {m for m, _k, _f, _l in agg.db if m and m != "<instance>"}:
         tbl, explicit = index.table_for(model)
@@ -3687,19 +3664,6 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     return ep
 
 
-# --- adaptive follow depth (was a flat MAX_FOLLOW_DEPTH=3) --------------------------------------
-# Depth is no longer a magic constant. A branch deepens while it keeps revealing NEW facts and stops
-# once it "dries out" — DRY_STREAK_K consecutive fact-bearing hops that add nothing new. This adapts
-# to the repo, the endpoint, and its abstraction depth automatically: measured recall saturates at
-# depth 4 on one service and 5 on another (measured on real Django repos), and a
-# findings-driven stop reproduces each without per-repo tuning. Deeper follow is ~free — wall time is
-# flat across depth because `followed` + pass-through-free already bound the work — so the ceiling is
-# a loose safety net, not the primary limit.
-DEPTH_CEILING = 8      # hard safety cap on fact-bearing hops; rarely the actual stop (dry-streak is)
-DRY_STREAK_K = 3       # stop a branch after K fact-bearing hops that reveal NO new fact (the adaptive
-                       # stop). K=3 makes the walk a provable recall-superset of the old flat depth-3.
-FOLLOW_BUDGET = 250    # unchanged global backstop on total functions followed per endpoint. The
-                       # `followed` set prevents re-visiting, so this only caps pathological fan-out.
 # Extended follow (inherited view methods, built containers, function aliases, param defaults, keyword
 # bindings). build_edges walks once with it off — exactly the older engine — then once with it on, and
 # keeps both: the new edges can only ADD facts, never push an old one out of the budget or re-locate it.
@@ -3712,19 +3676,57 @@ def _ext_would_fire():
     _ext_seen = True
 
 
-def _fact_keys(local):
-    """Content identity of a frame's facts — the marginal-yield signal ("did this frame teach us
-    anything new?"). Excludes the volatile line number (keeps the file, for cross-file distinctness)
-    and the cosmetic '*'/'(via call)' tags — computed on the RAW frame before `_tag_indirect` runs —
-    so the new-vs-seen decision is a pure, hash-seed-independent function of the source."""
-    keys = set()
-    for (m, k, f, _ln) in local.db:        keys.add(("db", m, k.rstrip("*"), f))
-    for (r, d, f, _ln) in local.external:  keys.add(("ext", r, d, f))
-    for (me, t, f, _ln) in local.async_:   keys.add(("async", me, t, f))
-    for (k, d, f, _ln) in local.cache:     keys.add(("cache", k.rstrip("*"), d, f))
-    for (a, f, _ln) in local.pii:          keys.add(("pii", a, f))
-    for (fld, snk, f, _ln) in local.leaks: keys.add(("leak", fld, snk, f))
-    return keys
+class PythonFrontend:
+    """Serves the shared walk one Frame per Python function. `mode` "base" is the older engine, "extended" adds
+    inherited view methods, aliases, built containers and parameter defaults (`_EXT`); the walk never sees `_EXT`."""
+
+    def __init__(self, index):
+        self.index = index
+
+    def frame(self, target, mode):
+        global _EXT
+        c, ext = target.ctx, mode == "extended"
+        prev, _EXT = _EXT, ext
+        try:
+            local = _frame_collector(self.index, target.file, c.self_type, c.seed_types, c.bindings, c.manager_model)
+            local.visit(c.fn)
+            # A custom-manager call (`Order.objects.import_batch()`) records NO fact at the call site — the
+            # Manager is followed as a callee and its body supplies the real reads/writes. If the Manager can't be
+            # resolved (not in the repo), the walk keeps a fallback READ so the table isn't lost entirely.
+            fallback = [Fact("db", m_model, "read", local.file, m_ln) for m_model, m_method, _fl, m_ln
+                        in local.manager_fallback if not _manager_followable(self.index, m_model, m_method)]
+        finally:
+            _EXT = prev
+        callees = _in_mode(_callee_targets(local, self.index, target.file, c.classmethods, c.bindings), ext)
+        return _frame_of(local, callees, fallback)
+
+
+def _in_mode(targets, ext):
+    """Resolve lazy callees under the walk's mode, however late the walk asks for the next one."""
+    global _EXT
+    while True:
+        prev, _EXT = _EXT, ext
+        try:
+            t = next(targets, None)
+        finally:
+            _EXT = prev
+        if t is None:
+            return
+        yield t
+
+
+def _frame_of(local, callees, fallback=()):
+    """A visited collector as the walk sees it: its facts kind by kind in the order found, its notes (`fallback`:
+    stand-in facts the walk keeps only as a last resort) and its callees as Targets (lazy, like `_callee_targets`)."""
+    facts = [Fact("db", m, k, f, ln) for m, k, f, ln in local.db]
+    facts += [Fact("external", r, d, f, ln) for r, d, f, ln in local.external]
+    facts += [Fact("async", me, t, f, ln) for me, t, f, ln in local.async_]
+    facts += [Fact("cache", k, d, f, ln) for k, d, f, ln in local.cache]
+    facts += [Fact("pii", a, "", f, ln) for a, f, ln in local.pii]
+    facts += [Fact("leak", fld, snk, f, ln) for fld, snk, f, ln in local.leaks]
+    notes = {"assumed_defaults": local.assumed_defaults, "unfollowed_params": local.unfollowed_params,
+             "fallback": list(fallback)}
+    return Frame(facts, local.write_cols, notes, (Target(t.key, t.file, t) for t in callees))
 
 
 def _manager_followable(index, model, method):
@@ -3969,232 +3971,6 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
                       bindings=None, manager_model=cname)
 
 
-def _walk_follow(fn, agg, index, owner_file, classmethods, followed, depth, self_type=None,
-                 seen=None, dry_streak=0, stop=None, seed_types=None, manager_model=None, bindings=None):
-    """Collect facts in `fn`; recurse into the functions it calls with an ADAPTIVE, findings-driven
-    depth (see the constants above). A branch keeps descending while it reveals NEW facts and brakes
-    once it dries out — so deep service/repository stacks get chased and thin handlers stop early,
-    with no magic depth number.
-
-    Facts in the handler itself (depth 0) are direct; anything reached through a call (depth ≥ 1) is
-    tagged "(via call)" so the report stays honest about indirection. `self_type` is the class `fn`
-    belongs to, so a `self.objects.x()` inside it resolves to that class's table.
-
-    `seen` (per-endpoint, shared) is every fact key discovered so far; `dry_streak` (per-branch, by
-    value) counts consecutive fact-bearing hops that revealed nothing new; `stop` (shared) records
-    the deepest hop reached and why the walk ended — for the published-blindspot report.
-    """
-    if seen is None:
-        seen = set()
-    if stop is None:
-        stop = {"reason": "dried_out", "depth": 0, "first_fact": None}
-    local = _frame_collector(index, owner_file, self_type, seed_types, bindings, manager_model)
-    local.visit(fn)
-    agg.assumed_defaults += [a for a in local.assumed_defaults if a not in agg.assumed_defaults]
-    agg.unfollowed_params += [a for a in local.unfollowed_params if a not in agg.unfollowed_params]
-    # A custom-manager call (`Order.objects.import_batch()`) records NO fact at the call site — the
-    # Manager is followed below and its body supplies the real reads/writes. If the Manager can't be
-    # resolved (not in the repo), keep a fallback READ so the table isn't lost entirely.
-    for m_model, m_method, m_fl, m_ln in local.manager_fallback:
-        if not _manager_followable(index, m_model, m_method):
-            tag = "" if depth == 0 else "*"
-            agg.db.append((m_model, "read" + tag, local.file, m_ln))
-    if depth == 0:
-        agg.db += local.db
-        _merge_write_cols(agg, local)
-        agg.external += local.external
-        agg.async_ += local.async_
-        agg.cache += local.cache
-        agg.pii += local.pii
-        agg.leaks += local.leaks
-    else:
-        _tag_indirect(agg, local)      # reached via a call → mark it
-
-    # marginal-yield signal: what did THIS frame teach us that we didn't already know? Computed on the
-    # raw frame (line- and tag-independent) so it's deterministic and stable across runs.
-    keys = _fact_keys(local)
-    new_keys = keys - seen
-    # path-local novelty: children inherit this frame's + its ANCESTORS' facts, never a SIBLING's. A
-    # single shared `seen` let an earlier sibling's finds count as "already seen" for a later branch,
-    # advancing that branch's dry-streak on facts it never itself saw — silently dropping the branch's
-    # own unique deep reads while still labelling the endpoint 'dried_out' (complete). Forking a fresh
-    # set per frame keeps each branch's dry-out decision its own, restoring the equals-unbounded recall.
-    child_seen = seen | keys
-    contributed = bool(keys)                       # same "has any facts" test as before
-    if new_keys and depth > stop["depth"]:
-        stop["depth"] = depth                      # deepest hop that actually YIELDED a new fact
-    if new_keys and stop["first_fact"] is None:
-        stop["first_fact"] = depth
-
-    # Depth AND the dry-streak both treat a pass-through frame — a facade/delegator carrying no facts
-    # of its own, just forwarding — as FREE: plumbing layers never spend depth or advance the streak,
-    # so we reach the real data logic through any amount of indirection. A fact-bearing frame advances
-    # depth; it resets the streak if it revealed something new, else it extends the dry run.
-    if depth == 0:
-        child_depth, child_streak = depth + 1, 0
-    elif contributed:
-        child_depth = depth + 1
-        child_streak = 0 if new_keys else dry_streak + 1
-    else:
-        child_depth, child_streak = depth, dry_streak
-
-    # dry-out is the natural, COMPLETE stop — return with no reason so the label stays 'dried_out'.
-    if child_streak >= DRY_STREAK_K:
-        return
-
-    def _capped():
-        """Record a possibly-incomplete stop ONLY at the point a resolvable, not-yet-followed child is
-        about to be skipped for a cap — so 'ceiling'/'budget' never fires on a leaf (or an all-already-
-        followed frame) that merely touched the boundary while actually being complete."""
-        if child_depth > DEPTH_CEILING:
-            stop["reason"] = "ceiling"
-            return True
-        if len(followed) >= FOLLOW_BUDGET:
-            stop["reason"] = "budget"
-            return True
-        return False
-
-    for t in _callee_targets(local, index, owner_file, classmethods, bindings):
-        if t.key in followed: continue
-        if _capped(): return
-        followed.add(t.key)
-        _walk_follow(t.fn, agg, index, t.file, t.classmethods, followed, child_depth, self_type=t.self_type,
-                     seen=child_seen, dry_streak=child_streak, stop=stop, seed_types=t.seed_types,
-                     bindings=t.bindings, manager_model=t.manager_model)
-
-
-def _merge_write_cols(agg, sub):
-    for k, v in sub.write_cols.items():
-        if k in agg.write_cols:
-            cur = agg.write_cols[k]
-            agg.write_cols[k] = None if (cur is None or v is None) else (cur | v)
-        else:
-            agg.write_cols[k] = v
-
-
-def _tag_indirect(agg, sub):
-    # facts discovered one level down are still real, but flagged as inter-procedural
-    agg.db += [(m, k + "*", f, ln) for (m, k, f, ln) in sub.db]
-    _merge_write_cols(agg, sub)
-    agg.external += [(r, d + " (via call)", f, ln) for (r, d, f, ln) in sub.external]
-    agg.async_ += [(mech + " (via call)", t, f, ln) for (mech, t, f, ln) in sub.async_]
-    agg.cache += [(k + "*", d, f, ln) for (k, d, f, ln) in sub.cache]
-    agg.pii += sub.pii
-    agg.leaks += sub.leaks     # a leak fully inside a helper is still an intra-procedural leak
-
-
-def _first_loc(seen, key, f, ln):
-    """Keep the first source location seen for a fact key."""
-    if key not in seen:
-        seen[key] = f"{f}:{ln}"
-
-
-def _score_db(agg) -> Edge:
-    unfollowed = getattr(agg, "unfollowed_params", [])
-    if not agg.db and not unfollowed:
-        return Edge(NA)
-    seen, indirect, unknown = {}, False, False
-    for model, kind, f, ln in agg.db:
-        ind = kind.endswith("*")
-        indirect = indirect or ind
-        unknown = unknown or model == "<instance>"
-        _first_loc(seen, f"{model}:{kind.rstrip('*')}{' (via call)' if ind else ''}", f, ln)
-    items = [f"{fact} @ {loc}" for fact, loc in seen.items()]
-    assumed = getattr(agg, "assumed_defaults", [])
-    status = POTENTIAL if (indirect or unknown or assumed or unfollowed) else VERIFIED
-    notes = (["write hidden in manager/service"] if indirect else []) + (
-        [f"assumed param default {', '.join(assumed)} (the caller passes its own object of unknown type)"]
-        if assumed else []) + (
-        [f"not followed: {'; '.join(unfollowed)} (the caller passes an object of unknown type)"]
-        if unfollowed else [])
-    return Edge(status, items, note="; ".join(notes))
-
-
-def _score_external(agg) -> Edge:
-    if not agg.external:
-        return Edge(NA)
-    seen = {}
-    via = cfg = partial = unk = False
-    for r, d, f, ln in agg.external:
-        via = via or "via call" in d
-        clean = d.replace(" (via call)", "")
-        cfg = cfg or clean.startswith("settings.")
-        unk = unk or clean == "?"           # nothing at all resolved → blunt ?
-        partial = partial or "{" in clean   # host/path with a runtime {placeholder} → known-but-partial
-        _first_loc(seen, f"{r} -> {d}", f, ln)
-    items = [f"{fact} @ {loc}" for fact, loc in seen.items()]
-    # never a clean ✓ when the destination isn't fully pinned down: verify by hand.
-    status = POTENTIAL if (via or cfg or partial or unk) else VERIFIED
-    note = "; ".join(x for x in ["indirect" if via else "", "host in settings" if cfg else "",
-                                 "dest partially resolved" if partial else "",
-                                 "dest unresolved" if unk else ""] if x)
-    return Edge(status, items, note=note)
-
-
-def _score_async(agg) -> Edge:
-    if not agg.async_:
-        return Edge(NA)
-    seen = {}
-    for mech, t, f, ln in agg.async_:
-        _first_loc(seen, f"{mech} -> {t}", f, ln)
-    items = [f"{fact} @ {loc}" for fact, loc in seen.items()]
-    return Edge(POTENTIAL, items, note="pattern-detected; not in a Celery-only view")
-
-
-def _score_cache(agg) -> Edge:
-    if not agg.cache:
-        return Edge(NA)
-    seen, indirect, unk = {}, False, False
-    for kind, detail, f, ln in agg.cache:
-        ind = kind.endswith("*")
-        indirect = indirect or ind
-        unk = unk or "{" in detail or detail.endswith(" ?")   # key not fully pinned down
-        _first_loc(seen, f"{kind.rstrip('*')} {detail}{' (via call)' if ind else ''}", f, ln)
-    items = [f"{fact} @ {loc}" for fact, loc in seen.items()]
-    status = POTENTIAL if (indirect or unk) else VERIFIED
-    return Edge(status, items, note="via helper" if indirect else "")
-
-
-PERSON_MODELS = {"User", "Profile", "UserProfile", "Student", "Customer", "Account",
-                 "Applicant", "Lead", "Contact", "Address"}
-
-
-def _score_pii(agg) -> Edge:
-    seen = {}
-    for attr, f, ln in agg.pii:
-        _first_loc(seen, attr, f, ln)
-    for model, kind, f, ln in agg.db:
-        if model in PERSON_MODELS and kind.rstrip("*").startswith("read"):
-            _first_loc(seen, f"reads {model}", f, ln)
-    # Split traced leaks by WHERE the PII goes. A sensitive field reaching a THIRD PARTY — an external
-    # API, a log, a task queue — is the real egress concern (✓). The same field merely returned to the
-    # CLIENT in the response is worth surfacing but is a weaker signal (⚠): ~85% of "traced leaks"
-    # across the repos we measured are just an endpoint handing a caller back its own data, and lumping those
-    # in with third-party egress buried the ~3-per-1000 that actually matter.
-    offplatform, client = {}, {}
-    for field, sink, f, ln in agg.leaks:
-        _first_loc(client if sink == "response" else offplatform, f"{field} → {sink}", f, ln)
-    egress = bool(agg.external or agg.async_)
-    if not seen and not offplatform and not client:
-        return Edge(NA)
-    src_items = [f"{fact} @ {loc}" for fact, loc in seen.items()]
-    off_items = [f"{fact} @ {loc}" for fact, loc in offplatform.items()]
-    cli_items = [f"{fact} @ {loc}" for fact, loc in client.items()]
-    if offplatform:
-        # a sensitive field flows OFF-PLATFORM (external call / log / queue) — the real leak.
-        return Edge(VERIFIED, off_items + cli_items + src_items,
-                    note="traced: a sensitive field flows off-platform (external / log / task queue)")
-    if client:
-        # PII flows back to the client in the response — real, but not a third-party leak.
-        return Edge(POTENTIAL, cli_items + src_items,
-                    note="a sensitive field is returned to the client — verify the caller is authorised")
-    if egress:
-        # source and an egress path co-occur but no flow was traced between them → honestly potential
-        return Edge(POTENTIAL, src_items,
-                    note="PII source co-occurs with an egress path — object-level taint not traced")
-    return Edge(UNKNOWN, src_items, note="PII source read; downstream egress not proven")
-
-
 def _rel(index, path):
     return os.path.relpath(path, index.root) if path else ""
 
@@ -4383,6 +4159,12 @@ def analyze_repo(root: str, index=None):
         results.extend(frameworks.discover(index))
     except Exception:
         pass                                    # decorator frameworks are additive; never break Django
+    # Spring Boot (experimental: LENSCHECK_EXPERIMENTAL=java), from the Java frontend's own process
+    try:
+        from . import java
+        results.extend(java.discover(index.root, index.config, index.skipped))
+    except Exception as e:
+        print(f"note: Java analysis failed: {type(e).__name__}: {e}", file=sys.stderr)
     results.extend(job_entrypoints(index))      # celery tasks / management commands / signal receivers
     # dedupe by (route, handler, file) — a repo could mix frameworks
     seen, out = set(), []

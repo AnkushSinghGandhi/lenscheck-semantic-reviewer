@@ -18,3 +18,13 @@ def test_lower_layers_never_import_a_feature():
                     bad += [f"{os.path.relpath(path, PKG)}: {m.group(0).strip()}"
                             for m in rx.finditer(open(path, encoding="utf-8").read())]
     assert not bad, bad
+
+
+def test_the_shared_walk_reads_no_language():
+    # Step 0: the walk and its IR see frames and facts only, never Python's ast or the repo index, so another
+    # language's frontend plugs in at the same place
+    bad = re.compile(r"^\s*(import\s+ast\b|from\s+ast\b|from\s+(lenscheck\.engine|)\.?(analyzer|frameworks|trace)\b)"
+                     r"|\bRepoIndex\b", re.M)
+    for f in ("walk.py", "ir.py"):
+        src = open(os.path.join(PKG, "engine", f), encoding="utf-8").read()
+        assert not bad.search(src), (f, bad.search(src).group(0))
