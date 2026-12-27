@@ -217,7 +217,7 @@ all three ([review modes](SETUP.md#review-modes)).
 | Trace one feature end to end | [FLOW.md](FLOW.md) |
 | See what is shared across services | [CROSSREPO.md](CROSSREPO.md) |
 | Know what it can and can't see | [COVERAGE.md](COVERAGE.md) |
-| Compare it with CodeRabbit, Copilot, SonarQube, Semgrep | [lenscheck.dev/compare](https://lenscheck.dev/compare.html) |
+| Compare it with CodeRabbit, Copilot, SonarQube, Semgrep | [lenscheck.dev/compare](https://lenscheck.dev/compare.html) · [CodeRabbit vs SonarQube vs Lenscheck](<https://dev.to/ankushsinghgandhi/coderabbit-vs-sonarqube-vs-lenscheck-three-different-answers-to-is-this-pr-safe-3079>) (blog) |
 | Confirm findings at runtime | [lenscheck-contract](https://lenscheck.dev/contract.html) |
 | Read everything in plain English | [The Complete Guide](blog/lenscheck-complete-guide.md) |
 
