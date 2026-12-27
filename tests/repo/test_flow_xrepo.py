@@ -258,3 +258,12 @@ def test_an_expanded_hop_with_no_steps_says_so_instead_of_asking_to_pick():
     out = flow.render_ascii(f)
     assert "═══ http → B b/ (exact) ═══" in out
     assert out.count("(no reads, writes, calls or exits found there)") == 2 and "pick one" not in out
+
+
+def test_max_readers_controls_which_table_hops_are_skipped(tmp_path):
+    a, b = _push_repo(tmp_path / "svcA"), _readers_repo(tmp_path / "svcB")
+    # _readers_repo has two endpoints reading Item; max_readers=1 skips the hop unless --follow names one.
+    skipped = flow.build_flow(str(a), "/push", crossrepo_paths=[str(b)], max_readers=1)
+    assert skipped["hops"] == []
+    kept = flow.build_flow(str(a), "/push", crossrepo_paths=[str(b)], max_readers=2)
+    assert len(kept["hops"]) == 1
