@@ -30,8 +30,9 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-Lenscheck reviews pull requests on **Python web backends** (Django, Flask, FastAPI). It reads your code. It never
-runs it, uses no AI and uploads nothing. It turns a big diff into the few things a reviewer must check:
+Lenscheck reviews pull requests on **web backends**. Today it supports **Python** (Django, Flask, FastAPI); Java,
+TypeScript and Go are on the [roadmap](#roadmap). It reads your code. It never runs it, uses no AI and uploads
+nothing. It turns a big diff into the few things a reviewer must check:
 
 - a new public endpoint
 - a write without login
