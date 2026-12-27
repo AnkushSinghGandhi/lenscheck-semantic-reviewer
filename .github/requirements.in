@@ -1,5 +1,5 @@
 # CI tools only (Lenscheck itself has no runtime deps). Hash-pinned file: regenerate with
 #   uv pip compile .github/requirements.in --universal --python-version 3.9 --generate-hashes -o .github/requirements.txt
 pytest
-ruff==0.14.0
+ruff==0.17.8
 build
