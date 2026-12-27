@@ -6,7 +6,8 @@
 
 **Git tells you which lines changed. Lenscheck tells you what changed in your backend: endpoints, login checks, tables and outside calls.**
 
-Lenscheck reviews pull requests on **Python web backends** (Django, Flask, FastAPI). It reads your code —
+Lenscheck reviews pull requests on **web backends**. Today it supports **Python** (Django, Flask, FastAPI); Java,
+TypeScript and Go are on the [roadmap](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md). It reads your code —
 it never runs it, uses no AI, and uploads nothing — and turns a big diff into the few things a reviewer
 must check: a new public endpoint, a write without login, personal data leaving the app, a safety check
 that got weaker, or a rule your team has always followed that this PR breaks.

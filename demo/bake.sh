@@ -7,7 +7,7 @@
 # findings — a big refactor, or auth via a framework the extractor doesn't recognize, reviews as empty.
 #
 # The shipped hero demo (demo/shop-scary-128.json) is purpose-built and always lights up; rebuild it
-# from demo/src/shop-demo.bundle (see demo/src/README.md).
+# from demo/src/shop-demo.patch (see demo/src/README.md).
 set -euo pipefail
 cd "$(dirname "$0")"
 

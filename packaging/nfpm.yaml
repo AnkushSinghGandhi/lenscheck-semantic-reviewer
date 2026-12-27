@@ -10,7 +10,7 @@ section: devel
 priority: optional
 maintainer: Ankush Singh Gandhi <ankushsinghgandhi@gmail.com>
 description: |
-  Semantic PR reviewer for Python web apps (Django, DRF, Flask, FastAPI).
+  Semantic PR reviewer for web backends; today Python (Django, DRF, Flask, FastAPI).
   Lists what a change does to each endpoint: auth, tables read and written, outside calls.
 homepage: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer
 license: Apache-2.0
