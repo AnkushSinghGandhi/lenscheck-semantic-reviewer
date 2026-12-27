@@ -341,12 +341,14 @@ def _by_config(ep):
 
 
 MONEY_WORDS = ("payment", "order", "recharge", "invoice", "coupon")
+_WORD_SPLIT_RE = re.compile(r"[^a-z0-9]+")
 
 
 def _money(ep, text, words=MONEY_WORDS):
     """(on a money path?, the why's note): `text` is the route (a job's: route + handler). The note is '' for a
     built-in word and ' (wallet: a money word from your config)' when only the repo config's `money_words` match."""
-    if any(k in text for k in words):
+    tokens = {tok for tok in _WORD_SPLIT_RE.split(text.lower()) if tok}
+    if any(k in tokens or f"{k}s" in tokens for k in words):
         return True, ""
     w = getattr(ep, "money_word", "")
     return bool(w), f" ({w}: a money word from your config)" if w else ""
@@ -491,7 +493,7 @@ def diff(base_eps, head_eps, mode="balanced"):
                 leaks = any("→" in t and not t.endswith("→ response") for t in new) or _secret_out(new)
                 sub.append((CRIT if leaks else MED, f"new PII signal: {', '.join(sorted(new))}"))
             elif label == "external":
-                money, money_note = _money(h, route, ("payment", "order", "recharge"))
+                money, money_note = _money(h, route)
                 sub.append((HIGH if money else MED, f"new external call: {', '.join(sorted(new))}{money_note}"))
             elif label == "db":
                 writes = sorted(t for t in new if ":write" in t)
