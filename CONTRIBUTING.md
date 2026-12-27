@@ -5,8 +5,9 @@ time.
 
 Questions and ideas go to [GitHub Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
 
-**Swag:** get a pull request merged and we send you Lenscheck swag. Other contributions that move the project forward
-(a bug report with a small repro, docs, a tutorial, helping other users) may get swag too. Swag goes out while we
+**Swag:** get a pull request merged for an issue labelled [`swag`](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag) and we send you Lenscheck swag. Other
+merged PRs and contributions that move the project forward (a bug report with a small repro, docs, a tutorial,
+helping other users) may get swag too. Swag goes out while we
 have it; we reach out on GitHub to ask where to send it.
 
 ## Before you write code
