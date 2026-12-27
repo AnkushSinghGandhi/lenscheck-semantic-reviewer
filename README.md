@@ -14,6 +14,7 @@
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml"><img src="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions"><img src="https://img.shields.io/badge/discussions-ask%20a%20question-7c6cf0" alt="GitHub Discussions"></a>
+  <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag"><img src="https://img.shields.io/badge/merged%20PR-gets%20swag%20%F0%9F%8E%81-ff69b4" alt="A merged PR gets Lenscheck swag"></a>
 </p>
 
 <p align="center">
@@ -272,6 +273,12 @@ into the same engine (a shared IR, one frontend per language) is in [ROADMAP.md]
 
 ## Contributing
 
+> 🎁 **Every merged PR gets Lenscheck swag.** Pick any issue labelled
+> [`swag`](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag), get your PR merged, and we'll ask where to send it.
+>
+> 🏆 **Landing page contest:** redesign [lenscheck.dev](https://lenscheck.dev) by **28 February 2027**. The winning
+> design goes live, with credit. Rules in [#55](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/55).
+
 Contributions are welcome: code, bug reports, docs, or a "this finding is wrong" report.
 
 ```bash
@@ -295,7 +302,6 @@ pip install pytest && pytest          # no install step: the package imports str
   [TypeScript](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/30) and
   [Go](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31) each have an issue with their
   plan. These are good places to help.
-- Get a PR merged and we send you Lenscheck swag.
 
 See also: [GOVERNANCE.md](GOVERNANCE.md) · [SECURITY.md](SECURITY.md) (report vulnerabilities privately) ·
 [CHANGELOG.md](CHANGELOG.md).
