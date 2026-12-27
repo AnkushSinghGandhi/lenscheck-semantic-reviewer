@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lenscheck-semantic-reviewer"
-version = "5.4.1"
-description = "Semantic PR Reviewer for Python Web Applications"
+version = "5.5.0"
+description = "Semantic PR review for web backends: Python (Django, Flask, FastAPI) today"
 readme = "PYPI_README.md"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }

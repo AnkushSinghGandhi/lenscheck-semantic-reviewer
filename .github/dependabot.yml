@@ -8,13 +8,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-  - package-ecosystem: pip               # the hash-pinned CI tools in .github/requirements.txt
-    directory: /.github
-    schedule:
-      interval: monthly
-    groups:
-      ci-tools:
-        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
