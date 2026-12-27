@@ -7,6 +7,15 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Ruff (pyflakes rules, configured in pyproject.toml)
+        run: pip install ruff==0.14.0 && ruff check .
   pytest:
     # ubuntu-latest (26.04) has no Python 3.9 build; 3.9 is still supported, so test it on 24.04
     runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}

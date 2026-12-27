@@ -31,3 +31,14 @@ lenscheck = "lenscheck.cli:main"
 packages = ["lenscheck", "lenscheck.engine", "lenscheck.review", "lenscheck.rules", "lenscheck.repo",
             "lenscheck.server", "lenscheck.web"]
 package-data = { "lenscheck.web" = ["*.html", "*.js", "views/*.js"] }
+
+[tool.ruff]
+# fixtures are sample apps Lenscheck reads, never runs; java/ is the experimental frontend
+extend-exclude = ["tests/fixtures", "demo", "java"]
+
+[tool.ruff.lint]
+select = ["F", "E9"]          # pyflakes (real mistakes) and syntax errors; layout is left to review
+ignore = ["F402"]             # a loop variable named `field` shadows dataclasses.field only inside its function
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["F811"]         # pytest fixtures imported from another test module are redefined as parameters

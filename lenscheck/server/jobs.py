@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from lenscheck import gitutil
 from lenscheck.repo.map import SEV_ORDER
 from lenscheck.review import diff
-from lenscheck.review.diff import CRIT, HIGH, MED, LOW, severity_mode
+from lenscheck.review.diff import CRIT, HIGH, MED, severity_mode
 from lenscheck.rules import policy as policy_mod
 from lenscheck.server import dashboard as dash
 
