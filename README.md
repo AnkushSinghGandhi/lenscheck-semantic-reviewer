@@ -13,7 +13,11 @@
   <a href="https://pypi.org/project/lenscheck-semantic-reviewer/"><img src="https://img.shields.io/badge/python-3.9%2B-3776ab" alt="Python 3.9+"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml"><img src="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
+  <a href="https://www.bestpractices.dev/projects/18855"><img src="https://www.bestpractices.dev/projects/18855/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://www.bestpractices.dev/projects/18855/baseline"><img src="https://www.bestpractices.dev/projects/18855/baseline" alt="OpenSSF Baseline"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"><img src="https://api.scorecard.dev/projects/github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions"><img src="https://img.shields.io/badge/discussions-ask%20a%20question-7c6cf0" alt="GitHub Discussions"></a>
+  <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag"><img src="https://img.shields.io/badge/swag%20issues-open%20%F0%9F%8E%81-ff69b4" alt="Issues that earn Lenscheck swag"></a>
 </p>
 
 <p align="center">
@@ -26,8 +30,9 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-Lenscheck reviews pull requests on **Python web backends** (Django, Flask, FastAPI). It reads your code. It never
-runs it, uses no AI and uploads nothing. It turns a big diff into the few things a reviewer must check:
+Lenscheck reviews pull requests on **web backends**. Today it supports **Python** (Django, Flask, FastAPI); Java,
+TypeScript and Go are on the [roadmap](#roadmap). It reads your code. It never runs it, uses no AI and uploads
+nothing. It turns a big diff into the few things a reviewer must check:
 
 - a new public endpoint
 - a write without login
@@ -272,6 +277,12 @@ into the same engine (a shared IR, one frontend per language) is in [ROADMAP.md]
 
 ## Contributing
 
+> 🎁 **Swag:** fix an issue labelled [`swag`](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag), get your PR merged, and we send you Lenscheck swag.
+> Other merged PRs and contributions that help the project may get swag too.
+>
+> 🏆 **Landing page contest:** redesign [lenscheck.dev](https://lenscheck.dev) by **28 February 2027**. The winning
+> design goes live, with credit. Rules in [#55](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/55).
+
 Contributions are welcome: code, bug reports, docs, or a "this finding is wrong" report.
 
 ```bash
@@ -295,7 +306,6 @@ pip install pytest && pytest          # no install step: the package imports str
   [TypeScript](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/30) and
   [Go](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31) each have an issue with their
   plan. These are good places to help.
-- Get a PR merged and we send you Lenscheck swag.
 
 See also: [GOVERNANCE.md](GOVERNANCE.md) · [SECURITY.md](SECURITY.md) (report vulnerabilities privately) ·
 [CHANGELOG.md](CHANGELOG.md).

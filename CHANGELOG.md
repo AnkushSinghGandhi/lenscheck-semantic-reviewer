@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.5.0 — 2026-12-27
+
+### Added
+
+- **Signed releases.** The .deb, .rpm and `SHA256SUMS` on each GitHub release come with a Sigstore bundle
+  (`<file>.sigstore.json`), signed keyless by the release workflow. The image on ghcr.io and Docker Hub is signed
+  with cosign and carries an SBOM and build provenance. How to check them: [SECURITY.md](SECURITY.md).
+- **A pinned supply chain.** The GitHub Action and every workflow pin their actions by commit SHA, the CI tools
+  install from a hash-pinned `.github/requirements.txt`, and both Dockerfiles pin their base image by digest.
+  Dependabot keeps all of them current.
+- **OpenSSF badges**: Best Practices (passing), Baseline level 1 and Scorecard, in the README.
+- **`SETUP.md`**: the full setup guide (Action, rules, dashboard, branch rules) moved out of a shorter README.
+
+### Changed
+
+- No engine change: every finding stays the same. The Action installs the package with `--no-deps` (it has no
+  runtime dependencies).
+
 ## 5.4.1 — 2026-12-24
 
 ### Added

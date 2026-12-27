@@ -1,5 +1,5 @@
 name: 'Lenscheck Semantic Reviewer'
-description: 'Semantic PR review for Python web apps — what changed, where to look, and whether it breaks your rules'
+description: 'Semantic PR review for web backends (Python today): what changed, where to look, and whether it breaks your rules'
 branding:
   icon: 'shield'
   color: 'purple'
@@ -100,7 +100,7 @@ runs:
            curl -fsSL -o "$deb" "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/download/v${version}/lenscheck_${version}_all.deb"; then
           sudo apt-get install -y -qq "$deb"
         else
-          pip install "${GITHUB_ACTION_PATH}"
+          pip install --no-deps "${GITHUB_ACTION_PATH}"
         fi
 
     - name: Run Lenscheck review

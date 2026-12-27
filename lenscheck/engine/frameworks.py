@@ -244,7 +244,6 @@ def _resource_endpoints(index):
             tree = A.parse_source(src)
         except Exception:
             continue
-        consts = index.consts_for(path)
         for n in ast.walk(tree):
             if not (isinstance(n, ast.Call) and _callee_name(n.func) in ("add_resource", "add_org_resource")
                     and n.args):

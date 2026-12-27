@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Lenscheck — semantic PR review for Python backends (no LLM)</title>
+<title>Lenscheck — semantic PR review for web backends (no LLM)</title>
 <meta name="description" content="Lenscheck reads a Django, Flask or FastAPI backend — without running it, without an LLM — and turns a pull request into the few things a reviewer must check: new public endpoints, writes without login, personal data leaving the app, weakened checks and broken team rules.">
 <meta name="keywords" content="lenscheck, semantic PR review, deterministic code review, Python PR reviewer, Django code review, FastAPI, Flask, GitHub Action, PII, invariants">
 <meta name="author" content="Ankush Singh Gandhi">
@@ -13,12 +13,12 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Lenscheck">
 <meta property="og:title" content="Lenscheck — see what a pull request actually changes">
-<meta property="og:description" content="Deterministic semantic PR review for Python backends. No LLM, nothing executed, nothing uploaded.">
+<meta property="og:description" content="Deterministic semantic PR review for web backends, Python today. No LLM, nothing executed, nothing uploaded.">
 <meta property="og:url" content="https://lenscheck.dev/">
 <meta property="og:image" content="https://lenscheck.dev/images/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Lenscheck — see what a pull request actually changes">
-<meta name="twitter:description" content="Deterministic semantic PR review for Python backends. No LLM, nothing executed, nothing uploaded.">
+<meta name="twitter:description" content="Deterministic semantic PR review for web backends, Python today. No LLM, nothing executed, nothing uploaded.">
 <meta name="twitter:image" content="https://lenscheck.dev/images/og.png">
 <script type="application/ld+json">
 {
@@ -28,7 +28,7 @@
   "alternateName": "Lenscheck",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "OS Independent",
-  "description": "A deterministic semantic PR reviewer for Python web backends — no LLM. Shows what a pull request actually changes and points you at the exact line to read; your source never leaves your machine.",
+  "description": "A deterministic semantic PR reviewer for web backends, Python today — no LLM. Shows what a pull request actually changes and points you at the exact line to read; your source never leaves your machine.",
   "url": "https://lenscheck.dev/",
   "downloadUrl": "https://pypi.org/project/lenscheck-semantic-reviewer/",
   "installUrl": "https://pypi.org/project/lenscheck-semantic-reviewer/",
@@ -261,7 +261,7 @@
 
 <!-- ============ HERO ============ -->
 <header class="hero"><div class="wrap">
-  <div class="eyebrow">Semantic PR review · Python backends · v5</div>
+  <div class="eyebrow">Semantic PR review · Web backends · Python today · v5</div>
   <h1>Git shows what changed.<br><span class="hl">Lenscheck shows what it means.</span></h1>
   <div class="hero-grid">
     <div>
@@ -470,7 +470,7 @@
     <div><span class="n">02 · RECORD</span><h3>Eight facts per endpoint</h3><p>Who can call it, the tables it reads and writes, external calls, background jobs, cache keys, personal data, and the checks guarding every write.</p></div>
     <div><span class="n">03 · COMPARE</span><h3>Diff the facts</h3><p>Base against head. What's left is what the change <i>means</i> — ranked worst first, each finding with its <code>file:line</code>.</p></div>
   </div>
-  <div class="figwell bezel"><img src="images/readme/diagram-how.png" alt="Diagram: your Python backend is parsed into facts per endpoint, which become a PR comment, a CI gate and a dashboard" width="2400" height="912" loading="lazy"></div>
+  <div class="figwell bezel"><img src="images/readme/diagram-how.png" alt="Diagram: your backend is parsed into facts per endpoint, which become a PR comment, a CI gate and a dashboard" width="2400" height="912" loading="lazy"></div>
 </div></section>
 
 <!-- ============ WHAT IT CATCHES ============ -->
@@ -528,7 +528,7 @@
         <li class="plus">Traces personal data and shared tables across endpoints and repos</li>
         <li class="plus">Learns your repo's rules; fails only new breaks</li>
         <li class="plus">Free and runs on your machine or your CI</li>
-        <li class="meh">Python backends only, and it doesn't check logic inside a function — keep your tests</li>
+        <li class="meh">Python only for now (Java, TypeScript and Go are on the roadmap), and it doesn't check logic inside a function — keep your tests</li>
       </ul>
     </div>
   </div>
@@ -774,7 +774,7 @@
   <div class="f-top">
     <div class="f-brand">
       <div class="f-logo"><svg class="lc-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg> Lenscheck</div>
-      <p>Deterministic semantic PR review for Python backends. No LLM, nothing executed, nothing uploaded.</p>
+      <p>Deterministic semantic PR review for web backends, Python today. No LLM, nothing executed, nothing uploaded.</p>
       <p class="f-colophon"><a class="star" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">★ Star on GitHub</a> <span class="sep">·</span> <a class="sponsor" href="https://github.com/sponsors/AnkushSinghGandhi">♥ Sponsor</a></p>
     </div>
     <div class="f-cols">
