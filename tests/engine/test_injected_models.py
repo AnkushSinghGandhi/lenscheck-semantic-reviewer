@@ -172,3 +172,62 @@ def test_an_unknown_argument_is_not_guessed_when_another_class_fits(tmp_path):
     unk = eps["command:unk"]
     assert _facts(unk) == {("Job", "write")}
     assert "assumed param default sink=sinks.DEFAULT_SINK" in unk.e3_db_tables.note, unk.e3_db_tables.note
+
+
+def test_positional_dataclass_fields_bind_in_declaration_order(tmp_path):
+    engine = ENGINE.replace("SPEC_FRESH = QueueSpec(label='fresh', model=FreshQueue)",
+                            "SPEC_FRESH = QueueSpec('fresh', FreshQueue)")
+    engine = engine.replace("SPEC_RETRY = QueueSpec(label='retry', model=RetryQueue)",
+                            "SPEC_RETRY = QueueSpec('retry', model=RetryQueue)")
+    eps, _ = _eps(tmp_path, {
+        "app/engine.py": engine,
+        "app/management/commands/push_fresh.py":
+            "from app.engine import BasePushCommand, SPEC_FRESH\nclass Command(BasePushCommand):\n    spec = SPEC_FRESH\n",
+        "app/management/commands/push_retry.py":
+            "from app.engine import BasePushCommand, SPEC_RETRY\nclass Command(BasePushCommand):\n    spec = SPEC_RETRY\n"})
+    assert _facts(eps["command:push_fresh"]) == {("FreshQueue", "read"), ("FreshQueue", "write")}
+    assert _facts(eps["command:push_retry"]) == {("RetryQueue", "read"), ("RetryQueue", "write")}
+
+
+def test_positional_dataclass_binding_does_not_guess_field_order(tmp_path):
+    # Check the binding itself: the fallback receiver must not invent a table even when a
+    # constructor takes a spread, uses special fields, or is not a dataclass.
+    import ast
+    from lenscheck.engine.analyzer import RepoIndex, _ctor_binding
+    source = (
+        "import dataclasses\nfrom dataclasses import dataclass, field, KW_ONLY\n"
+        "from other_module import dataclass as custom\n"
+        "from typing import ClassVar as CV\n"
+        "@dataclass\nclass Plain:\n    model: type\n    label: str = ''\n"
+        "@dataclass\nclass Special:\n    excluded: CV[type]\n    model: type\n"
+        "@dataclass\nclass SkipField:\n    excluded: type = field(init=False)\n    model: type\n"
+        "@dataclass\nclass Only:\n    _: KW_ONLY\n    model: type\n"
+        "@dataclass(kw_only=True)\nclass AllKeywords:\n    model: type\n"
+        "@dataclass\nclass Inherited(Plain):\n    other: type\n"
+        "class Ordinary:\n    model: type\n"
+        "@dataclasses.dataclass\nclass Qualified:\n    model: type\n"
+        "@custom\nclass Custom:\n    model: type\n"
+        "@other.dataclass\nclass Foreign:\n    model: type\n"
+        "@dataclass(init=False)\nclass NoInit:\n    model: type\n"
+    )
+    _write(tmp_path, "app/models.py", MODELS)
+    _write(tmp_path, "app/specs.py", source)
+    index = RepoIndex(str(tmp_path))
+    for expr, expected in [
+        ("Plain(FreshQueue, 'x')", {"model": "FreshQueue"}),
+        ("Plain(model=FreshQueue, label='x')", {"model": "FreshQueue"}),
+        ("Plain(FreshQueue, label='x')", {"model": "FreshQueue"}),
+        ("Qualified(FreshQueue)", {"model": "FreshQueue"}),
+        ("Custom(FreshQueue)", {}),
+        ("Foreign(FreshQueue)", {}),
+        ("NoInit(FreshQueue)", {}),
+        ("Plain(*args, FreshQueue)", {}),
+        ("Special(FreshQueue)", {}),
+        ("SkipField(FreshQueue)", {}),
+        ("Only(FreshQueue)", {}),
+        ("AllKeywords(FreshQueue)", {}),
+        ("Inherited(FreshQueue, RetryQueue)", {}),
+        ("Ordinary(FreshQueue)", {}),
+    ]:
+        binding = _ctor_binding(index, ast.parse(expr, mode="eval").body)
+        assert binding[1] == expected, (expr, binding)

@@ -2190,12 +2190,58 @@ def _name_of(expr):
     return expr.attr if isinstance(expr, ast.Attribute) else None
 
 
+def _plain_dataclass_fields(index, cls, cfile):
+    """Positional fields of an ordinary dataclass, or none if its layout is not statically clear."""
+    # shortcut: inherited fields, special annotations, custom defaults/decorators and nonstandard
+    # init options need a fuller dataclass model; leave those positional bindings unresolved.
+    if cls.bases or len(cls.decorator_list) != 1:
+        return []
+    decorator = cls.decorator_list[0]
+    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+    aliases = index.import_aliases.get(cfile, {})
+    if isinstance(target, ast.Name):
+        imports = index.from_imports.get(cfile, {}).get(target.id, [])
+        if not imports or any(imp != ("dataclasses", "dataclass", 0) for imp in imports):
+            return []
+    elif not (isinstance(target, ast.Attribute) and target.attr == "dataclass"
+              and isinstance(target.value, ast.Name) and target.value.id == "dataclasses"):
+        return []
+    if isinstance(decorator, ast.Call) and (decorator.args or any(
+            kw.arg is None or
+            kw.arg == "init" and not (isinstance(kw.value, ast.Constant) and kw.value.value is True) or
+            kw.arg == "kw_only" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False)
+            for kw in decorator.keywords)):
+        return []
+    fields = []
+    for st in cls.body:
+        if not isinstance(st, ast.AnnAssign):
+            continue
+        if not isinstance(st.target, ast.Name) or not st.simple:
+            return []
+        annotation = st.annotation
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval")
+            except SyntaxError:
+                return []
+        if any(aliases.get(_name_of(n), _name_of(n)) in {"ClassVar", "InitVar", "KW_ONLY"}
+               for n in ast.walk(annotation)):
+            return []
+        if st.value is not None and not isinstance(st.value, ast.Constant):
+            return []
+        fields.append(st.target.id)
+    return fields
+
+
 def _ctor_binding(index, call, arg_model=None):
     """`Cls(...)` on a repo class → (Cls, {field: model}) for the args that are repo models: by kwarg name
-    when the class has no `__init__` (a dataclass), else through `__init__`'s `self.<field> = <param>`.
+    or positional field order for a plain dataclass without `__init__`, else through `__init__`'s `self.<field> = <param>`.
     `arg_model(expr)` resolves a caller-local variable to a model. None when Cls isn't a repo class."""
     cls = _ctor_name(call)
-    if not cls or index.find_class(cls)[0] is None:
+    if not cls:
+        return None
+    cls_node, cfile = index.find_class(cls)
+    if cls_node is None:
         return None
 
     def model_of(e):
@@ -2206,7 +2252,12 @@ def _ctor_binding(index, call, arg_model=None):
     init, _ = _find_method(index, cls, "__init__")
     fields = {}
     if init is None:
-        # shortcut: positional args to a dataclass need its field order — only kwargs bind
+        for name, arg in zip(_plain_dataclass_fields(index, cls_node, cfile), call.args):
+            if isinstance(arg, ast.Starred):
+                break
+            m = model_of(arg)
+            if m:
+                fields[name] = m
         for kw in call.keywords:
             m = model_of(kw.value) if kw.arg else None
             if m:
