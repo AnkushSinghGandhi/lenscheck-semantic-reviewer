@@ -44,3 +44,31 @@ def test_repo_http_clients(tmp_path):
     assert not ext["db/"], ext["db/"]
     assert not ext["blob/"], ext["blob/"]          # `-> Session` read where get_store is defined: objectstore's
     assert any(x.startswith("requests.get -> https://x.example/y") for x in ext["mod/"]), ext["mod/"]
+
+
+def test_kafka_producers(tmp_path):
+    """Publishing to Kafka sends data out, labelled with the topic. Only a producer imported from a Kafka library
+    counts (kombu and repo code have a `Producer` too), and only the call that publishes."""
+    r = tmp_path / "svc"
+    _write(r, "app/events.py", "class Producer:\n    def produce(self, topic, value=None):\n        return None\n")
+    _write(r, "app/views.py", "import confluent_kafka\nimport kombu\n"
+           "from confluent_kafka import Producer\nfrom kafka import KafkaConsumer, KafkaProducer\n"
+           "from .events import Producer as LocalProducer\n"
+           "def inline(request, user):\n"
+           "    KafkaProducer(bootstrap_servers='b:9092').send('signups', value=user.email.encode())\n"
+           "def var(request, user):\n    p = KafkaProducer()\n    p.send(topic='orders', value=user.email)\n    p.flush()\n"
+           "def confluent(request):\n    p = Producer({})\n    p.produce('signups', value=b'x')\n    p.poll(0)\n"
+           "def module(request):\n    confluent_kafka.Producer({}).produce('signups')\n"
+           "def local(request):\n    LocalProducer().produce('signups')\n"
+           "def other(request):\n    kombu.Producer(None).produce('signups')\n"
+           "def consume(request):\n    c = KafkaConsumer('signups')\n    c.poll()\n")
+    names = ("inline", "var", "confluent", "module", "local", "other", "consume")
+    _write(r, "app/urls.py", "from django.urls import path\nfrom . import views\nurlpatterns = [\n"
+           + "".join(f"    path('{n}/', views.{n}),\n" for n in names) + "]\n")
+    eps = {e.route: e for e in analyze_repo(str(r))}
+    ext = {n: [x.split(" @ ")[0] for x in eps[f"{n}/"].e4_external.items] for n in names}
+    assert ext == {"inline": ["kafka.send -> signups"], "var": ["kafka.send -> orders"],
+                   "confluent": ["confluent_kafka.produce -> signups"],
+                   "module": ["confluent_kafka.produce -> signups"], "local": [], "other": [], "consume": []}
+    # the personal data is reported as leaving
+    assert any(x.startswith("email → kafka.send") for x in eps["var/"].e6_pii.items), eps["var/"].e6_pii.items

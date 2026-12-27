@@ -1444,6 +1444,7 @@ class FactCollector(ast.NodeVisitor):
         # (so `Order.objects.create` — root `Order`, not a lib — never matches). `request`-family verbs
         # still lead the label when present, for readability.
         n_ext = len(self.external)
+        kafka_sink = None
         if isinstance(f, ast.Attribute):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
@@ -1451,7 +1452,7 @@ class FactCollector(ast.NodeVisitor):
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
                 if not c and isinstance(f.value, ast.Call):
-                    c = self._repo_client(f.value)
+                    c = self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
                     sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
@@ -1459,6 +1460,8 @@ class FactCollector(ast.NodeVisitor):
                     c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+                    if c[0] in _KAFKA_PRODUCERS:
+                        kafka_sink = f"{c[0]}.{f.attr}"
             es = self._es_call(node, f) if len(self.external) == n_ext else None
             if es is not None:
                 self.external.append((f"elasticsearch.{f.attr}", es, fl, ln))
@@ -1545,7 +1548,7 @@ class FactCollector(ast.NodeVisitor):
             self.func_calls.append(f.id)
             self._note_args(f.id, node)
         # taint sink: a tainted (sensitive) value passed into an egress call → a traced leak
-        sink = _sink_label(f)
+        sink = _sink_label(f) or kafka_sink
         if sink:
             for arg in list(node.args) + [kw.value for kw in node.keywords]:
                 for label in self._taint_labels(arg) | (self._secret_labels(arg) if sink == "response" else set()):
@@ -1566,6 +1569,26 @@ class FactCollector(ast.NodeVisitor):
         if node.attr == "query" and isinstance(node.value, ast.Name) and node.value.id[:1].isupper():
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
+
+    def _kafka_client(self, call):
+        """(library, sending methods) when `call` builds a Kafka producer: `KafkaProducer(..)`, `Producer(..)` or
+        `confluent_kafka.Producer(..)`. The import decides: kombu and repo code have a `Producer` too.
+        shortcut: a producer built at module level or in another method is not tracked, like the other clients."""
+        if not isinstance(call, ast.Call) or self.index is None:
+            return None
+        f = call.func
+        imps = self.index.from_imports.get(os.path.join(self.index.root, self.file), {})
+        if isinstance(f, ast.Name):
+            refs = [(m.split(".")[0], orig) for (m, orig, level) in imps.get(f.id, ()) if not level]
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in imps:
+            refs = [(f.value.id, f.attr)]
+        else:
+            return None
+        for lib, name in refs:
+            ctor, sends = _KAFKA_PRODUCERS.get(lib, (None, None))
+            if name == ctor:
+                return lib, sends
+        return None
 
     def _repo_client(self, call):
         """(library, verbs) when `call` builds an HTTP client through repo code: a repo subclass of one
@@ -1599,7 +1622,7 @@ class FactCollector(ast.NodeVisitor):
         v = value.value if isinstance(value, ast.Await) else value
         c = _client_of(v, self.index,
                        os.path.join(self.index.root, self.file) if self.index is not None else None) \
-            or self._repo_client(v)
+            or self._kafka_client(v) or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
             self.ext_clients[key] = c
@@ -2571,6 +2594,10 @@ _CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "
                      "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient"}
 
 
+# Kafka producers: library -> (class, the methods that publish; the topic is their first argument)
+_KAFKA_PRODUCERS = {"kafka": ("KafkaProducer", {"send"}), "confluent_kafka": ("Producer", {"produce"})}
+
+
 _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
                  "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
 
@@ -2969,8 +2996,7 @@ def _raw_dest(node: ast.Call, str_vars: dict = None) -> str:
         folded = _fold_str(a, str_vars or {})     # variable / 'x'+settings.Y / f-string
         if folded:
             return folded
-    url_kw = _kw(node, "url")
-    return url_kw or "?"
+    return _kw(node, "url") or _kw(node, "topic") or "?"
 
 
 def _dotted(node) -> str:
