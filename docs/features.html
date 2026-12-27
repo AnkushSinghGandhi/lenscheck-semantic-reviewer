@@ -86,14 +86,13 @@
 <section id="crossrepo"><div class="wrap">
   <div class="eyebrow">New · across your repos</div>
   <h2>Cross-repo: the tables two services fight over</h2>
-  <p class="lead">Most consistency bugs hide <i>between</i> services, not inside one. <code>lenscheck crossrepo</code> takes two or more repos and finds every DB table they <b>share</b> — endpoint-level — and flags where <b>both write the same table</b> (a cross-service race). The map is free; tables are grouped worst-first (🔴 multi-writer, then 🟡 producer → consumer, then read-only), so 80 shared tables become a short "look here first" list.</p>
+  <p class="lead">Most consistency bugs hide <i>between</i> services, not inside one. <code>lenscheck crossrepo</code> takes two or more repos and finds every DB table they <b>share</b> — endpoint-level — and flags where <b>both write the same table</b> (a cross-service race). The map is free; tables are grouped worst-first (🔴 multi-writer, then 🟡 producer → consumer, then read-only), so dozens of shared tables become a short "look here first" list.</p>
   <div class="term">
-    <div class="bar">$ lenscheck crossrepo ./cms ./billing &nbsp;&nbsp;→&nbsp;&nbsp; 2 repos · 27 shared · <b>🔴 11</b> &nbsp; <i>🟡 11</i></div>
-<pre><span class="muted"># shared tables, riskiest first</span>
+    <div class="bar">$ lenscheck crossrepo ./shop ./billing ./insta &nbsp;&nbsp;→&nbsp;&nbsp; 3 repos · 2 shared · <b>🔴 1</b> &nbsp; <i>🟡 1</i></div>
+<pre><span class="muted"># shared tables, riskiest first (the acme demo org)</span>
 
- <span class="c-crit">🔴</span> leads            <span class="muted">multi-writer</span>  cms<b>(w)</b> billing<b>(w)</b>  <span class="c-crit">29 write endpoints · PII→client</span>
- <span class="c-crit">🔴</span> campaigns        <span class="muted">multi-writer</span>  cms<b>(w)</b> billing<b>(w)</b>  <span class="c-crit">PII→client · PII→ext</span>
- <span class="c-med">🟡</span> form_microsites  <span class="muted">producer→consumer</span>  cms<b>(w)</b> billing<span class="muted">(r)</span></pre>
+ <span class="c-crit">🔴</span> Order  <span class="muted">multi-writer</span>       shop<b>(w)</b> billing<b>(w)</b>  <span class="c-crit">4 write endpoints in 2 services</span>
+ <span class="c-med">🟡</span> User   <span class="muted">producer→consumer</span>  insta<b>(w)</b> billing<span class="muted">(r)</span></pre>
   </div>
   <div class="pills">
     <span class="pill"><b>N repos</b> not just two</span>

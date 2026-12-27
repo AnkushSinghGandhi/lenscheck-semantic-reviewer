@@ -144,7 +144,9 @@
     <tr><td><b>.deb</b></td><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">download</a>, then <code>sudo apt install ./lenscheck_latest_all.deb</code></td><td>Debian, Ubuntu. Runs on the system <code>python3</code> (3.9+); pulls in <code>git</code> and <code>tar</code>, recommends <code>gh</code>.</td></tr>
     <tr><td><b>.rpm</b></td><td><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">download</a>, then <code>sudo dnf install ./lenscheck-latest.noarch.rpm</code></td><td>Fedora, RHEL. Same as the .deb.</td></tr>
     <tr><td><b>Docker</b></td><td><code>docker pull ghcr.io/ankushsinghgandhi/lenscheck</code> or <code>docker pull ankushsinghgandhi/lenscheck</code> (Docker Hub)</td><td>The team dashboard by default, data in <code>/data</code>; refuses to serve without <code>LENSCHECK_TOKEN</code> or an SSO proxy. amd64 and arm64.</td></tr>
+    <tr><td><b>From source</b></td><td><code>docker build -f Dockerfile.source -t lenscheck .</code> at a release tag</td><td>The same image, built from the repo instead of the release .deb: for platforms that build from git, or a fork.</td></tr>
   </table>
+  <p><code>lenscheck --version</code> prints the installed version. Every release file and image is signed with Sigstore and carries an SBOM and build provenance: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SECURITY.md#verifying-a-release">how to verify a release</a>. The full setup, from your laptop to a team server: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SETUP.md">SETUP.md</a>.</p>
 
   <h2 id="concepts">Two vantage points</h2>
   <table>
@@ -174,6 +176,24 @@
     <tr><td><code>--html FILE</code></td><td>Self-contained HTML viewer.</td></tr>
     <tr><td><code>--invariants FILE</code></td><td>Confirmed invariant corpus JSON to enforce (see <a href="#bridge">the bridge</a>).</td></tr>
     <tr><td><code>--fail-on {violation,crit}</code></td><td>Exit non-zero on 🔴 invariant violations (<code>violation</code>) or any 🔴 (<code>crit</code>).</td></tr>
+    <tr><td><code>--mode {strict,balanced,quiet}</code></td><td>How a finding whose login Lenscheck couldn't see is ranked, and how much the PR comment shows. Default <code>balanced</code>; also <code>LENSCHECK_MODE</code> or the repo's settings. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SETUP.md#review-modes">Modes</a></td></tr>
+    <tr><td><code>--comment FILE</code></td><td>Also write the short PR-comment Markdown.</td></tr>
+    <tr><td><code>--sarif FILE</code></td><td>SARIF 2.1.0 for GitHub code scanning.</td></tr>
+    <tr><td><code>--crossrepo PATH…</code></td><td>Other local repos that share a database or call each other (HTTP, Celery): adds every endpoint there that reads data this change writes, up to 3 hops.</td></tr>
+    <tr><td><code>--runtime FILE</code></td><td>Runtime observations from <code>lenscheck-contract</code>'s record mode: can confirm a ⚠ or add what only runtime saw, never removes a static fact.</td></tr>
+    <tr><td><code>--policy SRC</code></td><td>A branch-rules settings file (<code>github:OWNER/REPO/PATH@REF</code> or a path) whose accepted findings are honored. Also <code>LENSCHECK_POLICY</code>.</td></tr>
+  </table>
+
+  <h4 class="cmd" id="r-config">Repo config: <code>.lenscheck/config.json</code></h4>
+  <p>Tell Lenscheck what your own code means. A PR is always reviewed with its <b>base</b> branch's config, so a PR can't change the rules it's checked by; a PR that changes the file is called out. An invalid file is ignored with a warning.</p>
+  <pre><code>{"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"},
+ "pii_fields": ["roll_number", "guardian_mobile"],
+ "money_words": ["wallet", "payout"]}</code></pre>
+  <table>
+    <tr><th>Key</th><th>What it does</th></tr>
+    <tr><td><code>auth</code></td><td>Your own permission classes, decorators and FastAPI dependencies: <code>"login"</code> (checks the user) or <code>"app-key"</code> (only a key the client carries, so the endpoint stays "verify"). A finding that is lower only because of a <code>login</code> entry says so in the PR comment.</td></tr>
+    <tr><td><code>pii_fields</code></td><td>Your own personal-data field names, counted like <code>email</code> or <code>phone</code>: read, sent out, returned, in raw SQL or <code>values_list</code>.</td></tr>
+    <tr><td><code>money_words</code></td><td>Route words that mean money in your app, ranked 🟠 like <code>payment</code>. Both lists only add findings, never remove one.</td></tr>
   </table>
 
   <h4 class="cmd" id="r-post">lenscheck post</h4>
@@ -254,7 +274,7 @@ lenscheck flow . "checkout" --html flow.html
 lenscheck flow . "checkout" --explain      # optional overview written by Claude (needs the Claude Code CLI)</code></pre>
 
   <h4 class="cmd" id="r-dashboard">lenscheck dashboard</h4>
-  <p>Every repo on one page: risk trend, open writes, PII inventory, shared tables, invariants, flow catalog, PR feed, weekly Slack digest. Analysis runs ahead of time into one <code>dashboard.json</code>, so the page is instant. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Deployment guide</a>.</p>
+  <p>Every repo on one page: risk trend, open writes, PII inventory, shared tables, invariants, flow catalog, PR feed, weekly Slack digest, and <b>tracked findings</b> (track one from Audit, mark it resolved, and <b>Recheck</b> verifies it is gone on the newest code). Analysis runs ahead of time into one <code>dashboard.json</code>, so the page is instant. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Deployment guide</a>.</p>
   <pre><code>lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
 lenscheck serve                                            # your laptop → http://127.0.0.1:8765/dashboard
 lenscheck dashboard serve                                  # the team server, behind your SSO proxy
