@@ -1,5 +1,37 @@
 # Changelog
 
+## 5.6.0 — 2026-12-27
+
+### Added
+
+- **`lenscheck --version` and `-V`** print the installed version ([#40], thanks @adarshdesigner-in).
+- **A two-minute walkthrough in CONTRIBUTING.md**: run one command on the test fixture and see a real 🔴 before
+  reading any engine code ([#57], thanks @Lazorisnotgood).
+
+### Changed
+
+- **A positional argument now carries its class into the function it calls**, like a keyword argument already did:
+  `run_delivery(lead, NonUserSink())` and `run_delivery(lead, sink=NonUserSink())` give the same facts ([#41], thanks
+  @ReeceHarding).
+- **Positional arguments to a plain dataclass bind to its fields in order**: `QueueSpec("fresh", FreshQueue)` keeps
+  its model like `QueueSpec(label="fresh", model=FreshQueue)`. Anything unclear (inheritance, `field(...)`,
+  `ClassVar`, `kw_only`) is left unresolved, never guessed ([#58], thanks @AyushPaul26).
+- Measured on the evaluation corpus: no 🔴/🟠 and no auth result changed; write recall on one blind-labelled round
+  went from 56% to 62%, and one wrong read finding went away on another. Analysis is about 12% slower on the corpus,
+  as more calls are followed.
+- **Branding**: Lenscheck is a PR reviewer for web backends, with Python (Django, Flask, FastAPI) supported today
+  and Java, TypeScript and Go on the roadmap. The README, PyPI, Docker Hub, Marketplace and site say so.
+
+### Maintenance
+
+- The hash-pinned CI tools are refreshed by a monthly job instead of Dependabot, which dropped the Python 3.9 pins.
+- `Dockerfile.source` stages the package on `python:3.15-slim`.
+
+[#40]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/40
+[#41]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/41
+[#57]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/57
+[#58]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/58
+
 ## 5.5.0 — 2026-12-27
 
 ### Added
