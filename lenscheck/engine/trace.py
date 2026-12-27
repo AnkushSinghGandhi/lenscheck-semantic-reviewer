@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ast
 
-from . import analyzer as A
 from .analyzer import (FactCollector, _frame_collector, _callee_targets, DEPTH_CEILING,
                        FOLLOW_BUDGET, _TASK_DECOS, _deco_names)
 

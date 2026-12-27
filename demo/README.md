@@ -4,8 +4,8 @@ Example reviews the dashboard shows without cloning or analyzing anything: insta
 the internet. `manifest.json` lists them:
 
 - `shop-scary-128` — a Django shop PR with three red flags (auth weakened, a public endpoint exposing PII,
-  PII sent to an analytics vendor). Its source is `src/shop-demo.bundle`.
-- `insta-growth-212` — an Instagram-style API PR with 10 changes across every lens. Source: `src/insta-demo.bundle`.
+  PII sent to an analytics vendor). Its source is `src/shop-demo.patch`.
+- `insta-growth-212` — an Instagram-style API PR with 10 changes across every lens. Source: `src/insta-demo.patch`.
 
 ## Serve them
 

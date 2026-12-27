@@ -207,7 +207,7 @@ Settings has these editors, all reading and writing the policy file through `GET
   post one. Each save prints an audit line (`"audit": "policy_proposed"`) with who and what.
 
 **Repo config.** The Repositories table says what each repo's `.lenscheck/config.json` holds (its own auth
-checks, personal-data fields and money words, see the [README](README.md#tell-it-what-your-code-means)), or that
+checks, personal-data fields and money words, see the [README](SETUP.md#tell-it-what-your-code-means)), or that
 Lenscheck ignores it and why. The **Repo config** card below it shows the file. On `lenscheck dashboard serve` a lead
 or admin edits it there and **Propose as a pull request** (`POST /api/repo-config`, needs
 `LENSCHECK_REPO_WRITE_TOKEN`): the server checks it the way the engine reads it, and a config the engine would ignore
