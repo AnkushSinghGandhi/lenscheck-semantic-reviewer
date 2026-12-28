@@ -2,6 +2,16 @@
 # The app-menu entry: open the web UI that is already running, else start one (serve opens the browser itself).
 # Without the check, a second click would die on "address in use" with no window to say so.
 url="http://127.0.0.1:8765/"                 # serve's default; it skips the browser when PORT is set
+# Connect to your org: LENSCHECK_POLICY=github:OWNER/REPO/PATH@REF in this file makes a local review rank and accept
+# findings the way the org's CI does. Any other LENSCHECK_* setting works there too.
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/lenscheck/app.env"
+if [ -f "$conf" ]; then set -a; . "$conf"; set +a; fi
+# a private policy repo: reuse the gh login unless a token is already set
+case "${LENSCHECK_POLICY:-}" in
+    github:*) if [ -z "${LENSCHECK_POLICY_TOKEN:-}${GITHUB_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
+                  GITHUB_TOKEN=$(gh auth token 2>/dev/null) && export GITHUB_TOKEN
+              fi ;;
+esac
 if python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1)" "$url" 2>/dev/null; then
     exec xdg-open "$url"
 fi

@@ -81,6 +81,15 @@ docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck ma
 The .deb and .rpm also add **Lenscheck** to your app menu: one click opens the web UI in your browser. The UI keeps
 running after you close the tab; a second click reuses it.
 
+To review with your org's branch rules (the same mode and accepted findings as its CI), put one line in
+`~/.config/lenscheck/app.env`:
+
+```bash
+LENSCHECK_POLICY=github:OWNER/REPO/lenscheck-policy.json@main   # a private repo uses your `gh` login
+```
+
+Your code stays on your machine; only the rules file is read.
+
 `lenscheck serve` opens the **Impact report**:
 
 - the verdict
