@@ -1,0 +1,36 @@
+name: pr-welcome
+
+# Posts one thank-you comment on every new PR (skips the owner's own PRs and bots).
+# pull_request_target so fork PRs get a token that can comment; it never checks out PR code, so nothing from the PR runs.
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions: read-all
+
+jobs:
+  welcome:
+    if: github.event.pull_request.user.login != github.repository_owner && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write     # post the comment
+    steps:
+      - name: Comment on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          ISSUES: ${{ github.server_url }}/${{ github.repository }}/issues
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          gh pr comment "$PR" --body "$(cat <<EOF
+          Thanks for the pull request, @$AUTHOR! 🙌 I'll review it soon.
+
+          While you wait:
+          - Pick up another issue: [good first issue]($ISSUES?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [help wanted]($ISSUES?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) · [all open issues]($ISSUES)
+          - If Lenscheck is useful to you, please ⭐ [star the repo]($REPO_URL): it helps more people find it.
+
+          Ankush Singh Gandhi
+          EOF
+          )"
