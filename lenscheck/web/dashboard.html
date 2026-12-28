@@ -205,6 +205,9 @@
   .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
   .g32{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start}
   .note{color:var(--mut);font-size:12.5px}
+  #dataStatus{margin-bottom:16px;border-left:3px solid var(--high)}
+  #dataStatus p{margin:4px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  #dataStatus .acts{margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
   /* ---- figures ---- */
   .tiles{display:grid;grid-template-columns:minmax(230px,1.4fr) repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
@@ -408,6 +411,9 @@
   </nav>
 
   <main id="main">
+
+    <!-- what is missing or still building, on every view -->
+    <div class="card" id="dataStatus" role="status" aria-live="polite" hidden></div>
 
     <!-- ================= OVERVIEW ================= -->
     <section class="sec" id="s-overview" aria-labelledby="h-overview">
@@ -1281,7 +1287,9 @@ function renderPRs(){
       el("p",null,el("code",null,"lenscheck dashboard refresh … --prs 30")),
       el("p",{class:"note"},"Private repos need GITHUB_TOKEN set where refresh runs.")));
   }else if(!list.length){
-    body.append(el("p",{class:"note"},"No recent PRs found."));
+    body.append(el("p",{class:"note"},(D.repos||[]).some(r=>r.prs_error)
+      ?"No PRs found where they could be read; the repos that couldn't be read are listed below."
+      :"No recent PRs found."));
   }else{
     const t=el("table",{class:"t"});
     t.append(el("thead",null,el("tr",null,
@@ -2380,6 +2388,7 @@ function render(){
   const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
   $("#ovAsOf").textContent=asOf();
+  renderStatus();
   hostedNav();
   const r=route();go(r.s||"overview",r.p);
 }
@@ -2425,6 +2434,8 @@ async function toolsOnly(){
     while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden)any=true;n=n.nextElementSibling}
     g.hidden=!any});
   $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(c=>{c.hidden=true});   // the rule table reads dashboard.json
+  REFRESH_OK="dashboard_job" in c;
+  if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
   const r=route();go(DEMO_ONLY||DATA_SECTIONS.includes(r.s)||!r.s?"impact":r.s,r.p);
 }
 const mapOn=()=>HOSTED&&can("risky");
@@ -2480,22 +2491,71 @@ function unmountView(name){
   if(VW.cur===name){const v=LCViews[name];if(v&&v.unmount)v.unmount();VW.cur=null}
 }
 
-/* ---------------- overview refresh (hosted): one background job rebuilds the data this page reads ---------------- */
-let OVT=null;
+/* ---------------- overview refresh: one background job rebuilds the data this page reads ---------------- */
+let OVT=null,JOB=null,JOB_NOTE="",REFRESH_OK=false;   // REFRESH_OK: api/config names a dashboard_job, so this server can run it
 function ovJob(job,note){
   clearTimeout(OVT);
+  JOB=job||null;JOB_NOTE=note||"";
   const b=$("#ovRefresh"),busy=!!job&&(job.state==="queued"||job.state==="running");
   b.disabled=busy;b.textContent=busy?"Refreshing…":"Refresh";
   $("#ovAsOf").textContent=[asOf(),note||(job&&job.state==="failed"?"last refresh failed: "+(job.error||"unknown"):"")]
     .filter(Boolean).join(" · ");
+  renderStatus();
+  // the first build: the data views were hidden for want of data, so start the page over
   if(busy)OVT=setTimeout(()=>LCJobs.request("api/jobs/"+job.id)
-    .then(j=>{if(j.state==="done"){ovJob(null);load()}else ovJob(j)}).catch(()=>ovJob(null)),3000);
+    .then(j=>{if(j.state==="done"){if(!RAW)return location.reload();ovJob(null);load()}else ovJob(j)})
+    .catch(()=>ovJob(null)),3000);
 }
-$("#ovRefresh").addEventListener("click",()=>{
+function startRefresh(){
   LCJobs.post({kind:"dashboard"}).then(d=>{const j=(d.jobs||[])[0]||{};
     ovJob(j.job,j.note==="throttled"?"refreshed a moment ago — try again in a few minutes":"")})
     .catch(e=>ovJob(null,"refresh failed: "+e.message));
-});
+}
+$("#ovRefresh").addEventListener("click",startRefresh);
+
+/* ---------------- data status: what is missing or still building, above every view, with a way to refresh ----------------
+   An empty tab must not read as "nothing found" when the data is still building or a repo could not be read. */
+function repoNames(list){
+  const n=list.map(r=>String(r.name||r.path||"?"));
+  return n.slice(0,3).join(", ")+(n.length>3?" and "+(n.length-3)+" more":"");
+}
+function renderStatus(){
+  const box=$("#dataStatus");if(!box)return;
+  box.textContent="";
+  const busy=!!JOB&&(JOB.state==="queued"||JOB.state==="running");
+  const repos=(RAW&&RAW.repos)||[],set=(RAW&&RAW.settings)||{};
+  const bad=repos.filter(r=>r&&r.error),noPrs=repos.filter(r=>r&&!r.error&&r.prs_error);
+  const lines=[];
+  if(busy)lines.push(el("p",null,el("span",{class:"st run"},"building"),
+    RAW?"Rebuilding the dashboard data. This page updates when it is done."
+       :"Building the dashboard data for the first time. This page loads it when it is done."));
+  else if(!RAW)lines.push(el("p",null,el("span",{class:"st none"},"no data"),
+    "No dashboard data yet, so Overview, PR feed and the other data views are hidden."));
+  const failed=!busy&&(JOB_NOTE.startsWith("refresh failed")?JOB_NOTE:JOB&&JOB.state==="failed"?
+    "last refresh failed: "+(JOB.error||"unknown error"):"");
+  if(failed)lines.push(el("p",null,el("span",{class:"st blocked"},"failed"),failed));
+  if(bad.length)lines.push(el("p",null,el("span",{class:"st gf"},"unknown"),
+    (bad.length===1?"1 repo couldn't be read, so its":bad.length+" repos couldn't be read, so their")+
+      " findings are unknown, not zero: "+repoNames(bad)+".",
+    el("a",{href:"#repos"},"Details →")));
+  if(noPrs.length)lines.push(el("p",null,el("span",{class:"st gf"},"PRs"),"Couldn't read the PRs of "+repoNames(noPrs)+".",
+    el("a",{href:"#prs"},"Details →")));
+  if((bad.length||noPrs.length)&&set.github_token===false)
+    lines.push(el("p",{class:"note"},"GITHUB_TOKEN was not set when this data was built. Private repos need it where the refresh runs."));
+  if(DEMO_ONLY||!lines.length){box.hidden=true;return}
+  box.append(...lines);
+  const acts=el("div",{class:"acts"});
+  if(REFRESH_OK)acts.append(el("button",{class:"btn pri",type:"button",disabled:busy,onclick:startRefresh},
+    busy?"Refreshing…":RAW?"Refresh":"Build it now"));
+  else if(!busy){
+    acts.append(el("span",{class:"note"},"Run"),
+      el("code",null,RAW?"lenscheck dashboard refresh":"lenscheck dashboard refresh . --backfill 12"),
+      el("span",{class:"note"},"where this data is built, then"),
+      el("button",{class:"btn",type:"button",onclick:()=>location.reload()},"Reload"));
+  }
+  if(acts.children.length)box.append(acts);
+  box.hidden=false;
+}
 
 /* the Tools group only where the server can run analyses and the viewer may use them */
 function hostedNav(){
@@ -2505,8 +2565,9 @@ function hostedNav(){
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
     if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
-    $("#ovRefresh").hidden=!on||MODE==="local";      // local: re-run `lenscheck dashboard refresh` on your clones
-    if(on&&c.dashboard_job)ovJob(c.dashboard_job);
+    REFRESH_OK="dashboard_job" in c;                   // the server says it can run the refresh (and that you may)
+    $("#ovRefresh").hidden=!REFRESH_OK;
+    if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
     if(on&&(state.section==="inv"||state.section==="flow"))go(state.section,route().p);   // their hosted parts appear now
     if(on)renderFlow();                                  // Trace → links become in-place traces
   }).catch(()=>{});

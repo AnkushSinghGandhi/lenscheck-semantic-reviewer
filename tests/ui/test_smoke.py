@@ -69,7 +69,7 @@ def site(tmp_path, monkeypatch):
     cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(str(out / "results")), ctx)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(cfg))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "shop": shop, "bare": bare}
+    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "shop": shop, "bare": bare, "out": out}
     httpd.shutdown()
 
 
@@ -226,6 +226,47 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
     asyncio.run(run())
 
 
+def test_the_dashboard_says_what_is_missing_or_still_building(site, chrome, monkeypatch):
+    monkeypatch.setattr(jobs_mod, "DASHBOARD_EVERY", 0)
+    data_file = site["out"] / "dashboard.json"
+    status = "document.getElementById('dataStatus')"
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(site["url"] + "/dashboard")
+            await b.wait("!document.getElementById('s-overview').hidden", 20)
+            await b.wait("!document.getElementById('ovRefresh').hidden", 20)
+            assert await b.js(status + ".hidden")                       # everything read: nothing to say
+
+            # a repo that couldn't be cloned and PRs that couldn't be read, with no token: said on every view
+            data = json.loads(data_file.read_text())
+            data["repos"][0]["error"] = "git clone failed: Authentication failed"
+            data["repos"][1]["prs_error"] = "HTTPError: HTTP Error 404: Not Found"
+            data["settings"]["github_token"] = False
+            data_file.write_text(json.dumps(data))
+            await b.go(site["url"] + "/dashboard?load=2#prs")                # a new document, not just a hash change
+            await b.wait(status + ".innerText.includes('GITHUB_TOKEN')", 20)
+            text = await b.js(status + ".innerText")
+            assert "unknown, not zero" in text and "Couldn't read the PRs" in text, text
+            assert await b.js("[..." + status + ".querySelectorAll('button')].map(x=>x.innerText)") == ["Refresh"]
+
+            # no data yet: say so, build it from here, and the page loads it when it is done
+            data_file.unlink()
+            await b.go(site["url"] + "/dashboard?load=3")
+            await b.wait(status + ".innerText.includes('No dashboard data yet')", 20)
+            await b.js("[..." + status + ".querySelectorAll('button')].find(x=>x.innerText==='Build it now').click()")
+            await b.wait(status + ".innerText.includes('Building the dashboard data')", 20)
+            # the page reloads itself: mid-reload the elements are not there yet
+            await b.wait("document.getElementById('s-overview')?.hidden===false && "
+                         "document.getElementById('dataStatus')?.hidden===true", 180)
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())
+
+
 @pytest.fixture
 def local_site(tmp_path, monkeypatch):
     """`lenscheck serve` on a working copy with an uncommitted endpoint, and no dashboard data."""
@@ -270,6 +311,9 @@ def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, 
             assert await b.js("document.querySelector('#impactRoot input').value") == local_site["repo"]
             shown = await b.js("[...document.querySelectorAll('.side .nav-item')].filter(n=>!n.hidden).map(n=>n.dataset.s)")
             assert {"impact", "audit", "map", "crossrepo", "flow", "inv"} <= set(shown) and "overview" not in shown
+            # no refresh job here: the page says how to build the data instead of showing empty views
+            await b.wait("document.getElementById('dataStatus').innerText.includes('No dashboard data yet')", 20)
+            assert "lenscheck dashboard refresh" in await b.js("document.getElementById('dataStatus').innerText")
             # the repo map of the working tree, with the endpoint not committed yet
             await b.js("location.hash='map'")
             await b.wait("[...document.querySelectorAll('#mapRoot details.mv-ep summary code')].some(c=>c.innerText==='orders/purge/')", 180)
