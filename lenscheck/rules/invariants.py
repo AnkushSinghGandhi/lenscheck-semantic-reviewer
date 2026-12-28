@@ -17,7 +17,6 @@ import argparse
 import json
 import os
 import shutil
-import sys
 import tempfile
 from dataclasses import dataclass, field
 
@@ -245,7 +244,7 @@ def render(shas, cands):
                 for route, why, loc in c.exceptions[:8]:
                     L.append(f"    - `{route}` — {why}  (`{loc}`)")
         L.append(f"- **suggested:** severity={c.severity}, scope={c.scope}")
-        L.append(f"- _confirm → freeze as invariant (baseline the exceptions or fix them)_\n")
+        L.append("- _confirm → freeze as invariant (baseline the exceptions or fix them)_\n")
     L.append("---\n_Discovery only. Historical persistence is the prior that a property is "
              "intentional; a snapshot-universal is often structural trivia. Confirm the ones "
              "that were on purpose — that confirmed corpus is the compounding asset._")

@@ -410,5 +410,5 @@ lenscheck digest --org acme --slack "$SLACK_WEBHOOK"               # open PRs by
 
 Lenscheck adds the layer those tools don't see — which endpoints share a table, auth before write, where
 personal data goes. Run it next to them on the same PR. Security rules carry their CWE and OWASP category
-(`auth-before-write` → CWE-306 / A07:2021, `pii-egress-authed` → CWE-359 / A01:2021,
-`external-egress-allowlist` → CWE-201 / A01:2021).
+(`auth-before-write` → CWE-306 / A07:2025, `pii-egress-authed` → CWE-359 / A01:2025,
+`external-egress-allowlist` → CWE-201 / A01:2025).

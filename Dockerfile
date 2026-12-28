@@ -3,7 +3,7 @@
 # locally put the .deb in dist/ first: build it as in packaging/nfpm.yaml, or take it from the release page.
 #   docker run -p 8765:8765 -e LENSCHECK_TOKEN=... -v lenscheck-data:/data ghcr.io/ankushsinghgandhi/lenscheck
 # Run the worker from the same image: `... ghcr.io/ankushsinghgandhi/lenscheck lenscheck dashboard worker ...`
-FROM debian:stable-slim
+FROM debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
 
 # the .deb brings python3, git and tar · gh: `lenscheck post` and the PR bot post through `gh api`
 COPY dist/lenscheck_*_all.deb /tmp/

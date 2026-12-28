@@ -11,7 +11,6 @@ import argparse
 import ast
 import json
 import os
-import sys
 import tempfile
 
 from lenscheck.rules import invariants as inv_mod

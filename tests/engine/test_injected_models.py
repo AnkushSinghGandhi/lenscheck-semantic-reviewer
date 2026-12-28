@@ -151,6 +151,37 @@ def test_a_keyword_argument_at_the_call_site_beats_the_param_default(tmp_path):
         assert _facts(eps[cmd]) == {("FreshQueue", "write")}, (cmd, _facts(eps[cmd]))
 
 
+def test_a_positional_argument_carries_its_class_like_the_keyword_form(tmp_path):
+    engine = ENGINE2 + ("def run_only(lead, sink=sinks.DEFAULT_SINK, /):\n    sink.finish(lead)\n"
+                        "class Runner:\n"
+                        "    def run(self, lead, sink=sinks.DEFAULT_SINK):\n        sink.finish(lead)\n"
+                        "    @staticmethod\n"
+                        "    def fixed(lead, sink=sinks.DEFAULT_SINK):\n        sink.finish(lead)\n")
+    calls = {"ctor": "run_delivery(1, OtherSink())", "var": "s = OtherSink()\n    run_delivery(1, s)",
+             "keyword": "run_delivery(1, sink=OtherSink())", "only": "run_only(1, OtherSink())",
+             "method": "Runner().run(1, OtherSink())", "static": "Runner.fixed(1, OtherSink())"}
+    files = {"app/sinks.py": SINKS, "app/engine.py": engine, "app/dispatch.py":
+             "from .engine import Runner, run_delivery, run_only\nfrom .sinks import OtherSink\n"
+             + "".join(f"def by_{name}():\n    {body}\n" for name, body in calls.items())}
+    for name in calls:
+        files.update(_cmd(name, f"dispatch.by_{name}()"))
+    eps, _ = _eps(tmp_path, files)
+    for name in calls:
+        assert _facts(eps[f"command:{name}"]) == {("FreshQueue", "write")}, (name, _facts(eps[f"command:{name}"]))
+
+
+def test_an_unknown_positional_argument_is_not_guessed_and_a_spread_shifts_nothing(tmp_path):
+    eps, _ = _eps(tmp_path, {"app/sinks.py": SINKS, "app/engine.py": ENGINE2, "app/dispatch.py":
+        "from .engine import run_delivery\nfrom .sinks import OtherSink\n"
+        "def by_unknown(target):\n    lead, sink = target\n    run_delivery(lead, sink)\n"
+        "def by_spread(leads):\n    run_delivery(*leads, OtherSink())\n",
+        **_cmd("unk", "dispatch.by_unknown(None)"), **_cmd("spread", "dispatch.by_spread([])")})
+    unk = eps["command:unk"]
+    assert _facts(unk) == set() and "not followed: sink" in unk.e3_db_tables.note, unk.e3_db_tables
+    # after `*leads` the position is unknown, so `OtherSink()` is not tied to a parameter
+    assert _facts(eps["command:spread"]) == {("Job", "write")}
+
+
 def test_an_unknown_argument_is_not_guessed_when_another_class_fits(tmp_path):
     # a real delivery worker: `lead, sink = build_target(...)` then `run_delivery(lead, sink=sink)`. The sink may be LeadSink or
     # OtherSink (both have finish()), so following the default would be a guess: say so instead. A caller that
@@ -172,3 +203,62 @@ def test_an_unknown_argument_is_not_guessed_when_another_class_fits(tmp_path):
     unk = eps["command:unk"]
     assert _facts(unk) == {("Job", "write")}
     assert "assumed param default sink=sinks.DEFAULT_SINK" in unk.e3_db_tables.note, unk.e3_db_tables.note
+
+
+def test_positional_dataclass_fields_bind_in_declaration_order(tmp_path):
+    engine = ENGINE.replace("SPEC_FRESH = QueueSpec(label='fresh', model=FreshQueue)",
+                            "SPEC_FRESH = QueueSpec('fresh', FreshQueue)")
+    engine = engine.replace("SPEC_RETRY = QueueSpec(label='retry', model=RetryQueue)",
+                            "SPEC_RETRY = QueueSpec('retry', model=RetryQueue)")
+    eps, _ = _eps(tmp_path, {
+        "app/engine.py": engine,
+        "app/management/commands/push_fresh.py":
+            "from app.engine import BasePushCommand, SPEC_FRESH\nclass Command(BasePushCommand):\n    spec = SPEC_FRESH\n",
+        "app/management/commands/push_retry.py":
+            "from app.engine import BasePushCommand, SPEC_RETRY\nclass Command(BasePushCommand):\n    spec = SPEC_RETRY\n"})
+    assert _facts(eps["command:push_fresh"]) == {("FreshQueue", "read"), ("FreshQueue", "write")}
+    assert _facts(eps["command:push_retry"]) == {("RetryQueue", "read"), ("RetryQueue", "write")}
+
+
+def test_positional_dataclass_binding_does_not_guess_field_order(tmp_path):
+    # Check the binding itself: the fallback receiver must not invent a table even when a
+    # constructor takes a spread, uses special fields, or is not a dataclass.
+    import ast
+    from lenscheck.engine.analyzer import RepoIndex, _ctor_binding
+    source = (
+        "import dataclasses\nfrom dataclasses import dataclass, field, KW_ONLY\n"
+        "from other_module import dataclass as custom\n"
+        "from typing import ClassVar as CV\n"
+        "@dataclass\nclass Plain:\n    model: type\n    label: str = ''\n"
+        "@dataclass\nclass Special:\n    excluded: CV[type]\n    model: type\n"
+        "@dataclass\nclass SkipField:\n    excluded: type = field(init=False)\n    model: type\n"
+        "@dataclass\nclass Only:\n    _: KW_ONLY\n    model: type\n"
+        "@dataclass(kw_only=True)\nclass AllKeywords:\n    model: type\n"
+        "@dataclass\nclass Inherited(Plain):\n    other: type\n"
+        "class Ordinary:\n    model: type\n"
+        "@dataclasses.dataclass\nclass Qualified:\n    model: type\n"
+        "@custom\nclass Custom:\n    model: type\n"
+        "@other.dataclass\nclass Foreign:\n    model: type\n"
+        "@dataclass(init=False)\nclass NoInit:\n    model: type\n"
+    )
+    _write(tmp_path, "app/models.py", MODELS)
+    _write(tmp_path, "app/specs.py", source)
+    index = RepoIndex(str(tmp_path))
+    for expr, expected in [
+        ("Plain(FreshQueue, 'x')", {"model": "FreshQueue"}),
+        ("Plain(model=FreshQueue, label='x')", {"model": "FreshQueue"}),
+        ("Plain(FreshQueue, label='x')", {"model": "FreshQueue"}),
+        ("Qualified(FreshQueue)", {"model": "FreshQueue"}),
+        ("Custom(FreshQueue)", {}),
+        ("Foreign(FreshQueue)", {}),
+        ("NoInit(FreshQueue)", {}),
+        ("Plain(*args, FreshQueue)", {}),
+        ("Special(FreshQueue)", {}),
+        ("SkipField(FreshQueue)", {}),
+        ("Only(FreshQueue)", {}),
+        ("AllKeywords(FreshQueue)", {}),
+        ("Inherited(FreshQueue, RetryQueue)", {}),
+        ("Ordinary(FreshQueue)", {}),
+    ]:
+        binding = _ctor_binding(index, ast.parse(expr, mode="eval").body)
+        assert binding[1] == expected, (expr, binding)

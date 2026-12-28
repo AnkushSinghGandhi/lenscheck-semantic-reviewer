@@ -1,5 +1,90 @@
 # Changelog
 
+## 5.7.0 — 2026-12-28
+
+### Added
+
+- **Lenscheck in your app menu.** The .deb and .rpm add a menu entry that opens the dashboard in its own window, using
+  the app mode of Chrome, Chromium, Edge or Brave (otherwise a browser tab). The window has its own icon in the dock
+  (checked on GNOME on Wayland). Closing it stops the server that click started; a second click while it runs opens
+  another window on it ([#93]).
+- **App controls in that window only**: About in place of the website footer, Ctrl+K to jump to a view, a repo or a
+  command, Ctrl+1…9 for the views, Ctrl+R to reload the data, and a "Lenscheck stopped" message when the server goes
+  away. A browser tab never gets them ([#93]).
+- **Your org's branch rules in the app**: put `LENSCHECK_POLICY=github:OWNER/REPO/PATH@REF` in
+  `~/.config/lenscheck/app.env` and a local review ranks and accepts findings the way the org's CI does. A private
+  rules repo uses your `gh` login. Your code stays on your machine; only the rules file is read ([#93]).
+- **The dashboard says what is missing or still building** instead of showing empty views: no data yet, a refresh
+  running or failed, a repo it couldn't read (its findings are unknown, not zero), PRs it couldn't read, and a
+  `GITHUB_TOKEN` that wasn't set. Where the server can rebuild the data, the message has a Refresh button ([#93]).
+
+### Changed
+
+- **Dashboard contrast**: cards stand off the page and the small grey labels are readable. The faintest text goes
+  from 3.8:1 to 5.4:1 in the dark theme and from 2.6:1 to 4.5:1 in the light one, both now WCAG AA; a card against
+  the page goes from 1.06:1 to 1.16:1 (dark) and from 1.07:1 to 1.19:1 (light) ([#95]).
+- The PR feed no longer says "No recent PRs found" when it couldn't read them; it says which repos it couldn't read.
+
+### Maintenance
+
+- The release's .deb and .rpm are checked for the menu entry when they are installed in CI. Their dependencies are
+  unchanged.
+- The README links the comparison blog post ([#83]).
+
+[#83]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/83
+[#93]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/93
+[#95]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/95
+
+## 5.6.0 — 2026-12-27
+
+### Added
+
+- **`lenscheck --version` and `-V`** print the installed version ([#40], thanks @adarshdesigner-in).
+- **A two-minute walkthrough in CONTRIBUTING.md**: run one command on the test fixture and see a real 🔴 before
+  reading any engine code ([#57], thanks @Lazorisnotgood).
+
+### Changed
+
+- **A positional argument now carries its class into the function it calls**, like a keyword argument already did:
+  `run_delivery(lead, NonUserSink())` and `run_delivery(lead, sink=NonUserSink())` give the same facts ([#41], thanks
+  @ReeceHarding).
+- **Positional arguments to a plain dataclass bind to its fields in order**: `QueueSpec("fresh", FreshQueue)` keeps
+  its model like `QueueSpec(label="fresh", model=FreshQueue)`. Anything unclear (inheritance, `field(...)`,
+  `ClassVar`, `kw_only`) is left unresolved, never guessed ([#58], thanks @AyushPaul26).
+- Measured on the evaluation corpus: no 🔴/🟠 and no auth result changed; write recall on one blind-labelled round
+  went from 56% to 62%, and one wrong read finding went away on another. Analysis is about 12% slower on the corpus,
+  as more calls are followed.
+- **Branding**: Lenscheck is a PR reviewer for web backends, with Python (Django, Flask, FastAPI) supported today
+  and Java, TypeScript and Go on the roadmap. The README, PyPI, Docker Hub, Marketplace and site say so.
+
+### Maintenance
+
+- The hash-pinned CI tools are refreshed by a monthly job instead of Dependabot, which dropped the Python 3.9 pins.
+- `Dockerfile.source` stages the package on `python:3.15-slim`.
+
+[#40]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/40
+[#41]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/41
+[#57]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/57
+[#58]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/58
+
+## 5.5.0 — 2026-12-27
+
+### Added
+
+- **Signed releases.** The .deb, .rpm and `SHA256SUMS` on each GitHub release come with a Sigstore bundle
+  (`<file>.sigstore.json`), signed keyless by the release workflow. The image on ghcr.io and Docker Hub is signed
+  with cosign and carries an SBOM and build provenance. How to check them: [SECURITY.md](SECURITY.md).
+- **A pinned supply chain.** The GitHub Action and every workflow pin their actions by commit SHA, the CI tools
+  install from a hash-pinned `.github/requirements.txt`, and both Dockerfiles pin their base image by digest.
+  Dependabot keeps all of them current.
+- **OpenSSF badges**: Best Practices (passing), Baseline level 1 and Scorecard, in the README.
+- **`SETUP.md`**: the full setup guide (Action, rules, dashboard, branch rules) moved out of a shorter README.
+
+### Changed
+
+- No engine change: every finding stays the same. The Action installs the package with `--no-deps` (it has no
+  runtime dependencies).
+
 ## 5.4.1 — 2026-12-24
 
 ### Added

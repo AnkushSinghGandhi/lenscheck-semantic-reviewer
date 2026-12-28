@@ -1,0 +1,39 @@
+name: ci-tools
+
+# Once a month: re-pins the CI tools in .github/requirements.txt to their newest versions, for Python 3.9 to 3.12
+# (Dependabot can't: it resolves for one Python and drops the 3.9/3.10 pins). If anything changed it pushes the
+# branch ci-tools-refresh and opens an issue with a one-click "create PR" link, so the PR is opened by a person and
+# the normal checks run on it. Actions are never allowed to open or approve PRs here.
+on:
+  schedule:
+    - cron: '23 5 1 * *'
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # push the ci-tools-refresh branch
+      issues: write            # open the issue with the PR link
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Re-pin to the newest versions
+        run: uv pip compile .github/requirements.in --universal --python-version 3.9 --generate-hashes --upgrade -q -o .github/requirements.txt
+      - name: Push the branch and open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet; then echo "CI tools are current"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c ci-tools-refresh
+          git commit -qam "refresh the hash-pinned ci tools"
+          git push -f origin ci-tools-refresh
+          link="${{ github.server_url }}/${{ github.repository }}/compare/main...ci-tools-refresh?expand=1"
+          changes=$(git diff HEAD~1 -- .github/requirements.txt | grep -E '^[-+][a-z]' | sed 's/ *\\$//; s/^/    /')
+          body=$(printf 'Newer CI tools are pinned on the `ci-tools-refresh` branch.\n\n**[Create the pull request](%s)**: its checks test them on Python 3.9 to 3.12.\n\n```\n%s\n```\n' "$link" "$changes")
+          open=$(gh issue list --state open --search 'in:title "Refresh the CI tools"' --json number --jq '.[0].number')
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else gh issue create --title "Refresh the CI tools" --body "$body"; fi

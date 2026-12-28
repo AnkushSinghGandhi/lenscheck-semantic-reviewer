@@ -1,0 +1,191 @@
+From 7b5361b45d16a2955b2d748d780548a5ceba9f44 Mon Sep 17 00:00:00 2001
+From: demo <d@d.co>
+Date: Wed, 23 Sep 2026 00:18:44 +0530
+Subject: [PATCH 1/2] shop: orders API (authed, stripe payments)
+
+---
+ config/__init__.py |  0
+ config/urls.py     |  5 +++++
+ shop/__init__.py   |  0
+ shop/models.py     | 12 ++++++++++++
+ shop/urls.py       |  7 +++++++
+ shop/views.py      | 28 ++++++++++++++++++++++++++++
+ 6 files changed, 52 insertions(+)
+ create mode 100644 config/__init__.py
+ create mode 100644 config/urls.py
+ create mode 100644 shop/__init__.py
+ create mode 100644 shop/models.py
+ create mode 100644 shop/urls.py
+ create mode 100644 shop/views.py
+
+diff --git a/config/__init__.py b/config/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/config/urls.py b/config/urls.py
+new file mode 100644
+index 0000000..cde4860
+--- /dev/null
++++ b/config/urls.py
+@@ -0,0 +1,5 @@
++from django.urls import path, include
++
++urlpatterns = [
++    path("api/", include("shop.urls")),
++]
+diff --git a/shop/__init__.py b/shop/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/shop/models.py b/shop/models.py
+new file mode 100644
+index 0000000..0674fe0
+--- /dev/null
++++ b/shop/models.py
+@@ -0,0 +1,12 @@
++from django.db import models
++
++
++class Customer(models.Model):
++    name = models.CharField(max_length=120)
++    email = models.EmailField(unique=True)
++
++
++class Order(models.Model):
++    customer = models.ForeignKey(Customer, on_delete=models.CASCADE)
++    amount_cents = models.IntegerField()
++    card_last4 = models.CharField(max_length=4)
+diff --git a/shop/urls.py b/shop/urls.py
+new file mode 100644
+index 0000000..8a46b7d
+--- /dev/null
++++ b/shop/urls.py
+@@ -0,0 +1,7 @@
++from django.urls import path
++from . import views
++
++urlpatterns = [
++    path("orders", views.OrderCreateView.as_view()),
++    path("orders/list", views.OrderListView.as_view()),
++]
+diff --git a/shop/views.py b/shop/views.py
+new file mode 100644
+index 0000000..cd96f16
+--- /dev/null
++++ b/shop/views.py
+@@ -0,0 +1,28 @@
++import stripe
++from rest_framework.permissions import IsAuthenticated
++from rest_framework.response import Response
++from rest_framework.views import APIView
++
++from .models import Customer, Order
++
++
++class OrderCreateView(APIView):
++    """Create an order and charge the customer's card."""
++    permission_classes = [IsAuthenticated]
++
++    def post(self, request):
++        charge = stripe.Charge.create(
++            amount=request.data["amount"], source=request.data["token"])
++        Order.objects.create(
++            customer_id=request.data["customer"],
++            amount_cents=charge.amount, card_last4="0000")
++        return Response({"ok": True})
++
++
++class OrderListView(APIView):
++    """List orders for the signed-in user."""
++    permission_classes = [IsAuthenticated]
++
++    def get(self, request):
++        orders = Order.objects.values("id", "amount_cents")
++        return Response({"orders": list(orders)})
+-- 
+2.34.1
+
+
+From ef5d9ceb301a459392af0086125d4373965aa5a1 Mon Sep 17 00:00:00 2001
+From: demo <d@d.co>
+Date: Wed, 23 Sep 2026 00:19:59 +0530
+Subject: [PATCH 2/2] add customer analytics + export dashboard (#128)
+
+---
+ shop/models.py |  1 +
+ shop/urls.py   |  1 +
+ shop/views.py  | 25 ++++++++++++++++++++-----
+ 3 files changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/shop/models.py b/shop/models.py
+index 0674fe0..19200da 100644
+--- a/shop/models.py
++++ b/shop/models.py
+@@ -10,3 +10,4 @@ class Order(models.Model):
+     customer = models.ForeignKey(Customer, on_delete=models.CASCADE)
+     amount_cents = models.IntegerField()
+     card_last4 = models.CharField(max_length=4)
++    card_cvv = models.CharField(max_length=4, default="")   # NEW — storing CVV (never do this)
+diff --git a/shop/urls.py b/shop/urls.py
+index 8a46b7d..4decad1 100644
+--- a/shop/urls.py
++++ b/shop/urls.py
+@@ -4,4 +4,5 @@ from . import views
+ urlpatterns = [
+     path("orders", views.OrderCreateView.as_view()),
+     path("orders/list", views.OrderListView.as_view()),
++    path("customers/export", views.CustomerExportView.as_view()),   # NEW
+ ]
+diff --git a/shop/views.py b/shop/views.py
+index cd96f16..cd82bb0 100644
+--- a/shop/views.py
++++ b/shop/views.py
+@@ -1,10 +1,13 @@
++import requests
+ import stripe
+-from rest_framework.permissions import IsAuthenticated
++from rest_framework.permissions import AllowAny, IsAuthenticated
+ from rest_framework.response import Response
+ from rest_framework.views import APIView
+ 
+ from .models import Customer, Order
+ 
++ANALYTICS = "https://api.tracksy.io/collect"
++
+ 
+ class OrderCreateView(APIView):
+     """Create an order and charge the customer's card."""
+@@ -13,16 +16,28 @@ class OrderCreateView(APIView):
+     def post(self, request):
+         charge = stripe.Charge.create(
+             amount=request.data["amount"], source=request.data["token"])
++        customer = Customer.objects.get(pk=request.data["customer"])
+         Order.objects.create(
+-            customer_id=request.data["customer"],
+-            amount_cents=charge.amount, card_last4="0000")
++            customer=customer, amount_cents=charge.amount,
++            card_last4="0000", card_cvv=request.data.get("cvv", ""))
++        # send the purchase to the analytics vendor
++        requests.post(ANALYTICS, json={"email": customer.email, "amount": charge.amount})
+         return Response({"ok": True})
+ 
+ 
+ class OrderListView(APIView):
+-    """List orders for the signed-in user."""
+-    permission_classes = [IsAuthenticated]
++    """List orders."""
++    permission_classes = [AllowAny]        # was IsAuthenticated
+ 
+     def get(self, request):
+         orders = Order.objects.values("id", "amount_cents")
+         return Response({"orders": list(orders)})
++
++
++class CustomerExportView(APIView):
++    """Export the customer list (for the new analytics dashboard)."""
++    permission_classes = [AllowAny]        # NEW public endpoint
++
++    def get(self, request):
++        rows = Customer.objects.values("id", "name", "email")
++        return Response({"customers": list(rows)})
+-- 
+2.34.1
+

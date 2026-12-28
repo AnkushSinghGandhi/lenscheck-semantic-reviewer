@@ -61,6 +61,6 @@ def test_security_invariants_carry_cwe_and_owasp():
     assert findings and all(f["id"] == "auth-before-write" for f in findings)
     rule = next(r for r in _sarif(findings)["runs"][0]["tool"]["driver"]["rules"]
                 if r["id"] == "lenscheck/invariant/auth-before-write")
-    assert {"security", "external/cwe/cwe-306", "owasp-a07:2021"} <= set(rule["properties"]["tags"])
+    assert {"security", "external/cwe/cwe-306", "owasp-a07:2025"} <= set(rule["properties"]["tags"])
     md = render_section(findings)
     assert "CWE-306" in md and f"[why?]({RULES_DOC}#auth-before-write)" in md

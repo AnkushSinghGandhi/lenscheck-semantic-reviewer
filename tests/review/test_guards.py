@@ -72,7 +72,7 @@ def test_a_weakened_refund_guard_is_flagged(tmp_path):
     _shop(base, "order.status == 'paid'")
     _shop(head, "order.status in ('paid', 'refunded')")
     bsig, hsig = _sig(base), _sig(head)
-    key = next(k for k in hsig if k[0] == "write")
+    assert any(k[0] == "write" for k in hsig)
     found = guards.compare("orders/<int:order_id>/refund/", bsig, hsig)
     assert found and found[0]["kind"] == "widened" and found[0]["sev"] == guards.HIGH
     assert "allows more cases" in found[0]["text"] and "orders" in found[0]["op"]
@@ -96,7 +96,6 @@ def test_a_removed_guard_outranks_a_changed_one(tmp_path):
 
 # ---- end to end: a real PR through run_review ---------------------------------------------
 
-import json
 import subprocess
 
 
