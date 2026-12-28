@@ -19,6 +19,7 @@ depends:
   - tar
 recommends:
   - gh                  # only `lenscheck post` and the dashboard's PR bot call it
+  - xdg-utils           # only the app-menu entry calls xdg-open, when the web UI is already running
 overrides:
   deb:
     depends:
@@ -38,6 +39,15 @@ contents:
     dst: /usr/bin/lenscheck
     file_info:
       mode: 0755
+  # the app-menu entry (like Postman's): one click opens the web UI
+  - src: ./packaging/lenscheck-app
+    dst: /usr/bin/lenscheck-app
+    file_info:
+      mode: 0755
+  - src: ./packaging/lenscheck.desktop
+    dst: /usr/share/applications/lenscheck.desktop
+  - src: ./packaging/lenscheck.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/lenscheck.svg
   - src: ./LICENSE
     dst: /usr/share/doc/lenscheck/LICENSE
   - src: ./NOTICE

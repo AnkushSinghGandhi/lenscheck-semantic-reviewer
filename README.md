@@ -78,6 +78,9 @@ curl -LO https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releas
 docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
 ```
 
+The .deb and .rpm also add **Lenscheck** to your app menu: one click opens the web UI in your browser. The UI keeps
+running after you close the tab; a second click reuses it.
+
 `lenscheck serve` opens the **Impact report**:
 
 - the verdict

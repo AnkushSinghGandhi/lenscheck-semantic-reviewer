@@ -1,0 +1,8 @@
+#!/bin/sh
+# The app-menu entry: open the web UI that is already running, else start one (serve opens the browser itself).
+# Without the check, a second click would die on "address in use" with no window to say so.
+url="http://127.0.0.1:8765/"                 # serve's default; it skips the browser when PORT is set
+if python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1)" "$url" 2>/dev/null; then
+    exec xdg-open "$url"
+fi
+exec lenscheck serve

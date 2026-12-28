@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lenscheck
+Comment=Semantic PR review: what a change does to each endpoint
+Exec=lenscheck-app
+Icon=lenscheck
+Terminal=false
+Categories=Development;
+Keywords=code review;pull request;endpoint;
