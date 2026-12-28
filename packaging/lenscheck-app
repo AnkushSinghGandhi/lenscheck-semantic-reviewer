@@ -15,4 +15,4 @@ esac
 if python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1)" "$url" 2>/dev/null; then
     exec xdg-open "$url"
 fi
-exec lenscheck serve
+exec "$(dirname "$0")/lenscheck" serve    # the lenscheck shipped beside it, not a pip one earlier on PATH
