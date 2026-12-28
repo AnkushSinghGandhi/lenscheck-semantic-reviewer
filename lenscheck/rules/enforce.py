@@ -20,10 +20,10 @@ CRIT, HIGH, MED, LOW = "🔴", "🟠", "🟡", "🟢"
 SEV = {"critical": CRIT, "high": HIGH, "medium": MED, "low": LOW}
 
 RULES_DOC = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md"
-# the weakness each baseline invariant guards against: (CWE, OWASP Top 10:2021 category)
-STANDARDS = {"auth-before-write": ("CWE-306", "A07:2021"),
-             "pii-egress-authed": ("CWE-359", "A01:2021"),
-             "external-egress-allowlist": ("CWE-201", "A01:2021")}
+# the weakness each baseline invariant guards against: (CWE, OWASP Top 10:2025 category)
+STANDARDS = {"auth-before-write": ("CWE-306", "A07:2025"),
+             "pii-egress-authed": ("CWE-359", "A01:2025"),
+             "external-egress-allowlist": ("CWE-201", "A01:2025")}
 
 
 def rule_anchor(inv_id):
