@@ -1,6 +1,5 @@
 """Smart default target (#8): with no flags, `lenscheck review` auto-detects current branch vs. the
 repo's default branch. Builds a throwaway git repo so the branch helpers exercise real git."""
-import os
 import subprocess
 import pytest
 from lenscheck.gitutil import current_branch, default_branch

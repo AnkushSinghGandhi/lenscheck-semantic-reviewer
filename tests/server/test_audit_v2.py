@@ -5,7 +5,7 @@ import json
 import pytest
 
 from lenscheck.server import jobs as jobs_mod
-from lenscheck.server.jobs import Jobs, Store
+from lenscheck.server.jobs import Store
 from test_dashboard import _write
 from test_jobs import ENGINEER, POLICY, _hosted, _settle, remotes  # noqa: F401
 from test_serve_dashboard import _get, stop  # noqa: F401

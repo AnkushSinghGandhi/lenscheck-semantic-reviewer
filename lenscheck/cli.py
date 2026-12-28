@@ -4,6 +4,7 @@ Lenscheck CLI Entrypoint
 """
 import os
 import sys
+from importlib import metadata
 
 WORKFLOW_PATH = ".github/workflows/lenscheck.yml"
 
@@ -58,9 +59,18 @@ def cmd_init(argv):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
+        try:
+            version = metadata.version("lenscheck-semantic-reviewer")
+        except metadata.PackageNotFoundError:
+            version = "(unknown version)"
+        print(f"lenscheck {version}")
+        sys.exit(0)
+
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print("Lenscheck Semantic Reviewer")
         print("\nUsage: lenscheck <command> [options]")
+        print("  -V, --version  Show the installed version")
         print("\nCommands:")
         print("  init      Add the GitHub Action to this repo (one-command setup)")
         print("  map       Map every endpoint in a repo, grouped by app, worst-first")
