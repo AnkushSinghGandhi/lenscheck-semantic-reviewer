@@ -28,7 +28,7 @@ window() {
 }
 
 if up; then
-    if [ -n "$browser" ]; then window; else exec xdg-open "$url"; fi
+    if [ -n "$browser" ]; then window; else exec python3 -m webbrowser "$url"; fi   # python3 is a dependency already
     exit 0
 fi
 [ -n "$browser" ] || exec "$lenscheck" serve    # no app window possible: serve opens a browser tab, as before

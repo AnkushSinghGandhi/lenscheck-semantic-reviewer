@@ -19,7 +19,6 @@ depends:
   - tar
 recommends:
   - gh                  # only `lenscheck post` and the dashboard's PR bot call it
-  - xdg-utils           # only the app-menu entry calls xdg-open, when the web UI is already running
 overrides:
   deb:
     depends:

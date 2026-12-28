@@ -78,8 +78,9 @@ curl -LO https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releas
 docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
 ```
 
-The .deb and .rpm also add **Lenscheck** to your app menu: one click opens the web UI in your browser. The UI keeps
-running after you close the tab; a second click reuses it.
+The .deb and .rpm also add **Lenscheck** to your app menu: one click opens the dashboard in its own window (with
+Chrome, Chromium, Edge or Brave installed; otherwise in a browser tab). Closing the window stops the UI that click
+started; a second click while it runs opens another window on it.
 
 To review with your org's branch rules (the same mode and accepted findings as its CI), put one line in
 `~/.config/lenscheck/app.env`:

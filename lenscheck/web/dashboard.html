@@ -6,9 +6,9 @@
 <title>Lenscheck dashboard</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF5A2B' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7.5'/%3E%3Cpath d='m21 21-5.2-5.2'/%3E%3Cpath d='m7.5 10.8 2.2 2.2 4-4.5'/%3E%3C/svg%3E">
 <script>(function(){var t=null;try{t=localStorage.getItem("lenscheck.theme")}catch(e){}if(t!=="light"&&t!=="dark"){t=(window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark"}document.documentElement.setAttribute("data-theme",t)})();</script>
-<script>/* the app window (the menu entry opens ?app; an installed app runs standalone): app chrome instead of the website's */
-if(new URLSearchParams(location.search).has("app")||(window.matchMedia&&matchMedia("(display-mode: standalone)").matches))
-  document.documentElement.setAttribute("data-shell","app");</script>
+<script>/* the app window (only the menu entry opens ?app): app chrome instead of the website's. Not display-mode:
+   a hosted dashboard someone opens "as window" from Chrome must stay exactly the website. */
+if(new URLSearchParams(location.search).has("app"))document.documentElement.setAttribute("data-shell","app");</script>
 <style>
   /* Lenscheck tokens: neutral surfaces a few lightness steps apart, hairline borders, one accent. Severity colours
      are the only loud ones, and every severity is shown the same way everywhere (the .sev pill). */
