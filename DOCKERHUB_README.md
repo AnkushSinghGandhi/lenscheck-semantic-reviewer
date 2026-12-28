@@ -1,6 +1,6 @@
 # Lenscheck
 
-Semantic PR review for Python web apps (Django, DRF, Flask, FastAPI). For every endpoint a change touches it says what
+Semantic PR review for web backends; today Python (Django, DRF, Flask, FastAPI). For every endpoint a change touches it says what
 changed: **auth**, **tables read and written**, **outside calls**, **PII**. It reads the code (AST), so a review needs no
 network and no LLM. The image runs the **team dashboard** by default and also has the whole CLI.
 

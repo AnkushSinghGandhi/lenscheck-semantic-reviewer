@@ -4,7 +4,6 @@
 `load()` that missed a table read."""
 
 import os
-import sys
 import tempfile
 
 from lenscheck.engine.analyzer import analyze_repo, to_dict  # noqa: E402

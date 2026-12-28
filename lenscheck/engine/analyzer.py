@@ -1039,7 +1039,7 @@ class FactCollector(ast.NodeVisitor):
         self.sa_stmts = {}     # local var name -> (Model, read|write): `q = sa.select(Post).where(...)`
         self.instance_vars = set()  # vars holding ONE object (a loop row, `M()`, `.first()`), not a queryset
         self.func_aliases = {}    # local var -> the functions it may hold (`handler = a if c else b` → [a, b])
-        self.call_kw_unknown = {}  # call-key -> keyword args passed whose type is unknown (`sink=sink`)
+        self.call_unknown_args = {}  # call-key -> positions / keywords passed with an unknown type (`sink=sink`)
         self.ext_clients = {}      # var key -> (root, methods): `s = requests.Session()`, `m = EmailMessage(..)`
         self.assumed_defaults = []  # "param=DEFAULT @ file:line" taken although the caller passed its own object
         self.unfollowed_params = []  # params the caller fills with an unknown object that other classes also fit
@@ -1856,30 +1856,41 @@ class FactCollector(ast.NodeVisitor):
         """Record what a call passes: models (`fetch_all(Product)`) and config objects (`deliver(spec)`)."""
         self.call_arg_models[key] = self._arg_models(node)
         insts = [self._binding_of(a) if isinstance(a, (ast.Name, ast.Attribute)) else None for a in node.args]
-        # `run_delivery(lead, sink=NonUserSink())`: a keyword arg's object (or just its repo class) binds the
-        # callee's param, beating that param's default.
-        # shortcut: only keyword args carry a plain instance's class; extend to positional args if a real case needs it
+        # `run_delivery(lead, NonUserSink())` / `(lead, sink=NonUserSink())`: the passed object (or just its repo
+        # class) binds the callee's param, beating that param's default.
+        # shortcut: nothing after a `*args` is matched by position, and an unbound `Cls.method(obj, x)` call
+        # still counts from the param after `self`
+        for i, a in enumerate(node.args):
+            if isinstance(a, ast.Starred):
+                break
+            if not insts[i]:
+                insts[i] = self._passed_binding(key, i, a)
         kw = {}
         for k in node.keywords:
-            if not k.arg:
-                continue
-            b = self._binding_of(k.value) if isinstance(k.value, (ast.Name, ast.Attribute, ast.Call)) else None
-            if not b and isinstance(k.value, ast.Name) and k.value.id in self.instance_types:
-                b = (self.instance_types[k.value.id], {})
-            if not b and isinstance(k.value, ast.Call) and self.index is not None:
-                c = _ctor_name(k.value)
-                if c and self.index.find_class(c)[0] is not None:
-                    b = (c, {})
-            if not _EXT:
-                if b:
-                    _ext_would_fire()
-            elif b:
+            b = self._passed_binding(key, k.arg, k.value) if k.arg else None
+            if b:
                 kw[k.arg] = b
-            else:
-                self.call_kw_unknown.setdefault(key, set()).add(k.arg)
         entry = (insts, kw) if kw else insts
         if (any(insts) or kw) and entry not in self.call_arg_insts.setdefault(key, []):
             self.call_arg_insts[key].append(entry)
+
+    def _passed_binding(self, key, slot, expr):
+        """The object one call argument carries: a config object, or a plain instance's repo class as (Cls, {}).
+        `slot` (position or keyword) is recorded when the type is unknown. The extended walk's alone."""
+        b = self._binding_of(expr) if isinstance(expr, (ast.Name, ast.Attribute, ast.Call)) else None
+        if not b and isinstance(expr, ast.Name) and expr.id in self.instance_types:
+            b = (self.instance_types[expr.id], {})
+        if not b and isinstance(expr, ast.Call) and self.index is not None:
+            c = _ctor_name(expr)
+            if c and self.index.find_class(c)[0] is not None:
+                b = (c, {})
+        if not _EXT:
+            if b:
+                _ext_would_fire()
+            return None
+        if not b:
+            self.call_unknown_args.setdefault(key, set()).add(slot)
+        return b
 
     def _binding_of(self, expr):
         """The config object an expression holds: a bound var (`spec`, `self.spec`), a module const
@@ -2192,12 +2203,58 @@ def _name_of(expr):
     return expr.attr if isinstance(expr, ast.Attribute) else None
 
 
+def _plain_dataclass_fields(index, cls, cfile):
+    """Positional fields of an ordinary dataclass, or none if its layout is not statically clear."""
+    # shortcut: inherited fields, special annotations, custom defaults/decorators and nonstandard
+    # init options need a fuller dataclass model; leave those positional bindings unresolved.
+    if cls.bases or len(cls.decorator_list) != 1:
+        return []
+    decorator = cls.decorator_list[0]
+    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+    aliases = index.import_aliases.get(cfile, {})
+    if isinstance(target, ast.Name):
+        imports = index.from_imports.get(cfile, {}).get(target.id, [])
+        if not imports or any(imp != ("dataclasses", "dataclass", 0) for imp in imports):
+            return []
+    elif not (isinstance(target, ast.Attribute) and target.attr == "dataclass"
+              and isinstance(target.value, ast.Name) and target.value.id == "dataclasses"):
+        return []
+    if isinstance(decorator, ast.Call) and (decorator.args or any(
+            kw.arg is None or
+            kw.arg == "init" and not (isinstance(kw.value, ast.Constant) and kw.value.value is True) or
+            kw.arg == "kw_only" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False)
+            for kw in decorator.keywords)):
+        return []
+    fields = []
+    for st in cls.body:
+        if not isinstance(st, ast.AnnAssign):
+            continue
+        if not isinstance(st.target, ast.Name) or not st.simple:
+            return []
+        annotation = st.annotation
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval")
+            except SyntaxError:
+                return []
+        if any(aliases.get(_name_of(n), _name_of(n)) in {"ClassVar", "InitVar", "KW_ONLY"}
+               for n in ast.walk(annotation)):
+            return []
+        if st.value is not None and not isinstance(st.value, ast.Constant):
+            return []
+        fields.append(st.target.id)
+    return fields
+
+
 def _ctor_binding(index, call, arg_model=None):
     """`Cls(...)` on a repo class → (Cls, {field: model}) for the args that are repo models: by kwarg name
-    when the class has no `__init__` (a dataclass), else through `__init__`'s `self.<field> = <param>`.
+    or positional field order for a plain dataclass without `__init__`, else through `__init__`'s `self.<field> = <param>`.
     `arg_model(expr)` resolves a caller-local variable to a model. None when Cls isn't a repo class."""
     cls = _ctor_name(call)
-    if not cls or index.find_class(cls)[0] is None:
+    if not cls:
+        return None
+    cls_node, cfile = index.find_class(cls)
+    if cls_node is None:
         return None
 
     def model_of(e):
@@ -2208,7 +2265,12 @@ def _ctor_binding(index, call, arg_model=None):
     init, _ = _find_method(index, cls, "__init__")
     fields = {}
     if init is None:
-        # shortcut: positional args to a dataclass need its field order — only kwargs bind
+        for name, arg in zip(_plain_dataclass_fields(index, cls_node, cfile), call.args):
+            if isinstance(arg, ast.Starred):
+                break
+            m = model_of(arg)
+            if m:
+                fields[name] = m
         for kw in call.keywords:
             m = model_of(kw.value) if kw.arg else None
             if m:
@@ -3744,14 +3806,18 @@ def _manager_followable(index, model, method):
         isinstance(m, ast.FunctionDef) and m.name == method for m in cls.body)
 
 
+def _positional_params(fn):
+    """The params a call's positional args land in: a leading self/cls is skipped so methods align too."""
+    params = [a.arg for a in (fn.args.posonlyargs + fn.args.args)]
+    return params[1:] if params and params[0] in ("self", "cls") else params
+
+
 def _seed_from_args(callee, arg_models):
     """Map a callee's params to the concrete models passed at the call site: `fetch_all(Product)` +
-    `def fetch_all(model)` → {model: Product}. Skips a leading self/cls so methods align too."""
+    `def fetch_all(model)` → {model: Product}."""
     if not arg_models or not isinstance(callee, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return {}
-    params = [a.arg for a in (callee.args.posonlyargs + callee.args.args)]
-    if params and params[0] in ("self", "cls"):
-        params = params[1:]
+    params = _positional_params(callee)
     return {params[i]: arg_models[i]
             for i in range(min(len(params), len(arg_models))) if arg_models[i]}
 
@@ -3789,15 +3855,18 @@ def _duck_alternatives(index, cls_name):
 
 
 def _assumed_flags(fn, passed_unknown, arg_b):
-    """`{"?sink": "?"}` for each param the caller passed with an unknown type that has a module-singleton
-    default (`sink=sinks.DEFAULT_SINK`), so the callee can flag the default it then assumes. Only those
-    params get a flag, so the follow key changes for very few calls."""
+    """`{"?sink": "?"}` for each param the caller passed (by name or position) with an unknown type
+    that has a module-singleton default (`sink=sinks.DEFAULT_SINK`), so the callee can flag the default it
+    then assumes. Only those params get a flag, so the follow key changes for very few calls."""
     if not passed_unknown or not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return {}
     pos = fn.args.posonlyargs + fn.args.args
     defaults = dict(zip([a.arg for a in pos[len(pos) - len(fn.args.defaults):]], fn.args.defaults))
     defaults.update({a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if d is not None})
-    return {f"?{p}": "?" for p in sorted(passed_unknown)
+    params = _positional_params(fn)
+    names = {params[s] if isinstance(s, int) else s for s in passed_unknown
+             if not isinstance(s, int) or s < len(params)}
+    return {f"?{p}": "?" for p in sorted(names)
             if p not in (arg_b or {}) and isinstance(defaults.get(p), (ast.Name, ast.Attribute))}
 
 
@@ -3900,7 +3969,7 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
                                           self_type=real, seed_types=None, bindings=None, manager_model=None)
                 continue
             for arg_b in _arg_bindings(node, local.call_arg_insts.get(fname)):
-                arg_b = {**arg_b, **_assumed_flags(node, local.call_kw_unknown.get(fname), arg_b)}
+                arg_b = {**arg_b, **_assumed_flags(node, local.call_unknown_args.get(fname), arg_b)}
                 key = f"func:{real}{kfile}" + _bind_sig(arg_b)
                 yield _Target(key, node, ffile, {}, self_type=None,
                               seed_types=_seed_from_args(node, local.call_arg_models.get(fname)),
@@ -3951,7 +4020,7 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
             if node is None:
                 continue
             for arg_b in _arg_bindings(node, local.call_arg_insts.get(key)):
-                arg_b = {**arg_b, **_assumed_flags(node, local.call_kw_unknown.get(key), arg_b)}
+                arg_b = {**arg_b, **_assumed_flags(node, local.call_unknown_args.get(key), arg_b)}
                 bkey = key + _bind_sig(arg_b)
                 yield _Target(bkey, node, ffile, {}, self_type=None,
                               seed_types=_seed_from_args(node, local.call_arg_models.get(key)),

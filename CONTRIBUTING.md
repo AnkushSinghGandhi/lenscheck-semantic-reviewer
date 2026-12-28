@@ -5,8 +5,9 @@ time.
 
 Questions and ideas go to [GitHub Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
 
-**Swag:** get a pull request merged and we send you Lenscheck swag. Other contributions that move the project forward
-(a bug report with a small repro, docs, a tutorial, helping other users) may get swag too. Swag goes out while we
+**Swag:** get a pull request merged for an issue labelled [`swag`](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?q=is%3Aissue+is%3Aopen+label%3Aswag) and we send you Lenscheck swag. Other
+merged PRs and contributions that move the project forward (a bug report with a small repro, docs, a tutorial,
+helping other users) may get swag too. Swag goes out while we
 have it; we reach out on GitHub to ask where to send it.
 
 ## Before you write code
@@ -25,6 +26,24 @@ cd lenscheck-semantic-reviewer
 pip install pytest
 pytest
 ```
+
+## See a finding in two minutes
+
+From the repository root, run the map on the small Django fixture:
+
+```bash
+python -m lenscheck map tests/fixtures/blog
+```
+
+The map should show these findings:
+
+```text
+🔴 api/open-write   open (AllowAny)   unauthenticated — performs DB writes
+🟠 api/orders       ...               on a money/payment path
+🟠 api/stats        open (AllowAny)   is open to the public: no login needed
+```
+
+Red marks the highest-risk path; orange marks something worth reviewing. The red result comes from `OpenWrite` in [`tests/fixtures/blog/views.py`](tests/fixtures/blog/views.py#L33): `permission_classes = [AllowAny]` on line 34 leaves `Order.objects.create(total=0)` on line 37 open to unauthenticated requests. To watch the finding change, make the permission require `IsAuthenticated` in a disposable copy of the fixture and rerun the command. The tracked fixture is shared by tests, so do not commit that experiment.
 
 ## Making a change
 

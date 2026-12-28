@@ -3,12 +3,12 @@
 # Same image as the release one (Dockerfile, which installs the release .deb): the code is staged the way
 # .github/workflows/publish.yml stages it for the .deb, under /usr/lib/lenscheck, and run by packaging/lenscheck on
 # Debian's python3. Build from a release tag, not from main.
-FROM python:3.12-slim AS stage
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS stage
 COPY pyproject.toml PYPI_README.md /src/
 COPY lenscheck /src/lenscheck
 RUN pip install --no-deps --no-compile --target /stage /src && rm -rf /stage/bin
 
-FROM debian:stable-slim
+FROM debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
 # python3, git and tar run it · gh: the PR bot posts its comments through `gh api`
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git tar gh ca-certificates \
  && rm -rf /var/lib/apt/lists/* \

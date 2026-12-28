@@ -62,8 +62,11 @@ def build(work):
     shutil.rmtree(A, ignore_errors=True)
     os.makedirs(os.path.join(work, "invwork"), exist_ok=True)
     os.makedirs(A)
-    run("git", "clone", "-q", os.path.join(SRC, "demo/src/shop-demo.bundle"), os.path.join(A, ".src-shop"))
-    run("git", "clone", "-q", os.path.join(SRC, "demo/src/insta-demo.bundle"), os.path.join(A, ".src-insta"))
+    for name in ("shop", "insta"):           # each demo app is a text patch series, so its source is reviewable
+        src = os.path.join(A, ".src-" + name)
+        run("git", "init", "-q", src)
+        run("git", "-c", "user.name=demo", "-c", "user.email=demo@example.com", "am", "-q",
+            os.path.join(SRC, "demo", "src", name + "-demo.patch"), cwd=src)
 
     # shop: the orders API, rules confirmed, and PR #128 open on a branch (the Impact report's example)
     shop = init(A, "shop")

@@ -1,7 +1,7 @@
 ## Lenscheck: See What a Pull Request *Actually* Changes — On Every Repo You Own
 
 *Git shows you what **lines** changed. Lenscheck shows you what they **mean**, where to look, and whether
-they broke a rule. It's a semantic PR reviewer for Python web apps. This guide starts from zero —
+they broke a rule. It's a semantic PR reviewer for web backends, Python today. This guide starts from zero —
 every idea, command, and setting in plain English — then shows you how to set Lenscheck up **once** and
 run it across **all your repos** (personal, team, or organization).*
 
@@ -60,7 +60,7 @@ into your app? Did it start writing to your database without a login check? Did 
 address just start leaving your server?
 
 **Lenscheck reads your PR and tells you what changed in your backend's behaviour** — in a few high-signal findings, each pointing
-at the exact line to look at. It's built for Python web apps (Django / Django REST Framework today).
+at the exact line to look at. It's built for web backends: Python today (Django, DRF, Flask, FastAPI), more languages on the roadmap.
 
 It is **not** an AI that guesses. It reads your code with Python's own parser and reports **facts**.
 When it isn't sure, it says so (you'll see a ⚠). It never dresses up "I didn't see it" as "it's safe."
