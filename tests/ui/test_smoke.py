@@ -280,7 +280,7 @@ def local_site(tmp_path, monkeypatch):
     _write(work, "urls.py", "from django.urls import path\nfrom orders import views\n"
            "urlpatterns = [path('orders/', views.create), path('orders/purge/', views.purge)]\n")
     httpd = _serve_local(tmp_path, str(work))
-    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "repo": str(work)}
+    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "repo": str(work), "httpd": httpd}
     httpd.shutdown()
 
 
@@ -329,6 +329,51 @@ def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, 
             await b.js("location.hash='inv'")
             await b.wait("document.querySelector('#invRoot [role=status]')", 20)
             assert b.errors == [], b.errors
+
+    asyncio.run(run())
+
+
+def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local_site, chrome):
+    shown = "getComputedStyle(document.querySelector('%s')).display!=='none'"
+    key = "document.dispatchEvent(new KeyboardEvent('keydown',{key:'%s',ctrlKey:true,bubbles:true}))"
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            # a browser tab: the website footer, no About, the browser's keys
+            await b.go(local_site["url"] + "/dashboard")
+            await b.wait("!document.getElementById('s-impact').hidden", 20)
+            assert await b.js(shown % ".credit") and not await b.js(shown % "#aboutBtn")
+            assert not await b.js("!!document.querySelector('meta[name=theme-color]')")   # the browser's own colours
+            await b.js(key % "k")
+            assert not await b.js("document.getElementById('palette').open")
+
+            # the app window: About instead of the footer, a title per view, the palette and Ctrl+1…9
+            await b.go(local_site["url"] + "/dashboard?app")
+            await b.wait("!document.getElementById('s-impact').hidden", 20)
+            assert not await b.js(shown % ".credit") and await b.js(shown % "#aboutBtn")
+            assert await b.js("document.title") == "Lenscheck — Impact report"
+            # the title bar takes the top bar's colour, in either theme
+            frame = "document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.querySelector('nav.top')).backgroundColor"
+            assert await b.js(frame)
+            await b.js("document.getElementById('themeBtn').click()")
+            assert await b.js(frame)
+            await b.js(key % "k")
+            await b.wait("document.getElementById('palette').open", 5)
+            await b.js("const q=document.getElementById('palQ');q.value='audit';q.dispatchEvent(new Event('input'))")
+            assert await b.js("document.querySelector('#palList li').innerText.startsWith('Audit')")
+            await b.js("document.getElementById('palQ').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
+            await b.wait("!document.getElementById('s-audit').hidden && !document.getElementById('palette').open", 10)
+            await b.js(key % "1")
+            await b.wait("!document.getElementById('s-impact').hidden", 10)
+            assert b.errors == [], b.errors
+
+            # the server goes away: one clear state instead of broken views
+            local_site["httpd"].shutdown()
+            local_site["httpd"].server_close()
+            await b.wait("document.getElementById('stopped').open", 20)
 
     asyncio.run(run())
 
