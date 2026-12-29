@@ -4,7 +4,8 @@
 # .github/workflows/publish.yml stages it for the .deb, under /usr/lib/lenscheck, and run by packaging/lenscheck on
 # Debian's python3. Build from a release tag, not from main.
 FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS stage
-COPY pyproject.toml PYPI_README.md /src/
+COPY pyproject.toml /src/
+COPY packaging/PYPI_README.md /src/packaging/
 COPY lenscheck /src/lenscheck
 RUN pip install --no-deps --no-compile --target /stage /src && rm -rf /stage/bin
 

@@ -53,4 +53,4 @@ Platforms: `linux/amd64`, `linux/arm64`. The same image is on `ghcr.io/ankushsin
 - GitHub Action (review every PR): `uses: AnkushSinghGandhi/lenscheck-semantic-reviewer@v5`
 - `pip install lenscheck-semantic-reviewer`, or the `.deb` / `.rpm` from the [releases](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases)
 
-Full guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md#running-it-in-docker).
+Full guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/DASHBOARD.md#running-it-in-docker).
