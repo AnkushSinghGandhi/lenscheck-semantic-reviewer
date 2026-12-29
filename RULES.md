@@ -9,11 +9,11 @@ Two kinds of rules:
   (an unauthenticated write is 🔴, a renamed handler is 🟢).
 - **Invariants** (`lenscheck/invariant/<id>`) are properties your codebase has kept, mined from its
   history and confirmed by you. Breaking one is a weakness, so the security ones carry a CWE and an
-  OWASP Top 10:2021 category.
+  OWASP Top 10:2025 category.
 
-| Rule | Weakness | OWASP Top 10:2021 |
+| Rule | Weakness | OWASP Top 10:2025 |
 |---|---|---|
-| `lenscheck/invariant/auth-before-write` | CWE-306 Missing Authentication for Critical Function | A07 Identification and Authentication Failures |
+| `lenscheck/invariant/auth-before-write` | CWE-306 Missing Authentication for Critical Function | A07 Authentication Failures |
 | `lenscheck/invariant/pii-egress-authed` | CWE-359 Exposure of Private Personal Information to an Unauthorized Actor | A01 Broken Access Control |
 | `lenscheck/invariant/external-egress-allowlist` | CWE-201 Insertion of Sensitive Information Into Sent Data | A01 Broken Access Control |
 
@@ -91,7 +91,7 @@ its data has a new owner.
 
 **Rule:** every endpoint that writes to the database is authenticated.
 
-**Why it matters:** an unauthenticated write lets anyone create or change data. CWE-306, OWASP A07:2021.
+**Why it matters:** an unauthenticated write lets anyone create or change data. CWE-306, OWASP A07:2025.
 
 **How to fix:** add authentication (a login decorator, an authenticated permission class) to the
 endpoint. If the endpoint must be public (a signup form, a webhook), verify the caller another way
@@ -102,7 +102,7 @@ endpoint. If the endpoint must be public (a signup form, a webhook), verify the 
 **Rule:** HTTP endpoints that handle personal data (and so can send it out in a response or a call)
 are authenticated.
 
-**Why it matters:** personal data reachable without login is a privacy breach. CWE-359, OWASP A01:2021.
+**Why it matters:** personal data reachable without login is a privacy breach. CWE-359, OWASP A01:2025.
 
 **How to fix:** require authentication and check the caller may see that person's data, or stop
 returning/sending the personal fields.
@@ -112,7 +112,7 @@ returning/sending the personal fields.
 **Rule:** external and personal-data egress goes only to the destinations you approved when you
 confirmed the invariant.
 
-**Why it matters:** a new destination is a new place your users' data can end up. CWE-201, OWASP A01:2021.
+**Why it matters:** a new destination is a new place your users' data can end up. CWE-201, OWASP A01:2025.
 A `WEAKENING` (a new destination in this PR) is shown above everything else on purpose.
 
 **How to fix:** if the destination is intended, add it to the invariant's approved list in a reviewed
