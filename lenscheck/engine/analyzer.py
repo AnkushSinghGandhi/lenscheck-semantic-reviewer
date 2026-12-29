@@ -2608,7 +2608,7 @@ _CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "
 
 
 _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
-                 "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
+                 "cookies", "auth", "verify", "set_cookie", "get_credentials"}      # configuring or closing a client sends nothing
 
 
 _HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
