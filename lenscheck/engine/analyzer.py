@@ -2184,14 +2184,26 @@ def _is_model(index, name, _stack=()):
 
 
 def _get_model_name(index, expr):
-    """The repo model `apps.get_model("<app_label>", "<ModelName>")` loads, else None.
-    shortcut: two string literals only (not `"shop.Order"`), and the app label is not read, so two models with one
-    name are not told apart."""
-    if index is None or not isinstance(expr, ast.Call) or len(expr.args) != 2 \
+    """The repo model `apps.get_model("<app_label>", "<ModelName>")` (or the one-string `"app.Model"` / keyword
+    `model_name=` forms) loads, else None.
+    shortcut: the app label is not read, so two models with one name are not told apart."""
+    if index is None or not isinstance(expr, ast.Call) \
             or not isinstance(expr.func, ast.Attribute) or expr.func.attr != "get_model" \
-            or _dotted(expr.func.value).split(".")[-1] != "apps" or _const_str(expr.args[0]) is None:
+            or _dotted(expr.func.value).split(".")[-1] != "apps":
         return None
-    name = _const_str(expr.args[1])
+    name = None
+    if len(expr.args) == 2 and not expr.keywords:
+        if _const_str(expr.args[0]) is None:
+            return None
+        name = _const_str(expr.args[1])
+    elif len(expr.args) == 1 and not expr.keywords:
+        arg = _const_str(expr.args[0])
+        if arg and arg.count(".") == 1:
+            name = arg.split(".", 1)[1]
+    elif len(expr.args) == 1 and len(expr.keywords) == 1 and expr.keywords[0].arg == "model_name":
+        if _const_str(expr.args[0]) is None:
+            return None
+        name = _const_str(expr.keywords[0].value)
     return name if name and _is_model(index, name) else None
 
 

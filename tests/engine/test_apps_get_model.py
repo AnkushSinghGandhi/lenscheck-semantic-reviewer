@@ -31,6 +31,10 @@ LOAD = 'M = apps.get_model("shop", "Order")'
     ([LOAD, "row = get_object_or_404(M, pk=1)", "row.delete()"], {"Order:read", "Order:write"}),
     # the variable has the name of another model
     (['Order = apps.get_model("shop", "Note")', "Order.objects.create(text='x')"], {"Note:write"}),
+    # one-string "app.Model" form
+    (['M = apps.get_model("shop.Order")', "M.objects.create(total=1)"], {"Order:write"}),
+    # keyword model_name form
+    (['M = apps.get_model("shop", model_name="Order")', "M.objects.create(total=1)"], {"Order:write"}),
 ])
 def test_a_model_loaded_by_name_is_resolved(tmp_path, body, expected):
     assert _tables(tmp_path, body) == expected
@@ -42,6 +46,10 @@ def test_a_model_loaded_by_name_is_resolved(tmp_path, body, expected):
     ['M = apps.get_model("shop", "NotAModel")'],
     ['M = registry.get_model("shop", "Order")'],
     [LOAD, 'M = apps.get_model("shop", request.GET["model"])'],         # rebound to an unknown model
+    # one-string form must still refuse unknown / malformed / runtime names
+    ['M = apps.get_model("shop.Ghost")'],
+    ['M = apps.get_model("a.b.C")'],
+    ['M = apps.get_model(name)'],
 ])
 def test_anything_else_is_not_guessed(tmp_path, body):
     tables = _tables(tmp_path, body + ["M.objects.create(total=1)"])
