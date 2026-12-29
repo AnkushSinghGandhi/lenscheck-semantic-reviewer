@@ -91,6 +91,29 @@ jobs:
 
 </details>
 
+#### GitLab CI
+
+Add this job to `.gitlab-ci.yml` to save `review.md` as a job artifact on merge requests. It does not post an MR comment.
+
+```yaml
+lenscheck:
+  image: python:3.12
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_DEPTH: "0"  # include the merge request's diff base
+  script:
+    - python -m pip install lenscheck-semantic-reviewer
+    - head_sha="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-HEAD}"  # skip GitLab's temporary merge commit
+    - lenscheck review . --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$head_sha" --out review.md
+  artifacts:
+    when: always
+    paths:
+      - review.md
+```
+
+To fail the job on critical changes, append `--fail-on crit` to the review command. The report stays available even if the gate fails.
+
 #### Review modes
 
 A mode only changes how a finding is ranked when Lenscheck could not see a login check, and how much the PR
