@@ -46,6 +46,22 @@ def test_repo_http_clients(tmp_path):
     assert any(x.startswith("requests.get -> https://x.example/y") for x in ext["mod/"]), ext["mod/"]
 
 
+def test_wrapped_http_annotations(tmp_path):
+    r = tmp_path / "svc"
+    annotations = ["Optional[requests.Session]", "typing.Optional[requests.Session]",
+                   "Union[None, requests.Session]", "typing.Union[requests.Session, None]",
+                   "requests.Session | None", "None | requests.Session", "list[requests.Session]"]
+    _write(r, "app/views.py", "import requests, typing\nfrom typing import Optional, Union\n" + "".join(
+        f"def view{i}(request, s: {ann} = None):\n    s.post('https://api.example.com/hook')\n"
+        for i, ann in enumerate(annotations)))
+    _write(r, "app/urls.py", "from django.urls import path\nfrom . import views\nurlpatterns = ["
+           + ", ".join(f"path('{i}/', views.view{i})" for i in range(len(annotations))) + "]\n")
+    ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
+    for i in range(6):
+        assert any(x.startswith("requests.post -> https://api.example.com") for x in ext[f"{i}/"])
+    assert not ext["6/"]
+
+
 def test_twilio_external_calls(tmp_path):
     r = tmp_path / "svc"
     _write(r, "app/urls.py",

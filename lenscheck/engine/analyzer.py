@@ -2632,7 +2632,18 @@ def _http_lib(index, name, file, _stack=()):
 
 def _anno_http(index, ann, file):
     """The HTTP library behind a type annotation: `session: SafeSession`, `s: requests.Session`, `-> "SafeSession"`.
-    shortcut: a wrapped annotation (`Optional[...]`, `X | None`) is not read."""
+    Optional and union members may carry the same client type."""
+    if isinstance(ann, ast.Subscript):
+        wrapper = _dotted(ann.value)
+        if wrapper in ("Optional", "typing.Optional"):
+            return _anno_http(index, ann.slice, file)
+        if wrapper in ("Union", "typing.Union") and isinstance(ann.slice, ast.Tuple):
+            for member in ann.slice.elts:
+                lib = _anno_http(index, member, file)
+                if lib:
+                    return lib
+    if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+        return _anno_http(index, ann.left, file) or _anno_http(index, ann.right, file)
     if isinstance(ann, ast.Constant) and isinstance(ann.value, str) and ann.value.isidentifier():
         return _http_lib(index, ann.value, file)
     if isinstance(ann, ast.Attribute) and isinstance(ann.value, ast.Name):
