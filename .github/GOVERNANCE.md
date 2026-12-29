@@ -10,7 +10,7 @@ merged, and release timing. There is no separate steering committee or foundatio
 - Larger changes (a new framework, a change to the fact model, a breaking change to the CLI or the dashboard API):
   discussed in an issue before a PR is written, so direction is agreed before the work is done.
 - Accuracy-affecting changes to the engine go through the no-harm process described in
-  [CONTRIBUTING.md](CONTRIBUTING.md#making-a-change): every change needs a test that fails without it.
+  [CONTRIBUTING.md](../CONTRIBUTING.md#making-a-change): every change needs a test that fails without it.
 
 ## Becoming a maintainer
 
@@ -20,5 +20,5 @@ eventually be written for. If you're in that position, open an issue and ask.
 
 ## If the maintainer goes away
 
-Lenscheck is Apache License 2.0 (see [LICENSE](LICENSE)): anyone can fork it, and a fork that picks up maintenance
+Lenscheck is Apache License 2.0 (see [LICENSE](../LICENSE)): anyone can fork it, and a fork that picks up maintenance
 needs no permission to do so.

@@ -5,7 +5,7 @@ writes, the PII inventory, shared tables, invariants, the flow catalog, the PR f
 and a weekly Slack digest. The numbers come from the same engine as `lenscheck review`, so the page
 and the PR check never disagree.
 
-![The dashboard overview: totals, critical and high trend, worst repos first](docs/images/readme/dashboard-overview.png)
+![The dashboard overview: totals, critical and high trend, worst repos first](../docs/images/readme/dashboard-overview.png)
 
 ```
  lenscheck dashboard refresh  ──writes──►  dashboard.json + snapshots/<date>.json
@@ -78,11 +78,11 @@ The sidebar is grouped by the two questions people ask: **Change: is it safe?** 
 
 With two or more repos, pick one in the top bar (or **Open →** on its card) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
 
-![Every repo worst first, each with Open → for its apps and Map → for every endpoint](docs/images/readme/dashboard-drill.png)
+![Every repo worst first, each with Open → for its apps and Map → for every endpoint](../docs/images/readme/dashboard-drill.png)
 
 | Shared tables | PII inventory |
 |---|---|
-| ![Shared tables across repos, and egress destinations](docs/images/readme/dashboard-shared.png) | ![Every endpoint that handles personal data](docs/images/readme/dashboard-pii.png) |
+| ![Shared tables across repos, and egress destinations](../docs/images/readme/dashboard-shared.png) | ![Every endpoint that handles personal data](../docs/images/readme/dashboard-pii.png) |
 
 ## Commands
 
@@ -189,14 +189,14 @@ refuses an open bind with no login, so put it behind the SSO proxy or set `LENSC
 
 Settings has these editors, all reading and writing the policy file through `GET` / `POST /api/policy`:
 
-![Settings: repositories with their runner and gate, branch rules, monitored repos and roles](docs/images/readme/dashboard-settings.png)
+![Settings: repositories with their runner and gate, branch rules, monitored repos and roles](../docs/images/readme/dashboard-settings.png)
 
 | Editor | Who can change it |
 |---|---|
 | Branch rules: runner, ordered branch rules, "Test a branch" | `lead`, `admin` |
 | Monitored repos: the optional top-level `"monitor": ["owner/name", …]` list | `admin` |
 | Roles: the groups in each role | `admin` |
-| Accepted findings: Invariants → `viol:N` → **Accept** / **Revoke** ([details](RULES.md#accepting-a-finding)) | `lead`, `security`, `admin` |
+| Accepted findings: Invariants → `viol:N` → **Accept** / **Revoke** ([details](../RULES.md#accepting-a-finding)) | `lead`, `security`, `admin` |
 
 - With a `github:` source, **Save opens a pull request** on the policy file; it applies once merged (the
   bot on its next poll, Actions on the next push). With a `file:` source it saves the file directly.
@@ -316,7 +316,7 @@ One `lenscheck dashboard worker` process does everything: it clones/updates the 
 the PRs, refreshes the dashboard on a schedule and posts the weekly digest. Run it next to
 `lenscheck dashboard serve`, behind your SSO proxy. One pod is enough:
 
-![Running the dashboard for a team: worker and serve share one data folder; the settings file and SSO decide the rest](docs/images/readme/diagram-team.png)
+![Running the dashboard for a team: worker and serve share one data folder; the settings file and SSO decide the rest](../docs/images/readme/diagram-team.png)
 
 ```
  oauth2-proxy :4180 ──► lenscheck dashboard serve (127.0.0.1) ──reads──► /data/dashboard
