@@ -12,14 +12,14 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
 <style>
   /* Lenscheck tokens: neutral surfaces a few lightness steps apart, hairline borders, one accent. Severity colours
      are the only loud ones, and every severity is shown the same way everywhere (the .sev pill). */
-  :root{--bg:#0b0c0f;--sidebar:#0e1014;--panel:#121419;--card:#171a20;--field:#14171c;--line:#23272f;--line2:#323743;
-    --fg:#e6e8eb;--mut:#9ba1aa;--faint:#6b717c;
+  :root{--bg:#090a0d;--sidebar:#0e1014;--panel:#191c23;--card:#1f232b;--field:#14171c;--line:#363c48;--line2:#474e5c;
+    --fg:#e6e8eb;--mut:#9ba1aa;--faint:#8b919c;
     --crit:#f2645d;--high:#f0994c;--med:#e3c04f;--low:#4bc27b;--link:#8ea6ff;--purple:#b394f6;
     --acc:#6f7cf2;--acc2:#8592f6;--onacc:#ffffff;
     --read:#1c5cab;--write:#6da7ec;--readtxt:#ffffff;--writetxt:#0b0b0b;
     --hover:rgba(255,255,255,.045);--active:rgba(255,255,255,.075);--shadow:0 12px 32px rgba(0,0,0,.5);color-scheme:dark}
-  :root[data-theme="light"]{--bg:#f6f7f9;--sidebar:#fbfbfc;--panel:#ffffff;--card:#f6f7f9;--field:#ffffff;--line:#e4e6ea;--line2:#cfd3da;
-    --fg:#15171c;--mut:#5d636e;--faint:#959ba5;
+  :root[data-theme="light"]{--bg:#e9ecf0;--sidebar:#f8f9fa;--panel:#ffffff;--card:#f6f7f9;--field:#ffffff;--line:#c9ced6;--line2:#b3b9c3;
+    --fg:#15171c;--mut:#5d636e;--faint:#666b74;
     --crit:#d33b34;--high:#c2660f;--med:#9c7a00;--low:#1e8a4c;--link:#3d59d6;--purple:#7c3aed;
     --acc:#4f5bd5;--acc2:#3f4bc4;--onacc:#ffffff;
     --read:#86b6ef;--write:#256abf;--readtxt:#0b0b0b;--writetxt:#ffffff;
@@ -381,6 +381,10 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   #flowList th:nth-child(4){width:96px}
   #flowList code{word-break:break-all}
   #flowQ{flex:1 1 240px;max-width:360px}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+    .st.run::before{animation:none;opacity:1}
+  }
 </style>
 </head>
 <body>
