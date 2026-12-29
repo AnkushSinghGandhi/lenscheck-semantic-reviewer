@@ -141,7 +141,7 @@
     <tr><td><b>Docker</b></td><td><code>docker pull ghcr.io/ankushsinghgandhi/lenscheck</code> or <code>docker pull ankushsinghgandhi/lenscheck</code> (Docker Hub)</td><td>The team dashboard by default, data in <code>/data</code>; refuses to serve without <code>LENSCHECK_TOKEN</code> or an SSO proxy. amd64 and arm64.</td></tr>
     <tr><td><b>From source</b></td><td><code>docker build -f Dockerfile.source -t lenscheck .</code> at a release tag</td><td>The same image, built from the repo instead of the release .deb: for platforms that build from git, or a fork.</td></tr>
   </table>
-  <p><code>lenscheck --version</code> prints the installed version. Every release file and image is signed with Sigstore and carries an SBOM and build provenance: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SECURITY.md#verifying-a-release">how to verify a release</a>. The full setup, from your laptop to a team server: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SETUP.md">SETUP.md</a>.</p>
+  <p><code>lenscheck --version</code> prints the installed version. Every release file and image is signed with Sigstore and carries an SBOM and build provenance: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SECURITY.md#verifying-a-release">how to verify a release</a>. The full setup, from your laptop to a team server: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/SETUP.md">SETUP.md</a>.</p>
 
   <h2 id="concepts">Two vantage points</h2>
   <table>
@@ -171,7 +171,7 @@
     <tr><td><code>--html FILE</code></td><td>Self-contained HTML viewer.</td></tr>
     <tr><td><code>--invariants FILE</code></td><td>Confirmed invariant corpus JSON to enforce (see <a href="#bridge">the bridge</a>).</td></tr>
     <tr><td><code>--fail-on {violation,crit}</code></td><td>Exit non-zero on 🔴 invariant violations (<code>violation</code>) or any 🔴 (<code>crit</code>).</td></tr>
-    <tr><td><code>--mode {strict,balanced,quiet}</code></td><td>How a finding whose login Lenscheck couldn't see is ranked, and how much the PR comment shows. Default <code>balanced</code>; also <code>LENSCHECK_MODE</code> or the repo's settings. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SETUP.md#review-modes">Modes</a></td></tr>
+    <tr><td><code>--mode {strict,balanced,quiet}</code></td><td>How a finding whose login Lenscheck couldn't see is ranked, and how much the PR comment shows. Default <code>balanced</code>; also <code>LENSCHECK_MODE</code> or the repo's settings. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/SETUP.md#review-modes">Modes</a></td></tr>
     <tr><td><code>--comment FILE</code></td><td>Also write the short PR-comment Markdown.</td></tr>
     <tr><td><code>--sarif FILE</code></td><td>SARIF 2.1.0 for GitHub code scanning.</td></tr>
     <tr><td><code>--crossrepo PATH…</code></td><td>Other local repos that share a database or call each other (HTTP, Celery): adds every endpoint there that reads data this change writes, up to 3 hops.</td></tr>
@@ -213,7 +213,7 @@
     <tr><td><code>--host</code> · <code>HOST</code></td><td>Bind host. Default <code>127.0.0.1</code>. Any other host needs <code>LENSCHECK_TOKEN</code> or an SSO proxy (<code>LENSCHECK_TRUST_PROXY=1</code>), or it refuses to start (<code>--insecure</code> overrides).</td></tr>
     <tr><td><code>--port</code> · <code>PORT</code></td><td>Bind port. Default <code>8765</code>.</td></tr>
     <tr><td><code>--pr / --commit / --merge / --base / --head</code></td><td>Open this change's Impact report.</td></tr>
-    <tr><td><code>--demo-dir</code></td><td>Serve pre-baked example reviews (<b>Example</b> in the Impact report). On the network with no login, only those.</td></tr>
+    <tr><td><code>--demo-dir</code></td><td>Serve example reviews from a folder: reviews of your repo saved with <code>--json</code>, listed in its <code>manifest.json</code> (<b>Example</b> in the Impact report). On the network with no login, only those.</td></tr>
     <tr><td><code>--no-open</code></td><td>Don't open a browser window.</td></tr>
     <tr><td><code>LENSCHECK_TOKEN</code> · <code>LENSCHECK_ALLOWED_REPOS</code> · <code>LENSCHECK_BASE_PATH</code></td><td>Auth token, repo allowlist, and base path when hosting the UI.</td></tr>
   </table>
@@ -262,14 +262,14 @@
   <pre><code>lenscheck provenance . --out facts.json</code></pre>
 
   <h4 class="cmd" id="r-flow">lenscheck flow</h4>
-  <p>One entrypoint end to end — a route, Celery task, management command or signal — as ordered steps, the conditions that branch it, and the tables each step reads or writes. Follows background jobs and cross-repo hops. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/FLOW.md">Guide</a>.</p>
+  <p>One entrypoint end to end — a route, Celery task, management command or signal — as ordered steps, the conditions that branch it, and the tables each step reads or writes. Follows background jobs and cross-repo hops. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/FLOW.md">Guide</a>.</p>
   <pre><code>lenscheck flow . "user login"              # by name
 lenscheck flow . --list                    # every entrypoint to pick from
 lenscheck flow . "checkout" --html flow.html
 lenscheck flow . "checkout" --explain      # optional overview written by Claude (needs the Claude Code CLI)</code></pre>
 
   <h4 class="cmd" id="r-dashboard">lenscheck dashboard</h4>
-  <p>Every repo on one page: risk trend, open writes, PII inventory, shared tables, invariants, flow catalog, PR feed, weekly Slack digest, and <b>tracked findings</b> (track one from Audit, mark it resolved, and <b>Recheck</b> verifies it is gone on the newest code). Analysis runs ahead of time into one <code>dashboard.json</code>, so the page is instant. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md">Deployment guide</a>.</p>
+  <p>Every repo on one page: risk trend, open writes, PII inventory, shared tables, invariants, flow catalog, PR feed, weekly Slack digest, and <b>tracked findings</b> (track one from Audit, mark it resolved, and <b>Recheck</b> verifies it is gone on the newest code). Analysis runs ahead of time into one <code>dashboard.json</code>, so the page is instant. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/DASHBOARD.md">Deployment guide</a>.</p>
   <pre><code>lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
 lenscheck serve                                            # your laptop → http://127.0.0.1:8765/dashboard
 lenscheck dashboard serve                                  # the team server, behind your SSO proxy
