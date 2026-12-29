@@ -1,7 +1,7 @@
 # Using Lenscheck
 
 The full guide to running Lenscheck: on your laptop, on every PR, as a CI gate, and as one dashboard for a team.
-New here? Start with the [README](README.md) and its quick start. Every command and flag is also on
+New here? Start with the [README](../README.md) and its quick start. Every command and flag is also on
 [lenscheck.dev/docs](https://lenscheck.dev/docs.html).
 
 **Contents:** [Set it up for your team](#set-it-up-for-your-team-4-steps) ·
@@ -11,7 +11,7 @@ New here? Start with the [README](README.md) and its quick start. Every command 
 
 ## Set it up for your team (4 steps)
 
-![Adopt it one step at a time: try locally, comment on every PR, lock in your rules, see every repo](docs/images/readme/diagram-ladder.png)
+![Adopt it one step at a time: try locally, comment on every PR, lock in your rules, see every repo](../docs/images/readme/diagram-ladder.png)
 
 Each step is useful on its own. A good rhythm: run step 2 for a week, read what it says, then turn on
 the gate in step 3.
@@ -31,7 +31,7 @@ The repo can be a local path or a GitHub URL (URLs are cloned into `~/.cache/len
 <details>
 <summary><b>See the whole-repo map</b> (<code>lenscheck map</code>)</summary>
 
-![lenscheck map: every endpoint grouped by app, worst first, with open/write/PII tags](docs/images/readme/repo-map.png)
+![lenscheck map: every endpoint grouped by app, worst first, with open/write/PII tags](../docs/images/readme/repo-map.png)
 
 </details>
 
@@ -47,7 +47,7 @@ git commit -m "add lenscheck review" && git push
 
 That's it. The next PR gets:
 
-- a **sticky comment** ([screenshot](docs/images/readme/pr-comment.png)): a verdict, the three things to check first, and the
+- a **sticky comment** ([screenshot](../docs/images/readme/pr-comment.png)): a verdict, the three things to check first, and the
   full analysis folded underneath. It updates in place on every push;
 - **inline comments** pinned to the exact changed lines, off by default (add `inline: 'true'` to opt in);
 - one **triage label**: `lenscheck:🔴security`, `lenscheck:🟠payment`, `lenscheck:🟡new-write` or
@@ -117,7 +117,7 @@ To fail the job on critical changes, append `--fail-on crit` to the review comma
 #### Review modes
 
 A mode only changes how a finding is ranked when Lenscheck could not see a login check, and how much the PR
-comment shows ([our rule](README.md#our-rule-never-hide-a-real-critical)):
+comment shows ([our rule](../README.md#our-rule-never-hide-a-real-critical)):
 
 | Mode | A finding whose login Lenscheck could not see (write or personal data) | The PR comment |
 |---|---|---|
@@ -193,14 +193,14 @@ A PR that breaks a rule now fails its check, and the comment opens with the rule
 ```
 
 - **A finding you've checked and accept?** Accept it with a reason and an expiry, so it stops failing
-  until that date ([how](RULES.md#accepting-a-finding)).
+  until that date ([how](../RULES.md#accepting-a-finding)).
 - **Want `main` strict and feature branches relaxed?** Use [branch rules](#branch-rules).
 - **Why did a rule break?** `lenscheck invariants . --blame <rule-id>` finds the commit.
-- Every rule and finding is explained in [RULES.md](RULES.md) — what it means, why it matters, how to fix it.
+- Every rule and finding is explained in [RULES.md](../RULES.md) — what it means, why it matters, how to fix it.
 
 ### Step 4 — One dashboard for every repo
 
-![The org dashboard: endpoints, critical and high findings with trend, open writes, PII, worst repos first](docs/images/readme/dashboard-overview.png)
+![The org dashboard: endpoints, critical and high findings with trend, open writes, PII, worst repos first](../docs/images/readme/dashboard-overview.png)
 
 **On your laptop** — point it at local clones:
 
@@ -217,7 +217,7 @@ screenshots of both: **[LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md)**.
 
 **For the team** — one small server runs two processes:
 
-![Running the dashboard for a team: a worker clones the monitored repos, polls PRs, refreshes and posts a digest; serve shows the page behind your SSO proxy](docs/images/readme/diagram-team.png)
+![Running the dashboard for a team: a worker clones the monitored repos, polls PRs, refreshes and posts a digest; serve shows the page behind your SSO proxy](../docs/images/readme/diagram-team.png)
 
 1. **Make a settings file** in a separate repo (say `acme/lenscheck-config`). This one file lists the repos
    to watch, who can see what, and how strict each branch is:
@@ -264,13 +264,13 @@ Full deployment guide — Kubernetes, cron, scheduled Actions, every env var: **
 
 | | |
 |---|---|
-| **Every repo, worst first** — open one for its apps, or its map<br>![Every repo worst first, each with Open → and Map →](docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](docs/images/readme/dashboard-shared.png) |
-| **PII inventory** — every endpoint that touches personal data, and where it goes<br>![PII inventory](docs/images/readme/dashboard-pii.png) | **Invariants** — each confirmed rule × repo, with accepted findings<br>![Invariants by repo](docs/images/readme/dashboard-inv.png) |
+| **Every repo, worst first** — open one for its apps, or its map<br>![Every repo worst first, each with Open → and Map →](../docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](../docs/images/readme/dashboard-shared.png) |
+| **PII inventory** — every endpoint that touches personal data, and where it goes<br>![PII inventory](../docs/images/readme/dashboard-pii.png) | **Invariants** — each confirmed rule × repo, with accepted findings<br>![Invariants by repo](../docs/images/readme/dashboard-inv.png) |
 
 **Settings** — how each repo is reviewed, branch rules, monitored repos, roles and accepted findings,
 all editable from the page (with a `github:` settings file, saving opens a pull request):
 
-![Settings: repositories, branch rules, monitored repos and roles](docs/images/readme/dashboard-settings.png)
+![Settings: repositories, branch rules, monitored repos and roles](../docs/images/readme/dashboard-settings.png)
 
 #### Branch rules
 
@@ -298,7 +298,7 @@ label, and sets a `lenscheck` commit status you can require in branch protection
 
 ## Reading a review
 
-![One endpoint through the lens: auth, tables, external calls, PII, blast radius and rules](docs/images/readme/diagram-lens.png)
+![One endpoint through the lens: auth, tables, external calls, PII, blast radius and rules](../docs/images/readme/diagram-lens.png)
 
 For every endpoint Lenscheck follows the same edges: **route → handler**, **auth**, **tables read and
 written** (resolved to the real SQL table), **external calls**, **background jobs**, **cache keys**,
@@ -401,7 +401,7 @@ lenscheck invariants . --blame <rule-id>      # which commit broke it
 Rules are ranked by how long they have held in git history — a rule that held for 800 commits was
 almost certainly on purpose. Example: *"Authenticated access before any DB write"* held at 100% for most
 of the project's history, then dropped to 80% — here are the 4 endpoints that broke it. Seed many repos
-from one shared [`org-baseline.sample.json`](org-baseline.sample.json); auto-confirmed rules are tagged
+from one shared [`org-baseline.sample.json`](../org-baseline.sample.json); auto-confirmed rules are tagged
 `owner: auto-bootstrap` for later human review.
 
 </details>

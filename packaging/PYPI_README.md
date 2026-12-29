@@ -7,7 +7,7 @@
 **Git tells you which lines changed. Lenscheck tells you what changed in your backend: endpoints, login checks, tables and outside calls.**
 
 Lenscheck reviews pull requests on **web backends**. Today it supports **Python** (Django, Flask, FastAPI); Java,
-TypeScript and Go are on the [roadmap](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/ROADMAP.md). It reads your code —
+TypeScript and Go are on the [roadmap](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/ROADMAP.md). It reads your code —
 it never runs it, uses no AI, and uploads nothing — and turns a big diff into the few things a reviewer
 must check: a new public endpoint, a write without login, personal data leaving the app, a safety check
 that got weaker, or a rule your team has always followed that this PR breaks.
@@ -93,7 +93,7 @@ lenscheck serve                                   # → http://127.0.0.1:8765/da
 
 ![The org dashboard](https://raw.githubusercontent.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/main/docs/images/readme/dashboard-overview.png)
 
-The same page runs on your laptop or on a team server: [local vs hosted, step by step](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LOCAL_VS_HOSTED.md).
+The same page runs on your laptop or on a team server: [local vs hosted, step by step](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/LOCAL_VS_HOSTED.md).
 
 For a team, `lenscheck dashboard worker` clones the monitored repos, runs a PR bot for repos without
 GitHub Actions, refreshes the data and posts a weekly Slack digest; `lenscheck dashboard serve` shows it
@@ -102,7 +102,7 @@ decides which repos are watched, who can see what, and how strict each branch is
 
 ![Running the dashboard for a team](https://raw.githubusercontent.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/main/docs/images/readme/diagram-team.png)
 
-Deployment guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md).
+Deployment guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/DASHBOARD.md).
 
 ## All commands
 
@@ -115,8 +115,8 @@ Deployment guide: [DASHBOARD.md](https://github.com/AnkushSinghGandhi/lenscheck-
 | `lenscheck dashboard` | `refresh` · `serve` · `worker` · `sync` · `poll` · `digest` |
 | `lenscheck policy` | `validate` / `check` the branch rules file |
 | `lenscheck map` | every endpoint in a repo, worst first |
-| `lenscheck flow` | one feature end to end ([FLOW.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/FLOW.md)) |
-| `lenscheck crossrepo` | tables shared by 2+ repos ([CROSSREPO.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CROSSREPO.md)) |
+| `lenscheck flow` | one feature end to end ([FLOW.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/FLOW.md)) |
+| `lenscheck crossrepo` | tables shared by 2+ repos ([CROSSREPO.md](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/CROSSREPO.md)) |
 | `lenscheck provenance` | table → endpoint facts as JSON |
 | `lenscheck post` | post a review to a GitHub PR |
 | `lenscheck digest` | open PRs across an org by `lenscheck:*` label |

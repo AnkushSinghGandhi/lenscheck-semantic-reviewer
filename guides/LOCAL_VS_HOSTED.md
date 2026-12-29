@@ -34,7 +34,7 @@ and **Reach into** (the other repos the team server watches).
 
 | `lenscheck serve` | `lenscheck dashboard serve` |
 |---|---|
-| ![lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar](docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the Impact report of acme/shop, with every page in the sidebar](docs/images/readme/review-ui.png) |
+| ![lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the Impact report of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
 
 ---
 
@@ -68,7 +68,7 @@ says *dirty* when it has changes git doesn't have yet. Tick **Explain with Claud
 (minutes the first time, cached after; **Refresh** asks again). **Repo map** and **Audit** read the working tree
 the same way.
 
-![lenscheck serve: a saved journey traced on the working tree, marked dirty, with Explain with Claude](docs/images/readme/local-flow.png)
+![lenscheck serve: a saved journey traced on the working tree, marked dirty, with Explain with Claude](../docs/images/readme/local-flow.png)
 
 **4. See all your repos (optional).**
 
@@ -91,7 +91,14 @@ the commit is merged.
 
 **6. Show it to someone else.** `lenscheck serve` answers on `127.0.0.1` only. To open it on a network, pass
 `--host` and set `LENSCHECK_TOKEN`, or put an SSO proxy in front (`LENSCHECK_TRUST_PROXY=1`); with neither it
-refuses to start. For a public demo, `lenscheck serve --demo-dir demo` shows only the pre-baked examples.
+refuses to start. For a public demo, save reviews of your own repo as examples and serve only those:
+
+```bash
+mkdir demos
+lenscheck review . --base main --head HEAD --json demos/my-pr.json
+echo '[{"id": "my-pr", "title": "My PR", "file": "my-pr.json"}]' > demos/manifest.json
+lenscheck serve --demo-dir demos
+```
 
 ---
 
@@ -135,14 +142,14 @@ server trims the data per role, so a viewer never even receives per-endpoint det
 **4. What the team gets.** The Overview with the risk trend of every repo (and **Refresh**), the PR feed, and the
 Impact report of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
 
-![lenscheck dashboard serve: the Overview of every repo, with Refresh](docs/images/readme/dashboard-overview.png)
+![lenscheck dashboard serve: the Overview of every repo, with Refresh](../docs/images/readme/dashboard-overview.png)
 
 **5. Settings and rules.** Settings shows how each repo is reviewed (its workflow, or the server bot), the branch
 rules, the monitored repos and the roles; with a `github:` settings file, saving opens a pull request
 (`LENSCHECK_POLICY_TOKEN`). **Confirm →** on a discovered rule opens a pull request on the repo's
 `.lenscheck/invariants.json` (`LENSCHECK_REPO_WRITE_TOKEN`, with contents and pull requests).
 
-![lenscheck dashboard serve: Settings with each repo's workflow, branch rules, monitored repos and roles](docs/images/readme/dashboard-settings.png)
+![lenscheck dashboard serve: Settings with each repo's workflow, branch rules, monitored repos and roles](../docs/images/readme/dashboard-settings.png)
 
 Kubernetes, cron, scheduled Actions and every environment variable: [DASHBOARD.md](DASHBOARD.md#running-it-for-a-team).
 
