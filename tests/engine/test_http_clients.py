@@ -62,6 +62,23 @@ def test_wrapped_http_annotations(tmp_path):
     assert not ext["6/"]
 
 
+def test_twilio_external_calls(tmp_path):
+    r = tmp_path / "svc"
+    _write(r, "app/urls.py",
+           "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('notify/', views.notify), path('local/', views.local)]\n")
+    _write(r, "app/views.py",
+           "from twilio.rest import Client\n"
+           "def notify(request):\n"
+           '    Client(SID, TOKEN).messages.create(to=request.user.phone, body="Hello")\n'
+           '    client = Client(SID, TOKEN)\n'
+           '    client.calls.create(to=request.user.phone)\n'
+           "def local(request):\n    LocalClient().messages.create()\n")
+    ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
+    assert not ext["local/"]
+    assert any(x.startswith("twilio.create") for x in ext["notify/"]), ext["notify/"]
+
+
 def test_slack_sdk_external_calls(tmp_path):
     r = tmp_path / "svc"
     _write(r, "app/urls.py",
