@@ -258,3 +258,15 @@ def test_an_expanded_hop_with_no_steps_says_so_instead_of_asking_to_pick():
     out = flow.render_ascii(f)
     assert "═══ http → B b/ (exact) ═══" in out
     assert out.count("(no reads, writes, calls or exits found there)") == 2 and "pick one" not in out
+
+
+def test_max_readers_controls_which_table_hops_are_skipped(tmp_path):
+    a, b = _push_repo(tmp_path / "svcA"), _readers_repo(tmp_path / "svcB")
+    # _readers_repo has three commands reading Item (fresh_cmd, legacy_cmd, done_cmd).
+    skipped = flow.build_flow(str(a), "/push", crossrepo_paths=[str(b)], max_readers=2)
+    assert skipped["hops"] == []
+    kept = flow.build_flow(str(a), "/push", crossrepo_paths=[str(b)], max_readers=3)
+    assert len(kept["hops"]) == 1
+    forced = flow.build_flow(str(a), "/push", crossrepo_paths=[str(b)], max_readers=2,
+                             follow=["svcB:command:fresh_cmd"])
+    assert len(forced["hops"]) == 1

@@ -1,5 +1,40 @@
 # Changelog
 
+## 5.7.0 — 2026-12-28
+
+### Added
+
+- **Lenscheck in your app menu.** The .deb and .rpm add a menu entry that opens the dashboard in its own window, using
+  the app mode of Chrome, Chromium, Edge or Brave (otherwise a browser tab). The window has its own icon in the dock
+  (checked on GNOME on Wayland). Closing it stops the server that click started; a second click while it runs opens
+  another window on it ([#93]).
+- **App controls in that window only**: About in place of the website footer, Ctrl+K to jump to a view, a repo or a
+  command, Ctrl+1…9 for the views, Ctrl+R to reload the data, and a "Lenscheck stopped" message when the server goes
+  away. A browser tab never gets them ([#93]).
+- **Your org's branch rules in the app**: put `LENSCHECK_POLICY=github:OWNER/REPO/PATH@REF` in
+  `~/.config/lenscheck/app.env` and a local review ranks and accepts findings the way the org's CI does. A private
+  rules repo uses your `gh` login. Your code stays on your machine; only the rules file is read ([#93]).
+- **The dashboard says what is missing or still building** instead of showing empty views: no data yet, a refresh
+  running or failed, a repo it couldn't read (its findings are unknown, not zero), PRs it couldn't read, and a
+  `GITHUB_TOKEN` that wasn't set. Where the server can rebuild the data, the message has a Refresh button ([#93]).
+
+### Changed
+
+- **Dashboard contrast**: cards stand off the page and the small grey labels are readable. The faintest text goes
+  from 3.8:1 to 5.4:1 in the dark theme and from 2.6:1 to 4.5:1 in the light one, both now WCAG AA; a card against
+  the page goes from 1.06:1 to 1.16:1 (dark) and from 1.07:1 to 1.19:1 (light) ([#95]).
+- The PR feed no longer says "No recent PRs found" when it couldn't read them; it says which repos it couldn't read.
+
+### Maintenance
+
+- The release's .deb and .rpm are checked for the menu entry when they are installed in CI. Their dependencies are
+  unchanged.
+- The README links the comparison blog post ([#83]).
+
+[#83]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/83
+[#93]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/93
+[#95]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/95
+
 ## 5.6.0 — 2026-12-27
 
 ### Added

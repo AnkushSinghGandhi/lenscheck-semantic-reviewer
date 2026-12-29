@@ -132,7 +132,7 @@ def entry_endpoint(repo, cand, index=None):
 
 
 def build_flow(repo, query=None, pick=None, keep_all=False, crossrepo_paths=None, follow=None,
-               cand=None, method=None, index=None, indexes=None):
+               cand=None, method=None, index=None, indexes=None, max_readers=None):
     """One entrypoint's flow. `cand` skips query resolution, `method` keeps one HTTP method of a class view,
     `index`/`indexes` share parsed repos across calls (a journey traces many entries of the same repos)."""
     if cand is None:
@@ -189,7 +189,7 @@ def build_flow(repo, query=None, pick=None, keep_all=False, crossrepo_paths=None
                        for name, path in paths.items()}
                 indexes = {} if indexes is None else indexes
                 indexes.setdefault(origin, index)
-                flow["hops"] = _build_hops(origin, flow, index, per, paths, indexes, follow or [])
+                flow["hops"] = _build_hops(origin, flow, index, per, paths, indexes, follow or [], max_readers=max_readers)
                 flow["repos"] = {name: crossrepo._repo_meta(path) for name, path in paths.items()}
             finally:
                 for cleanup in cleanups:
@@ -274,7 +274,7 @@ def load_journey(path):
     return data
 
 
-def build_journey(repo, spec, crossrepo_paths=None, follow=None, keep_all=False):
+def build_journey(repo, spec, crossrepo_paths=None, follow=None, keep_all=False, max_readers=None):
     """Trace every entry of a journey (one shared index) and join them into ONE flow whose top-level
     nodes are the journey steps (`boundary: "step"`), so story/timeline/HTML/narrative work unchanged."""
     cands = candidates(repo)
@@ -288,7 +288,7 @@ def build_journey(repo, spec, crossrepo_paths=None, follow=None, keep_all=False)
         for m, entry in enumerate(st["entries"], 1):
             cand, method = resolve_entry(cands, entry)
             f = build_flow(repo, cand=cand, method=method, keep_all=keep_all, crossrepo_paths=crossrepo_paths,
-                           follow=follow, index=index, indexes=indexes)
+                           follow=follow, index=index, indexes=indexes, max_readers=max_readers)
             base = base or f
             pre, e = f"j{k}e{m}", f["entry"]
             enode = {"id": pre, "kind": "call", "guards": [], "loc": e["loc"],
@@ -325,7 +325,7 @@ def build_journey(repo, spec, crossrepo_paths=None, follow=None, keep_all=False)
     return out
 
 
-def _build_hops(origin, flow, index, per, paths, indexes, follow):
+def _build_hops(origin, flow, index, per, paths, indexes, follow, max_readers=None):
     from lenscheck.repo import crossrepo
     from lenscheck.repo import provenance
 
@@ -461,8 +461,8 @@ def _build_hops(origin, flow, index, per, paths, indexes, follow):
                      if (e.get("route", ""), e.get("handler", ""), e.get("loc", "")) in reader_keys]
             # a core table everyone reads (users, campaigns…) is not where this flow hands off: skip it
             # unless --follow names one of its readers.
-            # shortcut: fixed threshold, make it a flag if a real hand-off table ever has this many readers
-            if len(cands) > MAX_TABLE_READERS and not any(
+            limit = MAX_TABLE_READERS if max_readers is None else max_readers
+            if len(cands) > limit and not any(
                     f"{repo_name}:{c.get('route', '')}" in follow for c in cands):
                 continue
             idx_r = idx_of(repo_name)
@@ -1179,6 +1179,8 @@ def main():
                    help="follow the flow into these other repos")
     p.add_argument("--follow", action="append", metavar="REPO:ROUTE",
                    help="force a table-hop reader (repeatable)")
+    p.add_argument("--max-readers", type=int, default=MAX_TABLE_READERS, metavar="N",
+                   help=f"skip table hops read by more than N endpoints unless --follow names one (default {MAX_TABLE_READERS})")
     p.add_argument("--html", metavar="FILE", help="write a self-contained interactive HTML page")
     p.add_argument("--screen", action="append", metavar="[STEP=]PATH",
                    help="attach a screenshot to a step (repeatable)")
@@ -1226,10 +1228,10 @@ def main():
                                        os.path.normpath(os.path.join(args.repo, p2))
                                        for p2 in (spec.get("crossrepo") or [])] or None
             flow = build_journey(args.repo, spec, crossrepo_paths=xrepo, follow=args.follow or spec.get("follow"),
-                                 keep_all=args.all)
+                                 keep_all=args.all, max_readers=args.max_readers)
         else:
             flow = build_flow(args.repo, args.query, pick=args.pick, keep_all=args.all,
-                              crossrepo_paths=args.crossrepo, follow=args.follow)
+                              crossrepo_paths=args.crossrepo, follow=args.follow, max_readers=args.max_readers)
     except Ambiguous as e:
         if e.ranked:
             for i, c in enumerate(e.ranked, 1):

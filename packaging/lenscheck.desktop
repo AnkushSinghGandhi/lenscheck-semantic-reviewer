@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lenscheck
+Comment=Semantic PR review: what a change does to each endpoint
+Exec=lenscheck-app
+Icon=lenscheck
+Terminal=false
+Categories=Development;
+Keywords=code review;pull request;endpoint;
+# the window's Wayland app_id: Chrome builds it from the app URL's host and path (lenscheck-app) and the profile,
+# and ignores --class there. On X11 the --class (Lenscheck) matches this file by its name instead.
+StartupWMClass=chrome-127.0.0.1__dashboard-Default
