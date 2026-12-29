@@ -6,7 +6,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-MD = (ROOT / "LOCAL_VS_HOSTED.md").read_text(encoding="utf-8")
+MD = (ROOT / "guides" / "LOCAL_VS_HOSTED.md").read_text(encoding="utf-8")
 HTML = (ROOT / "docs" / "tutorial.html").read_text(encoding="utf-8")
 
 

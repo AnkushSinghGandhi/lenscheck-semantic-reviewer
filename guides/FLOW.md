@@ -48,7 +48,7 @@ always visible; a call cut deep and reached again shallower is expanded there in
 ## Cross-repo hops
 
 With `--crossrepo PATH [PATH ...]` (each path may be `path@branch`) the flow follows what leaves the
-repo, and `--follow REPO:ROUTE` can force the reader a table hop expands:
+repo, `--max-readers N` sets the core-table cutoff (default 40 endpoints), and `--follow REPO:ROUTE` can force the reader a table hop expands:
 
 ```bash
 lenscheck flow ./svc /push --crossrepo ../other

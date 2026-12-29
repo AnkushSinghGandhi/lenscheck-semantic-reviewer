@@ -381,6 +381,10 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   #flowList th:nth-child(4){width:96px}
   #flowList code{word-break:break-all}
   #flowQ{flex:1 1 240px;max-width:360px}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+    .st.run::before{animation:none;opacity:1}
+  }
 </style>
 </head>
 <body>
