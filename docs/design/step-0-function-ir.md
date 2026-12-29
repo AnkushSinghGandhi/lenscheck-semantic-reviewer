@@ -1,6 +1,6 @@
 # Design: Step 0, the function-level IR
 
-> **Status: draft, not started.** Part of the [roadmap](../../ROADMAP.md). Step 0 adds no language and
+> **Status: draft, not started.** Part of the [roadmap](../../guides/ROADMAP.md). Step 0 adds no language and
 > changes no behaviour. It splits the engine where a second language could plug in, and proves the split
 > by showing that nothing measurable moved.
 
@@ -171,7 +171,7 @@ Each step lands on its own, keeps every `Endpoint` identical, and passes the ful
 5. **Make `_walk_follow` frontend-agnostic:** it receives a `Frontend` and calls only `frame()`.
 6. **Wrap discovery** as `PythonFrontend.roots()`; `analyze_repo` becomes "frontend roots → shared walk →
    score".
-7. **Document the Python-only consumers** in code (one comment each) and in [COVERAGE.md](../../COVERAGE.md).
+7. **Document the Python-only consumers** in code (one comment each) and in [COVERAGE.md](../../guides/COVERAGE.md).
 
 ## Tests
 
