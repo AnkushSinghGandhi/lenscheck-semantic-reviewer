@@ -172,11 +172,9 @@ The dashboard cannot set commands or executable paths.
 CLIs run in a temporary folder. Built-in adapters request restricted tool access. A custom wrapper runs
 with your account permissions and must enforce its own read-only behavior. The wrapper should answer
 `--version` locally, accept an optional `--model NAME`, read a UTF-8 prompt from standard input and
-write one JSON object to standard output. Return one to four notes, each citing IDs in the prompt.
-
-```json
-{"notes":[{"text":"Check how the route enforces access.","refs":["F1"]}]}
-```
+write one JSON object to standard output, such as
+`{"notes":[{"text":"Check how the route enforces access.","refs":["F1"]}]}`. Return one to four notes,
+each citing IDs in the prompt.
 
 The separate `lenscheck flow --explain` CLI command retains its own Claude settings and may include source excerpts.
 
