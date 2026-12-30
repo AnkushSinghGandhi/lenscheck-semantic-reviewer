@@ -77,3 +77,40 @@ def test_twilio_external_calls(tmp_path):
     ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
     assert not ext["local/"]
     assert any(x.startswith("twilio.create") for x in ext["notify/"]), ext["notify/"]
+
+
+def test_slack_sdk_external_calls(tmp_path):
+    r = tmp_path / "svc"
+    _write(r, "app/urls.py",
+           "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('notify/', views.notify), path('local/', views.local)]\n")
+    _write(r, "app/views.py",
+           "from slack_sdk import WebClient as Slack\n"
+           "def notify(request):\n"
+           '    Slack(token=TOKEN).chat_postMessage(channel="#orders", text=request.user.email)\n'
+           '    client = Slack(token=TOKEN)\n'
+           '    client.files_upload_v2(file="report")\n'
+           "def local(request):\n    LocalClient().messages.create()\n")
+    ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
+    assert not ext["local/"]
+    assert any(x.startswith("slack_sdk.chat_postMessage") for x in ext["notify/"]), ext["notify/"]
+    assert any(x.startswith("slack_sdk.files_upload_v2") for x in ext["notify/"]), ext["notify/"]
+
+
+def test_inline_client_calls(tmp_path):
+    r = tmp_path / "svc"
+    _write(r, "app/urls.py",
+           "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('send/', views.send), path('setup/', views.setup)]\n")
+    _write(r, "app/views.py",
+           "import boto3\n"
+           "from django.core.mail import EmailMessage\n"
+           "def send(request):\n"
+           '    EmailMessage("s", "b", to=[request.user.email]).send()\n'
+           '    boto3.client("s3").get_object(Bucket="b", Key="k")\n'
+           "def setup(request):\n"
+           "    return boto3.session.Session().get_credentials() is None\n")
+    ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
+    assert any(x.startswith("mail.send -> email") for x in ext["send/"]), ext["send/"]
+    assert any(x.startswith("boto3.get_object") for x in ext["send/"]), ext["send/"]
+    assert not any(x.startswith("boto3.get_credentials") for x in ext["setup/"]), ext["setup/"]
