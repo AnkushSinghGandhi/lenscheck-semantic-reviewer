@@ -26,7 +26,7 @@
   <a href="https://lenscheck.dev/docs.html"><b>Docs</b></a> ·
   <a href="https://lenscheck.dev/features.html">Features</a> ·
   <a href="https://lenscheck.dev/compare.html">Compare</a> ·
-  <a href="SETUP.md">Full usage guide</a> ·
+  <a href="guides/SETUP.md">Full usage guide</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -78,6 +78,19 @@ curl -LO https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releas
 docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
 ```
 
+The .deb and .rpm also add **Lenscheck** to your app menu: one click opens the dashboard in its own window (with
+Chrome, Chromium, Edge or Brave installed; otherwise in a browser tab). Closing the window stops the UI that click
+started; a second click while it runs opens another window on it.
+
+To review with your org's branch rules (the same mode and accepted findings as its CI), put one line in
+`~/.config/lenscheck/app.env`:
+
+```bash
+LENSCHECK_POLICY=github:OWNER/REPO/lenscheck-policy.json@main   # a private repo uses your `gh` login
+```
+
+Your code stays on your machine; only the rules file is read.
+
 `lenscheck serve` opens the **Impact report**:
 
 - the verdict
@@ -118,7 +131,7 @@ When you're ready, there are three more steps:
 2. **Run one dashboard** for every repo.
 3. **Set branch rules**, for example strict on `main` and relaxed on feature branches.
 
-All of it is in the **[usage guide](SETUP.md#set-it-up-for-your-team-4-steps)**.
+All of it is in the **[usage guide](guides/SETUP.md#set-it-up-for-your-team-4-steps)**.
 
 ## What it catches
 
@@ -190,7 +203,7 @@ For each endpoint it follows the same edges:
 - **personal data**
 
 A review is the difference in those facts between the base and the head of a PR
-([reading a review](SETUP.md#reading-a-review)).
+([reading a review](guides/SETUP.md#reading-a-review)).
 
 ## Our rule: never hide a real critical
 
@@ -198,28 +211,28 @@ A review is the difference in those facts between the base and the head of a PR
 reviewer a minute. A real critical shown as low can cost a breach. So:
 
 - When Lenscheck cannot see a login check, it says **"verify"**. It never says "safe" or "logged in".
-- Every engine change is measured on the open-source apps in [COVERAGE.md](COVERAGE.md#3-open-source-apps-it-is-measured-on)
+- Every engine change is measured on the open-source apps in [COVERAGE.md](guides/COVERAGE.md#3-open-source-apps-it-is-measured-on)
   before release. A change that lowers a 🔴 or 🟠 is held back until someone reads that code and agrees.
 - What it cannot see yet is listed as a known gap in the same file. Nothing is dropped silently.
 
 You choose how loud it is with a **mode**: `strict`, `balanced` (the default) or `quiet`. A confirmed 🔴 is 🔴 in
-all three ([review modes](SETUP.md#review-modes)).
+all three ([review modes](guides/SETUP.md#review-modes)).
 
 ## Documentation
 
 | I want to… | Read |
 |---|---|
 | Try it step by step | [Tutorial](https://lenscheck.dev/tutorial.html) (your laptop, then your team) |
-| Look up a command or flag | [Docs](https://lenscheck.dev/docs.html) · [Usage guide](SETUP.md#all-commands) |
-| Set it up for a team (Action, rules, gate) | [Usage guide](SETUP.md#set-it-up-for-your-team-4-steps) |
-| Run the team dashboard (Docker, Kubernetes, SSO) | [DASHBOARD.md](DASHBOARD.md) · [Local vs hosted](LOCAL_VS_HOSTED.md) |
+| Look up a command or flag | [Docs](https://lenscheck.dev/docs.html) · [Usage guide](guides/SETUP.md#all-commands) |
+| Set it up for a team (Action, rules, gate) | [Usage guide](guides/SETUP.md#set-it-up-for-your-team-4-steps) |
+| Run the team dashboard (Docker, Kubernetes, SSO) | [DASHBOARD.md](guides/DASHBOARD.md) · [Local vs hosted](guides/LOCAL_VS_HOSTED.md) |
 | Understand a finding and fix it | [RULES.md](RULES.md) (every rule, with its CWE / OWASP) |
-| Trace one feature end to end | [FLOW.md](FLOW.md) |
-| See what is shared across services | [CROSSREPO.md](CROSSREPO.md) |
-| Know what it can and can't see | [COVERAGE.md](COVERAGE.md) |
+| Trace one feature end to end | [FLOW.md](guides/FLOW.md) |
+| See what is shared across services | [CROSSREPO.md](guides/CROSSREPO.md) |
+| Know what it can and can't see | [COVERAGE.md](guides/COVERAGE.md) |
 | Compare it with CodeRabbit, Copilot, SonarQube, Semgrep | [lenscheck.dev/compare](https://lenscheck.dev/compare.html) · [CodeRabbit vs SonarQube vs Lenscheck](<https://dev.to/ankushsinghgandhi/coderabbit-vs-sonarqube-vs-lenscheck-three-different-answers-to-is-this-pr-safe-3079>) (blog) |
 | Confirm findings at runtime | [lenscheck-contract](https://lenscheck.dev/contract.html) |
-| Read everything in plain English | [The Complete Guide](blog/lenscheck-complete-guide.md) |
+| Read everything in plain English | [The Complete Guide](guides/GUIDE.md) |
 
 ## Framework support
 
@@ -240,8 +253,8 @@ example.
 
 When it names a table, it is right: a real-world spot check found 0 invented tables. It doesn't see everything yet.
 It is measured on 24 open-source Django, Flask and FastAPI apps,
-[listed with the commit measured](COVERAGE.md#3-open-source-apps-it-is-measured-on). The numbers, and exactly what
-it can and can't see, are in [COVERAGE.md](COVERAGE.md).
+[listed with the commit measured](guides/COVERAGE.md#3-open-source-apps-it-is-measured-on). The numbers, and exactly what
+it can and can't see, are in [COVERAGE.md](guides/COVERAGE.md).
 
 What it does not see, on purpose:
 
@@ -273,7 +286,7 @@ your repo ──► engine/  reads the code → one set of facts per endpoint
 | `tests/` | one folder per package, with shared fixtures |
 
 `engine/` and `rules/` never import a feature package; `tests/test_layers.py` checks this. How new languages plug
-into the same engine (a shared IR, one frontend per language) is in [ROADMAP.md](ROADMAP.md).
+into the same engine (a shared IR, one frontend per language) is in [ROADMAP.md](guides/ROADMAP.md).
 
 ## Contributing
 
@@ -307,7 +320,7 @@ pip install pytest && pytest          # no install step: the package imports str
   [Go](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31) each have an issue with their
   plan. These are good places to help.
 
-See also: [GOVERNANCE.md](GOVERNANCE.md) · [SECURITY.md](SECURITY.md) (report vulnerabilities privately) ·
+See also: [GOVERNANCE.md](.github/GOVERNANCE.md) · [SECURITY.md](SECURITY.md) (report vulnerabilities privately) ·
 [CHANGELOG.md](CHANGELOG.md).
 
 Thanks to everyone who has contributed:
@@ -323,7 +336,7 @@ Thanks to everyone who has contributed:
 3. **Then:** TypeScript (NestJS, Express) and Go (Gin, net/http).
 
 What "supported" means for a language, and how each one is measured before it is called supported:
-**[ROADMAP.md](ROADMAP.md)**.
+**[ROADMAP.md](guides/ROADMAP.md)**.
 
 ## FAQ
 
@@ -340,7 +353,7 @@ you bootstrap fail only on **new** breaks.
 
 **Already on SonarQube or code scanning?** Run Lenscheck next to them. It adds the layer they don't see: which
 endpoints share a table, auth before write, and where personal data goes
-([more](SETUP.md#already-on-sonarqube-or-code-scanning)).
+([more](guides/SETUP.md#already-on-sonarqube-or-code-scanning)).
 
 ## Support the project
 

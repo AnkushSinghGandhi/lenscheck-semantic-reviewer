@@ -186,8 +186,12 @@ lenscheck serve                 # opens http://127.0.0.1:8765/dashboard</code></
 <pre><code>lenscheck serve --invariants .lenscheck/invariants.json</code></pre></li>
     <li id="l-share"><b>Show it to someone else.</b> <code>lenscheck serve</code> answers on <code>127.0.0.1</code> only.
     To open it on a network, pass <code>--host</code> and set <code>LENSCHECK_TOKEN</code>, or put an SSO proxy in front
-    (<code>LENSCHECK_TRUST_PROXY=1</code>); with neither it refuses to start. For a public demo,
-    <code>lenscheck serve --demo-dir demo</code> shows only the pre-baked examples.</li>
+    (<code>LENSCHECK_TRUST_PROXY=1</code>); with neither it refuses to start. For a public demo, save reviews of
+    your own repo with <code>--json</code>, list them in a <code>manifest.json</code>, and serve only those:
+<pre><code>mkdir demos
+lenscheck review . --base main --head HEAD --json demos/my-pr.json
+echo '[{"id": "my-pr", "title": "My PR", "file": "my-pr.json"}]' &gt; demos/manifest.json
+lenscheck serve --demo-dir demos</code></pre></li>
   </ol>
 
   <h2 id="team">For the team: <code>lenscheck dashboard serve</code></h2>
@@ -227,7 +231,7 @@ LENSCHECK_TRUST_PROXY=1 lenscheck dashboard serve      # 127.0.0.1:8765, behind 
     <figure class="shot"><img src="images/readme/dashboard-settings.png" alt="lenscheck dashboard serve: Settings with each repo's workflow, branch rules, monitored repos and roles" width="2880" height="1880" loading="lazy"><figcaption>Settings: how each repo is reviewed, branch rules, roles</figcaption></figure></li>
   </ol>
   <p>Kubernetes, cron, scheduled Actions and every environment variable:
-  <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/DASHBOARD.md#running-it-for-a-team">the dashboard guide</a>.</p>
+  <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/DASHBOARD.md#running-it-for-a-team">the dashboard guide</a>.</p>
 
   <h2 id="moving">Moving from one to the other</h2>
   <ul>
