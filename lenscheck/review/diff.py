@@ -1300,7 +1300,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         shutil.rmtree(th, ignore_errors=True)
     findings, inv_section = [], ""
     if invariants_path:
-        findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps,
+        findings = enforce_mod.enforce(json.load(open(invariants_path,encoding="utf-8")), base_eps, head_eps,
                                        accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
     mode = resolve_mode(mode)
@@ -1471,17 +1471,17 @@ def main():
     if res.get("auto_target"):
         b, h = res["auto_target"]
         print(f"[auto-detected target: current branch vs. default — {h} vs. {b}]\n")
-    open(args.out, "w").write(report)
+    open(args.out, "w",encoding="utf-8").write(report)
     print(report)
     if args.comment:
         open(args.comment, "w", encoding="utf-8").write(res["comment"])
 
     if args.json_out:
-        json.dump(review, open(args.json_out, "w"), ensure_ascii=False, indent=2)
+        json.dump(review, open(args.json_out, "w",encoding="utf-8"), ensure_ascii=False, indent=2)
     if args.html:
         write_html(review, args.html)
     if args.sarif:
-        json.dump(build_sarif(review), open(args.sarif, "w"), ensure_ascii=False, indent=2)
+        json.dump(build_sarif(review), open(args.sarif, "w",encoding="utf-8"), ensure_ascii=False, indent=2)
     outs = ", ".join(x for x in [args.out, args.json_out, args.html, args.sarif] if x)
     print(f"\n[analyzed {res['n_base']}→{res['n_head']} endpoints; wrote {outs}]")
 

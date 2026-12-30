@@ -542,8 +542,8 @@ def main():
     shas, cands = discover(repo, args.snapshots)
     report = render(shas, cands)
     print(report)
-    open(args.report, "w").write(report)
-    json.dump(corpus(cands), open(args.out, "w"), indent=2, ensure_ascii=False)
+    open(args.report, "w",encoding="utf-8").write(report)
+    json.dump(corpus(cands), open(args.out, "w",encoding="utf-8"), indent=2, ensure_ascii=False)
     print(f"\n[sampled {len(shas)} commits; {len(cands)} candidates; "
           f"wrote {args.report} + {args.out}]")
 
