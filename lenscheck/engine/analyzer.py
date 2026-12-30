@@ -3819,7 +3819,7 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     ep.writes_cols = [{"model": m, "cols": (sorted(c) if c is not None else None), "loc": f"{f}:{ln}"}
                       for (m, f, ln), c in sorted(agg.write_cols.items())]
     # resolve each touched model to its real SQL table (declared db_table/__tablename__, else convention)
-    for model in {m for m, _k, _f, _l in agg.db if m and m != "<instance>"}:
+    for model in sorted({m for m, _k, _f, _l in agg.db if m and m != "<instance>"}):   # a set's order varies per process
         tbl, explicit = index.table_for(model)
         if not tbl and _is_external_model(index, model):
             tbl, explicit = EXTERNAL_MODELS[model], True
