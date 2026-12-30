@@ -1172,6 +1172,7 @@ function prBadge(check){
   if(check==="blocked")return el("span",{class:"st new"},"Blocked");
   if(check==="pass")return el("span",{class:"st ok"},"Passed");
   if(check==="running")return el("span",{class:"st gf run"},"Running");
+  if(check==="skipped")return el("span",{class:"st gf"},"Not run");
   return el("span",{class:"rmeta"},"—");
 }
 function prSevCell(sev){return sev?sevBadge(sev):el("span",{class:"rmeta"},"—")}
