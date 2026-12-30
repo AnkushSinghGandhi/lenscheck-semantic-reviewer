@@ -21,6 +21,8 @@ from collections import namedtuple
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+from lenscheck.engine.source_roots import setuptools_source_dirs
+
 # ---- config --------------------------------------------------------------------------
 
 SKIP_DIRS = {".git", "venv", ".venv", "node_modules", "__pycache__", "migrations",
@@ -192,6 +194,7 @@ class RepoIndex:
 
     def __init__(self, root: str, config=None):
         self.root = root
+        self._real_root = os.path.realpath(root)
         self.source_roots = self._discover_source_roots()
         # a PR review passes the base's config, so a PR cannot change the rules it is checked by
         self.config = load_config(root) if config is None else config
@@ -231,47 +234,38 @@ class RepoIndex:
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
         self._build()
 
+    def _inside_repo(self, path: str) -> bool:
+        try:
+            return os.path.commonpath([self._real_root, os.path.realpath(path)]) == self._real_root
+        except (OSError, ValueError):
+            return False
+
     def _discover_source_roots(self) -> list[str]:
         """Return ordered directories inside `self.root` to resolve absolute imports against:
         the repo root itself, `src/` if present, and any setuptools `where` / `package-dir`
         directories declared in `pyproject.toml` that stay inside the repo."""
-        real_root = os.path.realpath(self.root)
         roots = [self.root]
-        seen = {real_root}
+        seen = {self._real_root}
 
         def _add(rel: str) -> None:
             if not isinstance(rel, str) or not rel.strip():
                 return
             cand = os.path.normpath(os.path.join(self.root, rel))
-            real_cand = os.path.realpath(cand)
-            try:
-                if os.path.commonpath([real_root, real_cand]) != real_root:
-                    return
-            except ValueError:
+            if not self._inside_repo(cand):
                 return
+            real_cand = os.path.realpath(cand)
             if real_cand not in seen and os.path.isdir(cand):
                 seen.add(real_cand)
                 roots.append(cand)
 
         _add("src")
         pyproject = os.path.join(self.root, "pyproject.toml")
-        if os.path.isfile(pyproject):
+        if os.path.isfile(pyproject) and self._inside_repo(pyproject):
             try:
-                import tomllib
-                with open(pyproject, "rb") as fh:
-                    data = tomllib.load(fh)
-                st = (data.get("tool") or {}).get("setuptools") or {}
-                where = ((st.get("packages") or {}).get("find") or {}).get("where")
-                if isinstance(where, str):
-                    _add(where)
-                elif isinstance(where, list):
-                    for item in where:
-                        _add(item)
-                pkg_dir = st.get("package-dir")
-                if isinstance(pkg_dir, dict):
-                    for item in pkg_dir.values():
-                        _add(item)
-            except Exception:
+                with open(pyproject, encoding="utf-8") as fh:
+                    for directory in setuptools_source_dirs(fh.read()):
+                        _add(directory)
+            except (OSError, UnicodeError):
                 pass
         return roots
 
@@ -281,7 +275,7 @@ class RepoIndex:
         parts = module.split(".")
         for src_root in self.source_roots:
             f = os.path.join(src_root, *parts, name + ".py")
-            if os.path.isfile(f):
+            if os.path.isfile(f) and self._inside_repo(f):
                 return f
         return None
 
