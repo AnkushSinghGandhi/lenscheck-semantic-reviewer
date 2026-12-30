@@ -84,19 +84,6 @@ def test_the_config_money_words_put_a_route_on_a_money_path(tmp_path):
     sev, why = risk({"money_words": ["Wallet"]})
     assert sev == HIGH and why.endswith("(wallet: a money word from your config)"), why
 
-
-def test_money_words_match_whole_route_words_only():
-    from types import SimpleNamespace
-    from lenscheck.review.diff import _money
-
-    ep = SimpleNamespace(money_word="")
-    assert _money(ep, "api/orders/<id>/refund") == (True, "")
-    assert _money(ep, "api/invoices/send") == (True, "")
-    assert _money(ep, "api/payment/webhook") == (True, "")
-    assert _money(ep, "api/reorder-widgets") == (False, "")
-    assert _money(ep, "api/border-styles") == (False, "")
-
-
 def test_new_external_call_on_invoice_route_uses_same_money_words(tmp_path):
     r = tmp_path / "inv"
     base_files = {

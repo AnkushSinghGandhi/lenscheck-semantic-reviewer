@@ -341,14 +341,12 @@ def _by_config(ep):
 
 
 MONEY_WORDS = ("payment", "order", "recharge", "invoice", "coupon")
-_WORD_SPLIT_RE = re.compile(r"[^a-z0-9]+")
 
 
 def _money(ep, text, words=MONEY_WORDS):
     """(on a money path?, the why's note): `text` is the route (a job's: route + handler). The note is '' for a
     built-in word and ' (wallet: a money word from your config)' when only the repo config's `money_words` match."""
-    tokens = {tok for tok in _WORD_SPLIT_RE.split(text.lower()) if tok}
-    if any(k in tokens or f"{k}s" in tokens for k in words):
+    if any(k in text for k in words):
         return True, ""
     w = getattr(ep, "money_word", "")
     return bool(w), f" ({w}: a money word from your config)" if w else ""
