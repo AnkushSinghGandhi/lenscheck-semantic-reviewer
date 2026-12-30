@@ -97,7 +97,34 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   /* the app window: no website footer (About holds it), chrome you click rather than select */
   html:not([data-shell="app"]) .app-only,[data-shell="app"] .credit{display:none}
   [data-shell="app"] nav.top,[data-shell="app"] .side,[data-shell="app"] .btn{-webkit-user-select:none;user-select:none}
-  #aboutBtn{margin-top:auto}
+  /* The launcher owns its viewport. Keep the content pane's scrollbar at the window edge on wide screens. */
+  html[data-shell="app"],[data-shell="app"] body{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+  [data-shell="app"] .shell{height:calc(100% - var(--top));min-height:0;grid-template-rows:minmax(0,1fr)}
+  [data-shell="app"] main{overflow:auto;overscroll-behavior:contain;min-height:0;max-width:none;scroll-padding-top:16px}
+  [data-shell="app"] main>*{max-width:1420px;margin-inline:auto}
+  [data-shell="app"] .side{overscroll-behavior:contain}
+  [data-shell="app"] .brand small{display:none}
+  [data-shell="app"] .domain{margin-left:0;padding-left:16px;border-left:1px solid var(--line);font-weight:500}
+  [data-shell="app"] kbd{font-family:inherit;font-size:12px;font-weight:500;white-space:nowrap;
+    padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--field);color:var(--mut)}
+  [data-shell="app"] #commands{min-width:0;justify-content:flex-start;color:var(--mut);height:32px;width:min(30vw,360px);gap:9px}
+  #commands kbd{margin-left:auto}
+  #appActions{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+  #appActions .nav-item{font-size:12.5px}
+  #shortcuts{width:min(460px,calc(100vw - 32px))}
+  #keyList{margin:12px 0 0}
+  #keyList div{display:flex;align-items:center;justify-content:space-between;min-height:34px;gap:10px}
+  #keyList dd{margin:0}
+  #keyList .first-view{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  #linkError input{display:block;width:100%;background:var(--field);padding:10px;overflow-wrap:anywhere}
+  @media(min-width:861px){
+    [data-shell="app"] .side{position:static;height:100%}
+    [data-shell="app"] nav.top{gap:14px}
+  }
+  @media(max-width:1070px){
+    [data-shell="app"] #commands{width:36px;min-width:36px;padding:0;justify-content:center}
+    #commands kbd,#commands span{display:none}
+  }
   #aboutH{display:flex;align-items:center;gap:7px}
   #aboutH .ico{width:24px;height:24px}
   dialog.lc{background:var(--panel);color:var(--fg);border:1px solid var(--line2);border-radius:10px;padding:0;
@@ -591,6 +618,13 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <path d="M21 14A9.5 9.5 0 0 1 10 3a9.2 9.2 0 1 0 11 11z" fill="currentColor" fill-opacity=".14"/>
     <path d="M17.5 3v5m-2.5-2.5h5"/>
   </symbol>
+  <symbol id="ic-keys" viewBox="0 0 24 24">
+    <rect x="2" y="5" width="20" height="14" rx="3"/>
+    <path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/>
+  </symbol>
+  <symbol id="ic-search" viewBox="0 0 24 24">
+    <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+  </symbol>
 </defs></svg>
 
 <nav class="top" aria-label="Dashboard controls">
@@ -602,11 +636,14 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   <span id="crumb" hidden></span>
   <select id="scopeSel" class="inp" aria-label="Repository" hidden></select>
   <span class="spacer"></span>
+  <button id="commands" type="button" class="app-only btn" aria-label="Open command palette" aria-haspopup="dialog" title="Open command palette (Ctrl+K)">
+    <svg class="ico" aria-hidden="true"><use href="#ic-search"/></svg><span>Go to a view or command</span><kbd>Ctrl K</kbd>
+  </button>
   <span class="who" id="userChip"></span>
   <button class="iconbtn" id="themeBtn" type="button" aria-label="Toggle theme"><svg class="ico" aria-hidden="true"><use href="#ic-sun"/></svg></button>
 </nav>
 
-<!-- the app window only: About (the website footer), the Ctrl+K palette, and the server-stopped state -->
+<!-- App window dialogs -->
 <dialog class="lc" id="about" aria-labelledby="aboutH">
   <form method="dialog" class="dlg">
     <h2 id="aboutH"><svg class="ico" aria-hidden="true"><use href="#ic-lens"/></svg>Lenscheck</h2>
@@ -615,6 +652,20 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
       <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" target="_blank" rel="noopener">GitHub</a> ·
       <a href="https://github.com/sponsors/AnkushSinghGandhi" target="_blank" rel="noopener">♥ Sponsor</a></p>
     <p class="note">by <a href="https://warriorwhocodes.com" target="_blank" rel="noopener">Ankush Singh Gandhi</a></p>
+    <div class="acts"><button class="btn">Close</button></div>
+  </form>
+</dialog>
+<dialog class="lc" id="shortcuts" aria-labelledby="shortcutsTitle">
+  <form method="dialog" class="dlg">
+    <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
+    <dl id="keyList"></dl>
+    <div class="acts"><button class="btn">Close</button></div>
+  </form>
+</dialog>
+<dialog class="lc" id="linkError" aria-labelledby="linkErrorTitle">
+  <form method="dialog" class="dlg">
+    <h2 id="linkErrorTitle">Link could not open</h2>
+    <p></p><input class="inp" readonly aria-label="Link address">
     <div class="acts"><button class="btn">Close</button></div>
   </form>
 </dialog>
@@ -651,6 +702,9 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><svg class="ico" aria-hidden="true"><use href="#ic-alerts"/></svg><span class="lbl">Digest &amp; alerts</span></button>
     <button class="nav-item" data-s="settings"><svg class="ico" aria-hidden="true"><use href="#ic-settings"/></svg><span class="lbl">Settings</span></button>
+    <div id="appActions" class="app-only">
+      <button class="nav-item" id="keysBtn" type="button" title="Keyboard shortcuts (?)"><svg class="ico" aria-hidden="true"><use href="#ic-keys"/></svg><span class="lbl">Keyboard shortcuts</span></button>
+    </div>
     <button class="nav-item app-only" id="aboutBtn" type="button"><svg class="ico" aria-hidden="true"><use href="#ic-info"/></svg><span class="lbl">About</span></button>
     <div class="credit">
       <a class="site" href="https://lenscheck.dev" target="_blank" rel="noopener">lenscheck.dev</a>
@@ -1004,6 +1058,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
 "use strict";
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
 const APP=document.documentElement.getAttribute("data-shell")==="app";   // the app window, set in <head>
+
+const scrollTopOfView=()=>(APP?$("#main"):window).scrollTo(0,0);
 
 /* DOM helpers: data strings always go in via textContent, never markup */
 function el(tag,attrs,...kids){
@@ -1423,7 +1479,7 @@ function renderScoreboard(){
   const entities=ENT.filter(e=>String(e.id).toLowerCase().includes(q)).sort((a,b)=>b.crit-a.crit||b.high-a.high);
   entities.forEach(e=>{
     const name=repoMode?el("button",{class:"scope-link",type:"button","aria-label":"Focus on "+e.id,
-      onclick:()=>{setScope(e.id);$("#scopeSel").focus();window.scrollTo(0,0)}},e.id):el("span",{class:"rname"},e.id);
+      onclick:()=>{setScope(e.id);$("#scopeSel").focus();scrollTopOfView()}},e.id):el("span",{class:"rname"},e.id);
     const tds=[el("td",null,el("div",{class:"entity"},icon("repos"),name,mapBtn(e)))];
     [e.crit,e.high,e.med,e.endpoints,e.open,e.pii].forEach((v,i)=>{
       const value=i<2?el("span",{class:"score "+(v?(i===0?"crit":"high"):"")},v):String(v);
@@ -2950,6 +3006,7 @@ function invRule(id){   // a rule id → the statement the Invariants table is k
   return id;
 }
 function go(s,p){p=p||{};ROUTED=location.hash;
+  if(APP&&s!==state.section)scrollTopOfView();
   if(!SECTIONS.includes(s))s="overview";state.section=s;
   if($("#sections").classList.contains("open")){
     toggleSections(false);
@@ -2973,33 +3030,48 @@ function go(s,p){p=p||{};ROUTED=location.hash;
   if(tracing)mountView("flow",$("#flowRoot"),p);else unmountView("flow");
   if(s==="flow"&&p.q&&!tracing&&!TOOLS){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
 }
-$$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);window.scrollTo(0,0)}));
+$$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);scrollTopOfView()}));
 window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
-/* ---------------- the app window: Ctrl+K palette, Ctrl+1…9 views, Ctrl+R data, server-stopped ----------------
-   Only with data-shell="app": in a browser tab these keys stay the browser's. */
+/* The palette, shortcut list and key handler all use the same commands and visible view order. */
 let PAL=[],PALI=0;
 function palCommands(){
   const cmds=$$(".nav-item[data-s]").filter(b=>!b.hidden)
-    .map((b,i)=>({label:b.querySelector(".lbl").textContent,symbol:b.querySelector(".ico"),hint:i<9?"Ctrl+"+(i+1):"view",run:()=>b.click()}));
+    .map((b,i)=>({label:b.querySelector(".lbl").textContent,symbol:b.querySelector(".ico"),view:true,
+      key:i<9?"Ctrl+"+(i+1):null,hint:"view",run:()=>b.click()}));
   if(RAW&&RAW.unit==="repo"){
     const repoIcon=icon("repos");
     cmds.push({label:"All repos",symbol:repoIcon,hint:"scope",run:()=>setScope("all")});
     (RAW.repos||[]).filter(r=>r&&!r.error).forEach(r=>cmds.push({label:r.name,symbol:repoIcon,hint:"scope",run:()=>setScope(r.name)}));
   }
-  cmds.push({label:"Reload data",symbol:icon("refresh"),hint:"Ctrl+R",run:load});
+  cmds.push({label:"Open command palette",symbol:icon("search"),key:"Ctrl+K",run:palOpen},
+            {label:"Reload data",symbol:icon("refresh"),key:"Ctrl+R",run:load},
+            {label:"Keyboard shortcuts",symbol:icon("keys"),key:"?",run:showKeys});
   if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});
   cmds.push({label:"Toggle theme",symbol:$("#themeBtn .ico"),hint:"",run:()=>$("#themeBtn").click()},
             {label:"About Lenscheck",symbol:icon("info"),hint:"",run:()=>$("#about").showModal()});
   return cmds;
 }
+function showKeys(){
+  const list=$("#keyList"),cmds=palCommands().filter(c=>c.key);
+  list.textContent="";
+  function row(label,key,first=false){
+    list.append(el("div",{class:first?"first-view":""},el("dt",null,label),el("dd",null,el("kbd",null,key))));
+  }
+  cmds.filter(c=>!c.view).forEach(c=>row(c.label,c.key));
+  row("Move through commands","↑  ↓");
+  row("Run selected command","Enter");
+  row("Close dialog","Esc");
+  cmds.filter(c=>c.view).forEach((c,i)=>row(c.label,c.key,i===0));
+  $("#shortcuts").showModal();
+}
 function palRender(){
   const q=$("#palQ").value.trim().toLowerCase(),ul=$("#palList");
-  PAL=palCommands().filter(c=>!q||c.label.toLowerCase().includes(q));
+  PAL=palCommands().filter(c=>c.run!==palOpen&&(!q||c.label.toLowerCase().includes(q)));
   PALI=Math.min(PALI,Math.max(PAL.length-1,0));
   ul.textContent="";
   PAL.forEach((c,i)=>ul.append(el("li",{role:"option",id:"pal-"+i,"aria-selected":String(i===PALI),onclick:()=>palRun(i)},
-    el("span",{class:"cmd"},c.symbol.cloneNode(true),c.label),el("span",{class:"note"},c.hint))));
+    el("span",{class:"cmd"},c.symbol.cloneNode(true),c.label),el("span",{class:"note"},c.key||c.hint))));
   if(!PAL.length)ul.append(el("li",{class:"note"},"Nothing matches."));
   $("#palQ").setAttribute("aria-activedescendant",PAL.length?"pal-"+PALI:"");
   const on=$("#pal-"+PALI);if(on)on.scrollIntoView({block:"nearest"});
@@ -3013,13 +3085,37 @@ $("#palQ").addEventListener("keydown",e=>{
   else if(e.key==="Enter"){e.preventDefault();palRun(PALI)}
 });
 $("#aboutBtn").addEventListener("click",()=>$("#about").showModal());
+async function openInBrowser(e){
+  const a=e.target.closest("a[href]");
+  if(e.defaultPrevented||!a||e.button>1||a.hasAttribute("download"))return;
+  const url=new URL(a.href,location.href);
+  if(url.origin===location.origin||!["http:","https:"].includes(url.protocol))return;
+  e.preventDefault();
+  try{
+    await LCJobs.request("api/open",{method:"POST",headers:{"X-Lenscheck":"1","Content-Type":"application/json"},
+      body:JSON.stringify({url:url.href})});
+  }catch(err){
+    const dialog=$("#linkError"),field=$("input",dialog);
+    $("p",dialog).textContent=err.message+" You can copy the address below.";
+    field.value=url.href;
+    if(!dialog.open)dialog.showModal();
+    field.select();
+  }
+}
 if(APP){
+  $("#main").addEventListener("scroll",()=>tip.hide(),{passive:true});
+  $("#commands").addEventListener("click",palOpen);
+  $("#keysBtn").addEventListener("click",showKeys);
+  document.addEventListener("click",openInBrowser);
+  document.addEventListener("auxclick",openInBrowser);
   document.addEventListener("keydown",e=>{
-    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey)return;
-    const k=e.key.toLowerCase();
-    if(k==="k"){e.preventDefault();palOpen()}
-    else if(k==="r"){e.preventDefault();load()}          // the data, not the page: no white flash, the view stays
-    else if(/^[1-9]$/.test(k)){const b=$$(".nav-item[data-s]").filter(x=>!x.hidden)[+k-1];if(b){e.preventDefault();b.click()}}
+    if(e.defaultPrevented||e.isComposing||e.altKey||$("dialog[open]"))return;
+    const mod=e.ctrlKey||e.metaKey;
+    if(!mod&&(e.key!=="?"||e.target.isContentEditable||e.target.closest?.("input,textarea,select")))return;
+    if(mod&&e.shiftKey)return;
+    const key=mod?"Ctrl+"+e.key.toUpperCase():e.key;
+    const cmd=palCommands().find(c=>c.key===key);
+    if(cmd){e.preventDefault();if(!e.repeat)cmd.run()}
   });
   // a local app has nothing to show without its server: say so once, and come back by itself
   let down=false;

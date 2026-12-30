@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode, urlparse, parse_qs
@@ -62,6 +63,18 @@ OLD_PAGES = {"/": ("impact", _REVIEW_KEYS), "/app": ("impact", _REVIEW_KEYS),
 VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit", "tracked")}
 RECENT = []      # local mode: repos this server analyzed lately, newest first (the dashboard's repo picker)
 TRACKED_LOCK = threading.Lock()     # one writer at a time for tracked.json
+
+
+def _external_url(url):
+    """Allow only absolute HTTPS links, never credentials, local files or desktop protocol handlers."""
+    if (not isinstance(url, str) or not url.lower().startswith("https://") or "\\" in url
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+        return False
+    try:
+        parsed = urlparse(url)
+        return bool(parsed.hostname and parsed.username is None and parsed.port != 0)
+    except ValueError:   # invalid IPv6 address or port
+        return False
 
 
 def _snippet_from(text, rel, line, ctx):
@@ -265,6 +278,31 @@ def make_handler(cfg):
 
         def _canon(self):
             return jobs_mod.canon if self._local() else None
+
+        def _open_link(self, raw):
+            if not self._local() or not cfg.get("local_owner") or not cfg.get("jobs"):
+                return self._json(404, {"error": "Browser handoff requires the local app."})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
+            local_hosts = {f"{h}:{self.server.server_port}" for h in ("127.0.0.1", "localhost", "[::1]")}
+            if host not in local_hosts or (origin is not None and origin != "http://" + host):
+                return self._json(403, {"error": "Open links from the local app."})
+            if self.headers.get_content_type() != "application/json":
+                return self._json(415, {"error": "send application/json"})
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                data = None
+            url = data.get("url") if isinstance(data, dict) else None
+            if not _external_url(url):
+                return self._json(400, {"error": "Only HTTPS links can open in the browser."})
+            try:
+                if webbrowser.open(url, new=2):
+                    return self._json(200, {"opened": True})
+            except (OSError, webbrowser.Error):
+                pass
+            return self._json(503, {"error": "Could not open your default browser."})
 
         def _job_get(self, path, g):
             """The analysis routes (both modes). A page gets the last saved result at once; a background job
@@ -956,10 +994,14 @@ def make_handler(cfg):
                 if not self._authorized(g):
                     return self._json(401, {"error": "unauthorized — append ?token=…"})
                 length = int(self.headers.get("Content-Length") or 0)
+                if path == "/api/open" and not 0 <= length <= 16384:
+                    return self._json(413, {"error": "Invalid link size."})
                 raw = self.rfile.read(length) if length else b""
 
                 if cfg.get("demo_only"):                # a public demo server: nothing here takes a write
                     return self._json(403, {"error": "this server only shows demos"})
+                if path == "/api/open":
+                    return self._open_link(raw)
                 if path == "/api/invariants/confirm" and cfg.get("jobs"):
                     return self._confirm(raw)
                 if path == "/api/repo-config" and cfg.get("jobs"):
@@ -1259,7 +1301,6 @@ def main(argv=None, app="full"):
             print("  note: trusting X-Forwarded-Groups — bind HOST=127.0.0.1 behind the proxy, or anyone can forge it.")
     if app != "dashboard" and not args.no_open and not os.environ.get("PORT"):   # local run, not a hosted deploy
         try:
-            import webbrowser
             webbrowser.open(url)
         except Exception:
             pass

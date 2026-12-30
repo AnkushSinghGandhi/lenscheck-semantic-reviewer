@@ -97,6 +97,37 @@ def _local(tmp_path, stop, repo, **extra):
     return httpd, jobs
 
 
+def test_desktop_browser_handoff_only_accepts_https_and_local_app_requests(tmp_path, stop, monkeypatch):
+    opened = []
+    monkeypatch.setattr(serve.webbrowser, "open", lambda url, new: opened.append(url) or True)
+    httpd, _ = _local(tmp_path, stop, "", local_owner=True, token="local-secret", base_path="/ui")
+    api = "/ui/api/open?token=local-secret"
+    link = {"url": "https://github.com/example/shop/pull/7?tab=files#top"}
+    assert _post(httpd, "/ui/api/open", link)[0] == 401
+    assert _post(httpd, api, link, {"X-Lenscheck": ""})[0] == 403
+    assert _post(httpd, api, link, {"Origin": "https://example.com"})[0] == 403
+    assert _post(httpd, api, link, {"Host": "example.com"})[0] == 403
+    assert _post(httpd, api, link, ctype="text/plain")[0] == 415
+    assert _post(httpd, api, {"url": "https://example.com/" + "a" * 16384})[0] == 413
+    for bad in [None, [], 42, "http://example.com", "file:///tmp/file", "javascript:void(0)", "https://",
+                "https:///bad", "https://[bad", "https://example.com:bogus", "https://name@example.com",
+                "https://a\\b", "https://example.com/\nnext"]:
+        assert _post(httpd, api, {"url": bad})[0] == 400, bad
+    assert not opened
+    assert _post(httpd, api, link) == (200, {"opened": True})
+    assert opened == [link["url"]]
+    monkeypatch.setattr(serve.webbrowser, "open", lambda *a, **k: False)
+    assert _post(httpd, api, link)[0] == 503
+
+
+@pytest.mark.parametrize("options", [{"local_owner": False}, {"app": "dashboard", "local_owner": True},
+                                     {"demo_only": True, "local_owner": True}])
+def test_non_desktop_servers_cannot_launch_a_browser(tmp_path, stop, monkeypatch, options):
+    monkeypatch.setattr(serve.webbrowser, "open", lambda *a, **k: pytest.fail("unexpected browser launch"))
+    httpd, _ = _local(tmp_path, stop, "", **options)
+    assert _post(httpd, "/api/open", {"url": "https://example.com"})[0] in (403, 404)
+
+
 def test_the_dashboard_asks_the_job_api_about_this_machines_repo(repo, tmp_path, stop):
     httpd, jobs = _local(tmp_path, stop, repo)
     cfg = json.loads(_get(httpd, "/api/config")[1])
