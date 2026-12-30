@@ -96,6 +96,8 @@ def target(spec):
         parts = [str(spec.get(k) or "") for k in ("base", "head", "merge", "commit")]
         if spec.get("pr"):
             parts.append(f"pr{spec['pr']}")
+        if spec.get("worktree"):
+            parts.append("worktree")
         return kind, spec["repo"], _hash(*parts, *sorted(spec.get("others") or []))
     if kind == "sync":
         return kind, spec["repo"], "clone"
@@ -267,7 +269,10 @@ def local_sha(ctx, spec):
         shas = _review_shas(path, spec, local)
         if shas is None:
             return None
-        return _plus_others(ctx, spec, "..".join(s[:12] for s in shas.values()))
+        sha = "..".join(s[:12] for s in shas.values())
+        if spec.get("worktree"):
+            sha += ".." + worktree_sha(path)
+        return _plus_others(ctx, spec, sha)
     branch = spec.get("branch") or default_branch(path, local)
     sha = rev(path, branch, local)
     if not sha:
@@ -420,6 +425,8 @@ def _run_review(ctx, spec, path):
     """The Impact report: the review plus team rules (the repo's own file at head), accepted findings and the
     reach into the other repos, all from one job so every section is about the same commits."""
     local = bool(ctx.get("local"))
+    if spec.get("worktree") and (not local or gitutil.is_url(spec["repo"])):
+        raise RuntimeError("The working tree needs a local checkout.")
     for item in spec.get("others") or []:
         _prepare(ctx, _repo_branch(item)[0])
     work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"]),
@@ -432,6 +439,8 @@ def _run_review(ctx, spec, path):
         work["pr"] = {"number": spec["pr"], "base_from": base_from}
     else:
         work["refs"] = _review_shas(path, spec, local)
+        if spec.get("worktree"):
+            work["worktree"] = worktree_sha(path)
     work["others"] = []
     for item in spec.get("others") or []:
         slug, branch = _repo_branch(item)
@@ -777,7 +786,13 @@ def job_specs(kind, params, slug_ok, canon=None):
             if not re.fullmatch(r"[1-9][0-9]{0,8}", str(pr)):
                 raise ValueError("invalid pr")
             spec["pr"] = int(pr)
-        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
+        if params.get("worktree") in (True, "1", "true"):
+            if spec.get("head") or spec.get("merge") or spec.get("commit") or spec.get("pr"):
+                raise ValueError("A working-tree review compares one base with the files on disk.")
+            spec["base"] = spec["base"] or "HEAD"
+            spec["worktree"] = True
+        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])
+                or spec.get("worktree")):
             raise ValueError("review needs a PR number, base and head, a merge, or a commit")
         others = others_of(spec["repo"])
         if others:

@@ -121,6 +121,14 @@ Select a count to open the matching **Findings**. Stale and failed scans keep th
 **Tracked by me** lets you recheck a fix. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
 
+### Review your uncommitted changes
+
+In **Review changes**, choose **Working tree**. It compares `HEAD` (or a branch or commit you pick) with your
+staged, unstaged and untracked files, read from a copy, so Git (branch, index, stash) is never changed. An edit
+after the report marks it out of date (press Refresh). Untracked files the analyzer does not read are listed as
+**Not analyzed** and ignored files are not read. An edit that changes no endpoint's behaviour shows under
+**Files changed** but not as a changed endpoint.
+
 ### Save and watch an API
 
 In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from the

@@ -15,7 +15,7 @@
   const L = window.LC, el = L.el;
   const ORDER = { "🔴": 0, "🟠": 1, "🟡": 2, "🟢": 3 };
   const KEY = { "🔴": "crit", "🟠": "high", "🟡": "med", "🟢": "low" };
-  const MODES = [["pr", "PR"], ["branches", "Branches"], ["merge", "Merge"], ["commit", "Commit"]];
+  const MODES = [["pr", "PR"], ["branches", "Branches"], ["working", "Working tree"], ["merge", "Merge"], ["commit", "Commit"]];
   const KINDS = [["NEW", "New"], ["CHANGED", "Changed"], ["REMOVED", "Removed"], ["REFACTOR", "Refactor"]];
   const G_CH = { NEW: "ch-new", CHANGED: "ch-changed", REMOVED: "ch-removed", REFACTOR: "ch-refactor" };
   const TABS = [["graph", "Flow graph", "tabs-graph"], ["diff", "Diff", "tabs-diff"], ["where", "Where to look", "tabs-where"]];
@@ -39,11 +39,11 @@
   const kindKey = k => String(k || "").split(" ")[0];
   const code = t => el("code", null, t || "");
 
-  function modeOf(p) { return p.demo ? "demo" : p.pr ? "pr" : p.merge ? "merge" : p.commit ? "commit" : "branches"; }
+  function modeOf(p) { return p.demo ? "demo" : p.pr ? "pr" : p.merge ? "merge" : p.commit ? "commit" : p.working ? "working" : "branches"; }
   function complete(p) {
     const m = modeOf(p);
     if (m === "demo") return true;
-    return !!p.repo && (m === "pr" ? !!p.pr : m === "merge" ? !!p.merge : m === "commit" ? !!p.commit : !!(p.base && p.head));
+    return !!p.repo && (m === "pr" ? !!p.pr : m === "merge" ? !!p.merge : m === "commit" ? !!p.commit : m === "working" ? true : !!(p.base && p.head));
   }
   function others() {         // the repos whose reach is checked: chosen, else the other cloned repos
     if (S.p.demo || S.p.others === "none" || (L.mode === "local" && !S.p.others)) return [];   // local: only the repos you pick
@@ -55,6 +55,7 @@
     if (m === "pr") o.pr = p.pr;
     else if (m === "merge") o.merge = p.merge;
     else if (m === "commit") o.commit = p.commit;
+    else if (m === "working") { o.base = p.base || "HEAD"; o.worktree = "1"; }
     else { o.base = p.base; o.head = p.head; }
     return o;
   }
@@ -68,7 +69,8 @@
   /* ---- the picker ---- */
   function modes() {
     const demos = (S.demos || []).length ? [["demo", "Example"]] : [];
-    const modes = L.desktop && !L.desktop.isRemote(S.p.repo) ? MODES.filter(([key]) => key !== "pr") : MODES;
+    const modes = L.desktop && !L.desktop.isRemote(S.p.repo) ? MODES.filter(([key]) => key !== "pr")
+      : MODES.filter(([key]) => key !== "working");
     return L.demoOnly ? demos : demos.concat(modes);
   }
   function drawPicker() {
@@ -117,6 +119,13 @@
     } else if (m === "merge") {
       const ms = (S.merges || []).map(x => [x.sha, (x.kind === "pr" ? "#" + x.number + " " : "") + (x.title || x.sha).slice(0, 80)]);
       box.append(pick(S.merges ? "Merge" : "Loading merges", p.merge || "", ms, v => { S.draft = { merge: v }; }));
+    } else if (m === "working") {
+      const base = (S.draft && S.draft.base) || p.base || "HEAD";
+      const opts = [["HEAD", "HEAD (last commit)"]].concat(branches.map(b => [b, b]),
+        (refs.commits || []).map(x => [x.sha, L.shortSha(x.sha) + " " + (x.title || "").slice(0, 80)]));
+      box.append(pick("Base", base, opts, v => { S.draft = { base: v }; }),
+        el("span", { class: "note" }, "→ Working tree"));
+      S.draft = Object.assign({ base: base }, S.draft);
     } else {
       const cs = (refs.commits || []).map(x => [x.sha, L.shortSha(x.sha) + " " + (x.title || "").slice(0, 80)]);
       box.append(pick("Commit", p.commit || "", cs, v => { S.draft = { commit: v }; }));
@@ -166,6 +175,7 @@
     else if (m === "pr") p.pr = (d.pr || S.p.pr || "").replace(/^#/, "");
     else if (m === "merge") p.merge = d.merge || S.p.merge;
     else if (m === "commit") p.commit = d.commit || S.p.commit;
+    else if (m === "working") { p.working = "1"; p.base = d.base || S.p.base || "HEAD"; }
     else { p.base = d.base || S.p.base; p.head = d.head || S.p.head; }
     if (!complete(p) || (m === "demo" && !p.demo)) { S.status.textContent = "Pick a repo and a change first."; return; }
     if (m === "pr" && !/^[1-9][0-9]*$/.test(p.pr)) { S.status.textContent = "A PR number is digits only."; return; }
@@ -232,7 +242,7 @@
   // (a removed endpoint only exists at the base)
   function rowOf(route, tables, removed) {
     if (S.p.demo) return {};                          // an example: nothing on this server to open
-    const R = S.R || {}, at = removed ? R.base : R.head;
+    const R = S.R || {}, at = removed ? R.base : R.worktree ? "" : R.head;
     return { repo: S.p.repo, branch: at || "", route: route, tables: tables || [], others: others(),
              at: at ? S.p.repo + "@" + at : "" };
   }
@@ -265,13 +275,21 @@
       el("span", { class: "big" }, plain(v.headline).replace(/^(🔴|🟠|🟡|🟢)\s*/u, "")), tally));
     else if (S.p.demo) top.append(el("div", { class: "verdict" }, tally));   // an example baked before verdicts
     else top.append(el("p", { class: "note" }, "Saved by an older version, without a verdict: press Refresh."));
-    const range = R.base && R.head ? R.base + ".." + R.head : "";
+    const range = R.worktree ? "" : R.base && R.head ? R.base + ".." + R.head : "";
     top.append(el("p", { class: "sub" }, [R.title, (R.shortstat || "").trim(), R.title === range ? "" : range]
       .filter(Boolean).join(" · ")));
     if ((R.unread || []).length)          // changed files this Python could not parse: not reviewed, not "unchanged"
       top.append(el("div", { class: "callout" }, "Not read: " + R.unread.length + " changed file" +
         (R.unread.length > 1 ? "s" : "") + " could not be parsed, so " + (R.unread.length > 1 ? "their" : "its") +
         " changes are not reviewed: ", el("code", null, R.unread.slice(0, 5).join(", "))));
+    if (R.worktree && (R.skipped || []).length) {
+      const n = R.skipped.length;
+      top.append(el("div", { class: "callout" }, "Not analyzed: " + n + " untracked file" + (n > 1 ? "s" : "") +
+        " the analyzer does not read (not Python, under tests or migrations, or over 1 MB): ",
+        el("code", null, R.skipped.slice(0, 5).join(", "))));
+    }
+    if (R.worktree && !(R.changes || []).length && !R.raw_diff)
+      top.append(el("p", { class: "note", "data-empty": "" }, "No changes against " + R.base + "."));
     return top;
   }
 

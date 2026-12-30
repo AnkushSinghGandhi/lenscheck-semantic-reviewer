@@ -4,7 +4,9 @@ drill-down buttons land on the right view, and a new commit shows as stale until
 Drives headless Chrome over the DevTools protocol against a dashboard on two local bare repos, with the real
 job runner (child processes). Skipped when Chrome or `websockets` is missing."""
 import asyncio
+import hashlib
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -976,3 +978,82 @@ def test_desktop_compares_side_by_side_highlights_a_change_and_cleans_up(tmp_pat
         asyncio.run(run())
     finally:
         httpd.shutdown()
+
+
+def test_desktop_reviews_uncommitted_changes_without_touching_git(tmp_path, monkeypatch, chrome):
+    repo = tmp_path / "code" / "shop"
+    _shop(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    monkeypatch.setattr(serve.picker, "command", lambda: ["dialog"])
+    monkeypatch.setattr(serve.picker, "choose", lambda cmd: str(repo))
+    monkeypatch.setattr(jobs_mod, "FORCE_EVERY", 0)
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    root = "document.querySelector('#impactRoot')"
+    views = ("from django.contrib.auth.decorators import login_not_required\nfrom .models import Order, Refund\n"
+             "@login_not_required\ndef create(request):\n    Order.objects.create(email=request.POST['email'])\n"
+             "    Refund.objects.create()\n")
+
+    def git_state():
+        env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+        out = [subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, env=env).stdout
+               for a in (["rev-parse", "HEAD"], ["show-ref"], ["stash", "list"], ["status", "--porcelain"])]
+        return out + [hashlib.sha256((repo / ".git" / "index").read_bytes()).hexdigest(),
+                      (repo / ".git" / "worktrees").exists()]
+
+    _write(repo, "orders/models.py", "from django.db import models\nclass Order(models.Model):\n"
+           "    email = models.EmailField()\n    class Meta:\n        db_table = 'orders'\n"
+           "class Refund(models.Model):\n    class Meta:\n        db_table = 'refunds'\n")
+    _write(repo, "orders/views.py", views)
+    subprocess.run(["git", "-C", str(repo), "status"], capture_output=True)      # git settles its own index first
+    before = git_state()
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url)
+            await b.wait("document.querySelector('.ws-empty .pri')", 10)
+            await b.js("document.querySelector('.ws-empty .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1", 10)
+            await b.js("document.querySelector('[data-s=impact]').click()")
+            working = f"[...{root}.querySelectorAll('.ip-pick .seg button')].find(x=>x.textContent==='Working tree')"
+            await b.wait(working, 10)
+            await b.js(working + ".click()")
+            await b.wait(f"{root}.querySelector('select[aria-label=Base]')?.value==='HEAD'", 10)
+            await b.js(f"{root}.querySelector('[data-g=run-review]').click()")
+            await b.wait(f"{root}.querySelector('.verdict .big')", 120)
+            assert "working=1" in await b.js("location.hash")
+            sub = await b.js(f"{root}.querySelector('.verdict').parentElement.querySelector('.sub').innerText")
+            assert sub.startswith("Working tree vs ") and "wt-" not in sub, sub
+            assert await b.js(f"[...{root}.querySelectorAll('tr.ip-row')].some(r=>r.innerText.includes('orders/'))")
+            # the change's source comes from the file on disk, not from a commit
+            await b.js(f"{root}.querySelector('tr.ip-row .xbtn').click()")
+            await b.wait(f"{root}.querySelector('.ip-detail svg.lc-graph')", 10)
+            await b.js(f"[...{root}.querySelectorAll('.ip-detail .seg button')].find(t=>t.innerText==='Where to look').click()")
+            await b.js(f"{root}.querySelector('.ip-detail .mv-fact.clk').click()")
+            await b.wait(f"{root}.querySelector('.ip-detail .mv-snline.hl')", 30)
+            assert "Refund.objects.create" in await b.js(f"{root}.querySelector('.ip-detail').innerText")
+            saved = await b.js("location.href")
+            # an edit after the report: reopening shows it is out of date
+            _write(repo, "orders/views.py", views + "    Order.objects.all().delete()\n")
+            await b.go("about:blank")
+            await b.go(saved)
+            await b.wait(f"{root}.querySelector('.verdict .big')", 30)
+            await b.wait(f"{root}.innerText.includes('the files changed since this report')", 10)
+            assert git_state() == before
+            # once everything is committed, the working tree has nothing to review
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-qm", "refunds")
+            await b.js(f"[...{root}.querySelectorAll('.ip-pick .btn')].find(x=>x.textContent==='Refresh').click()")
+            await b.wait(f"{root}.innerText.includes('No changes against')", 60)
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
+

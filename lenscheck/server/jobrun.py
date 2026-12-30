@@ -26,7 +26,8 @@ def run(work):
         from lenscheck.review import diff
         from lenscheck.rules import policy
         refs = work["refs"]
-        base, head = _ends(refs)
+        head = work.get("worktree") or _ends(refs)[1]
+        base = refs["base"] if work.get("worktree") else _ends(refs)[0]
         # the rules the team already agreed to (the base's), so a change cannot loosen the rules it is checked by;
         # the server bot checks against the default branch's file too
         rules, new_rules = _rules_text(work["path"], base), _rules_text(work["path"], head)
@@ -40,7 +41,8 @@ def run(work):
                                      merge=refs.get("merge"), commit=refs.get("commit"), invariants_path=inv,
                                      crossrepo=work.get("others") or None,
                                      accepted=policy.accepted_for({"accepted": work.get("accepted") or []},
-                                                                  work["repo"]), mode=work.get("mode"))["review"]
+                                                                  work["repo"]), mode=work.get("mode"),
+                                     worktree=work.get("worktree"))["review"]
         review["rules_file"] = inv is not None
         review["rules_changed"] = rules != new_rules
         if work.get("pr"):

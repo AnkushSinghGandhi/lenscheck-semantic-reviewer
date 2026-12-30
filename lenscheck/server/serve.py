@@ -389,7 +389,7 @@ def make_handler(cfg):
                 self._json(200, v)
             elif path == "/api/review":
                 specs = specs_for("review", {k: g(k) for k in ("repo", "base", "head", "merge", "commit", "pr",
-                                                               "others")})
+                                                               "others", "worktree")})
                 if specs is None:
                     return True
                 self._json(200, view(specs[0]))
