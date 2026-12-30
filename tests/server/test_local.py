@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import subprocess
+from urllib.parse import urlencode
 
 import pytest
 
@@ -649,3 +650,45 @@ def test_saved_api_storage_previews_and_cleans_old_versions(tmp_path, repo, stop
     assert [v["id"] for v in item["versions"]] == [item["latest_id"], item["baseline_id"]]   # newest first
     assert request("compare", id=item["id"])["before"]["id"] == item["reviewed_id"]
     assert _post(server, "/api/bookmarks", dict(repo="acme/elsewhere", action="storage"))[0] == 400
+
+
+# ---- reviewing the working tree ---------------------------------------------------------------------------------
+
+def test_a_working_tree_review_is_fresh_until_the_next_edit(tmp_path, repo, stop, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    body = {"kind": "review", "repo": repo, "base": "HEAD", "worktree": True}
+    query = "/api/review?" + urlencode({"repo": repo, "base": "HEAD", "worktree": "1"})
+
+    def run():
+        code, response = _post(server, "/api/jobs", body)
+        assert code == 202, response
+        assert _settle(runner, response["jobs"][0]["job"])["state"] == "done"
+        return json.loads(_get(server, query)[1])
+
+    view = run()
+    assert view["state"] == "fresh" and "..wt-" in view["sha"], view
+    data = view["data"]
+    assert data["worktree"] is True and data["head"].startswith("wt-")
+    assert {c["route"]: c["kind"] for c in data["changes"]}["orders/purge/"] == "NEW ENDPOINT"   # uncommitted
+    _write(repo, "NOTE.md", "edited after the review")
+    assert json.loads(_get(server, query)[1])["state"] == "stale"
+    real = jobs_mod._analyze
+
+    def edit_during(ctx, work):
+        _write(repo, "NOTE.md", "edited while the review runs")
+        return real(ctx, work)
+
+    monkeypatch.setattr(jobs_mod, "_analyze", edit_during)
+    assert run()["state"] == "stale"            # saved under the state from before the run: never shown as fresh
+
+
+def test_a_working_tree_review_needs_a_local_checkout_and_takes_no_head(tmp_path, repo, stop):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    for extra in ({"head": "main"}, {"commit": "HEAD"}, {"merge": "HEAD"}):
+        query = urlencode({"repo": repo, "base": "HEAD", "worktree": "1", **extra})
+        assert _get(server, "/api/review?" + query)[0] == 400, extra
+    with pytest.raises(RuntimeError, match="The working tree needs a local checkout."):
+        jobs_mod._run_review(_ctx(tmp_path), {"kind": "review", "repo": "https://github.com/acme/shop",
+                                              "base": "HEAD", "worktree": True}, repo)
