@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A public demo org for the docs' screenshots: shop + insta (demo/src bundles) and billing (tests/fixtures/blog),
+"""A public demo org for the docs' screenshots: shop + insta (scripts/demo-patches bundles) and billing (tests/fixtures/blog),
 replayed as backdated commits so the dashboard's trend has a history. No company code anywhere.
 
     python3 scripts/demo_org.py <work dir>       # makes <work dir>/acme/{shop,insta,billing}
@@ -66,7 +66,7 @@ def build(work):
         src = os.path.join(A, ".src-" + name)
         run("git", "init", "-q", src)
         run("git", "-c", "user.name=demo", "-c", "user.email=demo@example.com", "am", "-q",
-            os.path.join(SRC, "demo", "src", name + "-demo.patch"), cwd=src)
+            os.path.join(SRC, "scripts", "demo-patches", name + "-demo.patch"), cwd=src)
 
     # shop: the orders API, rules confirmed, and PR #128 open on a branch (the Impact report's example)
     shop = init(A, "shop")

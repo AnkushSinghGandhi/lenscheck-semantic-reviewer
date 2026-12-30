@@ -38,6 +38,15 @@ contents:
     dst: /usr/bin/lenscheck
     file_info:
       mode: 0755
+  # the app-menu entry (like Postman's): one click opens the web UI
+  - src: ./packaging/lenscheck-app
+    dst: /usr/bin/lenscheck-app
+    file_info:
+      mode: 0755
+  - src: ./packaging/lenscheck.desktop
+    dst: /usr/share/applications/lenscheck.desktop
+  - src: ./packaging/lenscheck.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/lenscheck.svg
   - src: ./LICENSE
     dst: /usr/share/doc/lenscheck/LICENSE
   - src: ./NOTICE

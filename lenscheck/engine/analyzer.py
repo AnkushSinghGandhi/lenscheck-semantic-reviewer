@@ -32,7 +32,7 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 # outbound-call roots we recognise; value = how to label the destination
 EXTERNAL_ROOTS = {"requests", "httpx", "urllib", "urllib2", "aiohttp",
-                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib"}
+                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib", "twilio", "slack_sdk"}
 EXTERNAL_VERBS = {"get", "post", "put", "patch", "delete", "request", "send", "post_async"}
 # urllib's string helpers build or parse a URL locally; only urlopen/Request/… go over the network
 _URL_STRING_HELPERS = {"urlencode", "parse_qs", "parse_qsl", "quote", "quote_plus", "unquote", "unquote_plus",
@@ -1107,6 +1107,7 @@ class FactCollector(ast.NodeVisitor):
                                      # `Alias = RealModel`), NOT an imported model class — so a
                                      # get_object_or_404(<that name>, …) must not be credited as a
                                      # read of a table literally called `Alias`.
+        self.model_aliases = {}   # local var -> Model it was loaded as: `M = apps.get_model("shop", "Order")`
         self._fn_depth = 0        # nesting level while walking, so we don't treat the root fn's own
                                   # name as "local" (a facade `X()` that delegates to a module `X` must
                                   # still be followed — only genuinely nested defs are closures)
@@ -1326,6 +1327,8 @@ class FactCollector(ast.NodeVisitor):
                 model = self.self_type or "<instance>"   # the enclosing class, not a table named "self"
             elif "." in model:                           # `self.model.objects` / `spec.model.objects` /
                 model = self._attr_model(model) or "<instance>"   # `models.Job.objects` (see _attr_model)
+            elif model in self.model_aliases:            # `M = apps.get_model("shop", "Order")`
+                model = self.model_aliases[model]
             elif model[:1].islower():
                 # a lowercase receiver before `.objects` is a *variable* (a param, a local, a runtime
                 # `apps.get_model(...)` result), never a model class — Django/SQLAlchemy models are
@@ -1405,6 +1408,9 @@ class FactCollector(ast.NodeVisitor):
                 and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id[:1].isupper() \
                 and node.args[0].id not in self.assigned_names:      # skip a local model *alias* (see __init__)
             self.db.append((node.args[0].id, "read", fl, ln))
+        elif isinstance(f, ast.Name) and f.id in {"get_object_or_404", "get_list_or_404"} and node.args \
+                and isinstance(node.args[0], ast.Name) and node.args[0].id in self.model_aliases:
+            self.db.append((self.model_aliases[node.args[0].id], "read", fl, ln))
         # get_object_or_404(File.objects, pk=…) / (Addon.unfiltered, …): a bare manager, no method call to match
         elif isinstance(f, ast.Name) and f.id in {"get_object_or_404", "get_list_or_404"} and node.args \
                 and isinstance(node.args[0], ast.Attribute) and isinstance(node.args[0].value, ast.Name) \
@@ -1426,7 +1432,7 @@ class FactCollector(ast.NodeVisitor):
         # queryset write via a typed var: `qs = Model.objects.filter(...); qs.update(...)` — the `.objects`
         # chain is gone by the time we reach `qs.update`, so only the var's resolved type names the table.
         # Unlike save/delete, require a KNOWN model: a bare `x.update(...)` is almost always a dict/context.
-        # shortcut: `.extra(tables=,where=)` and dynamic `apps.get_model(...)` writes still miss — rare/deprecated.
+        # shortcut: `.extra(tables=,where=)` writes still miss — rare/deprecated.
         if isinstance(f, ast.Attribute) and f.attr == "update" and not model \
                 and not _is_non_orm_receiver(f.value):
             who = self._value_model(f.value)                 # a typed var, or `self.get_object(pk).save()`
@@ -1493,14 +1499,26 @@ class FactCollector(ast.NodeVisitor):
         # (so `Order.objects.create` — root `Order`, not a lib — never matches). `request`-family verbs
         # still lead the label when present, for readability.
         n_ext = len(self.external)
+        kafka_sink = None
         if isinstance(f, ast.Attribute):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
+                # Twilio exposes operations through a resource, e.g. client.messages.create().
+                if not c and isinstance(f.value, ast.Attribute):
+                    receiver = f.value.value
+                    owner = self.ext_clients.get(_receiver_key(receiver) or "")
+                    if not owner and isinstance(receiver, ast.Call):
+                        owner = _client_of(receiver, self.index,
+                                           os.path.join(self.index.root, self.file) if self.index else None)
+                    if owner and owner[0] == "twilio":
+                        c = owner
                 if not c and isinstance(f.value, ast.Call):
-                    c = self._repo_client(f.value)
+                    c = _client_of(f.value, self.index,
+                                   os.path.join(self.index.root, self.file) if self.index else None)
+                    c = c or self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
                     sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
@@ -1508,6 +1526,8 @@ class FactCollector(ast.NodeVisitor):
                     c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+                    if c[0] in _KAFKA_PRODUCERS:
+                        kafka_sink = f"{c[0]}.{f.attr}"
             es = self._es_call(node, f) if len(self.external) == n_ext else None
             if es is not None:
                 self.external.append((f"elasticsearch.{f.attr}", es, fl, ln))
@@ -1594,7 +1614,7 @@ class FactCollector(ast.NodeVisitor):
             self.func_calls.append(f.id)
             self._note_args(f.id, node)
         # taint sink: a tainted (sensitive) value passed into an egress call → a traced leak
-        sink = _sink_label(f)
+        sink = _sink_label(f) or kafka_sink
         if sink:
             for arg in list(node.args) + [kw.value for kw in node.keywords]:
                 for label in self._taint_labels(arg) | (self._secret_labels(arg) if sink == "response" else set()):
@@ -1615,6 +1635,26 @@ class FactCollector(ast.NodeVisitor):
         if node.attr == "query" and isinstance(node.value, ast.Name) and node.value.id[:1].isupper():
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
+
+    def _kafka_client(self, call):
+        """(library, sending methods) when `call` builds a Kafka producer: `KafkaProducer(..)`, `Producer(..)` or
+        `confluent_kafka.Producer(..)`. The import decides: kombu and repo code have a `Producer` too.
+        shortcut: a producer built at module level or in another method is not tracked, like the other clients."""
+        if not isinstance(call, ast.Call) or self.index is None:
+            return None
+        f = call.func
+        imps = self.index.from_imports.get(os.path.join(self.index.root, self.file), {})
+        if isinstance(f, ast.Name):
+            refs = [(m.split(".")[0], orig) for (m, orig, level) in imps.get(f.id, ()) if not level]
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in imps:
+            refs = [(f.value.id, f.attr)]
+        else:
+            return None
+        for lib, name in refs:
+            ctor, sends = _KAFKA_PRODUCERS.get(lib, (None, None))
+            if name == ctor:
+                return lib, sends
+        return None
 
     def _repo_client(self, call):
         """(library, verbs) when `call` builds an HTTP client through repo code: a repo subclass of one
@@ -1648,7 +1688,7 @@ class FactCollector(ast.NodeVisitor):
         v = value.value if isinstance(value, ast.Await) else value
         c = _client_of(v, self.index,
                        os.path.join(self.index.root, self.file) if self.index is not None else None) \
-            or self._repo_client(v)
+            or self._kafka_client(v) or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
             self.ext_clients[key] = c
@@ -1668,6 +1708,13 @@ class FactCollector(ast.NodeVisitor):
         # remember `x = <something that reveals a Model>` so a later `x.save()` names the table — an ORM
         # chain, a typed var (`row = qs.first()`, `x = y`), or a repo helper's return type (`obj = self.get_object(pk)`)
         model = self._value_model(node.value)
+        loaded = _get_model_name(self.index, node.value)                # `M = apps.get_model("shop", "Order")`
+        for tgt in node.targets:
+            if isinstance(tgt, ast.Name):
+                if self.model_aliases.pop(tgt.id, None):                # rebound: it may hold another model now
+                    self.var_types.pop(tgt.id, None)
+                if loaded:
+                    self.model_aliases[tgt.id] = model = loaded
         if not model and isinstance(node.value, ast.Name) and node.value.id in self.known_models:
             model = node.value.id                                      # `link_model = SynonymLink`
             # a bare class alias: a later `link_model.objects.filter()` now resolves to the real model
@@ -1975,7 +2022,7 @@ class FactCollector(ast.NodeVisitor):
         inference on the repo call at the root of a same-model chain (`get_rows(...).first()`)."""
         m = _expr_model(expr, self.var_types)
         if m:
-            return m
+            return self.model_aliases.get(m, m)
         if isinstance(expr, ast.Attribute):                    # `user.profile` / `channel.project` / `self.owner_profile`
             m = self._receiver_model(expr)
             if m:
@@ -2217,6 +2264,18 @@ def _is_model(index, name, _stack=()):
                 break
     memo[name] = ok
     return ok
+
+
+def _get_model_name(index, expr):
+    """The repo model `apps.get_model("<app_label>", "<ModelName>")` loads, else None.
+    shortcut: two string literals only (not `"shop.Order"`), and the app label is not read, so two models with one
+    name are not told apart."""
+    if index is None or not isinstance(expr, ast.Call) or len(expr.args) != 2 \
+            or not isinstance(expr.func, ast.Attribute) or expr.func.attr != "get_model" \
+            or _dotted(expr.func.value).split(".")[-1] != "apps" or _const_str(expr.args[0]) is None:
+        return None
+    name = _const_str(expr.args[1])
+    return name if name and _is_model(index, name) else None
 
 
 def _find_method(index, cls_name, meth, _stack=()):
@@ -2617,11 +2676,15 @@ _MAIL_CTORS = {"EmailMessage": {"send"}, "EmailMultiAlternatives": {"send"}, "Ma
 
 # what builds an outside client (not what a call returns: `r = requests.post(..)` is a RESPONSE, `r.json()` no egress)
 _CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "ClientSession", "SMTP", "SMTP_SSL",
-                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient"}
+                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient", "WebClient", "AsyncWebClient"}
+
+
+# Kafka producers: library -> (class, the methods that publish; the topic is their first argument)
+_KAFKA_PRODUCERS = {"kafka": ("KafkaProducer", {"send"}), "confluent_kafka": ("Producer", {"produce"})}
 
 
 _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
-                 "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
+                 "cookies", "auth", "verify", "set_cookie", "get_credentials"}      # configuring or closing a client sends nothing
 
 
 _HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
@@ -2672,7 +2735,18 @@ def _http_lib(index, name, file, _stack=()):
 
 def _anno_http(index, ann, file):
     """The HTTP library behind a type annotation: `session: SafeSession`, `s: requests.Session`, `-> "SafeSession"`.
-    shortcut: a wrapped annotation (`Optional[...]`, `X | None`) is not read."""
+    Optional and union members may carry the same client type."""
+    if isinstance(ann, ast.Subscript):
+        wrapper = _dotted(ann.value)
+        if wrapper in ("Optional", "typing.Optional"):
+            return _anno_http(index, ann.slice, file)
+        if wrapper in ("Union", "typing.Union") and isinstance(ann.slice, ast.Tuple):
+            for member in ann.slice.elts:
+                lib = _anno_http(index, member, file)
+                if lib:
+                    return lib
+    if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+        return _anno_http(index, ann.left, file) or _anno_http(index, ann.right, file)
     if isinstance(ann, ast.Constant) and isinstance(ann.value, str) and ann.value.isidentifier():
         return _http_lib(index, ann.value, file)
     if isinstance(ann, ast.Attribute) and isinstance(ann.value, ast.Name):
@@ -2691,6 +2765,12 @@ def _client_of(call, index=None, file=None):
         if root in EXTERNAL_ROOTS and f.attr in _CLIENT_FACTORIES:
             return root, None
     name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")
+    if isinstance(f, ast.Name) and index is not None:
+        for module, original, level in index.from_imports.get(file, {}).get(name, ()):
+            if not level and module in ('twilio.rest',) and original in ('Client',):
+                return "twilio", None
+            if not level and module in ('slack_sdk', 'slack_sdk.web', 'slack_sdk.web.client', 'slack_sdk.web.async_client') and original in ('WebClient', 'AsyncWebClient'):
+                return "slack_sdk", None
     if name in _MAIL_CTORS and (index is None or index.find_class(name)[0] is None):
         return "mail", _MAIL_CTORS[name]
     return None
@@ -3018,8 +3098,7 @@ def _raw_dest(node: ast.Call, str_vars: dict = None) -> str:
         folded = _fold_str(a, str_vars or {})     # variable / 'x'+settings.Y / f-string
         if folded:
             return folded
-    url_kw = _kw(node, "url")
-    return url_kw or "?"
+    return _kw(node, "url") or _kw(node, "topic") or "?"
 
 
 def _dotted(node) -> str:

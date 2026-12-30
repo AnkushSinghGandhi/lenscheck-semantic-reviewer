@@ -20,7 +20,7 @@ days and a fix or a response once it's triaged.
 
 Lenscheck is a static analyzer and dashboard that you run yourself (locally or in your own CI) against your own
 repositories. There is no hosted Lenscheck service and no Lenscheck-operated server that holds your code — see
-[LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md). Reports about the engine, the CLI, the GitHub Action or the dashboard
+[LOCAL_VS_HOSTED.md](guides/LOCAL_VS_HOSTED.md). Reports about the engine, the CLI, the GitHub Action or the dashboard
 server (`lenscheck serve` / `lenscheck dashboard serve`) are in scope. There is no bug bounty.
 
 ## Verifying a release
