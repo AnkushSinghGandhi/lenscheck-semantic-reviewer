@@ -28,6 +28,7 @@ import argparse
 import hmac
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -44,6 +45,7 @@ from lenscheck.repo import map as map_repo           # noqa: E402
 from lenscheck.rules import policy as policy_mod                           # noqa: E402
 from lenscheck.server import access as access_mod                           # noqa: E402
 from lenscheck.server import jobs as jobs_mod                               # noqa: E402
+from lenscheck.server import assistance, picker, workspace
 from lenscheck.server.dashboard import _write_json as dash_write            # noqa: E402
 from lenscheck.gitutil import is_url, git_toplevel, sh, current_branch   # noqa: E402
 
@@ -61,7 +63,6 @@ OLD_PAGES = {"/": ("impact", _REVIEW_KEYS), "/app": ("impact", _REVIEW_KEYS),
                                 "crossrepo": "others", "explain": "explain"})}
 # the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
 VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit", "tracked")}
-RECENT = []      # local mode: repos this server analyzed lately, newest first (the dashboard's repo picker)
 TRACKED_LOCK = threading.Lock()     # one writer at a time for tracked.json
 
 
@@ -160,6 +161,17 @@ def make_handler(cfg):
     # hosted: the dashboard app; local: `lenscheck serve` with its job runner (main sets it, tests may not)
     # (no job runner: neither, the pages only show data)
     cfg.setdefault("mode", ("hosted" if cfg.get("app") == "dashboard" else "local") if cfg.get("jobs") else None)
+    local_session = (cfg["mode"] == "local" and cfg.get("local_owner") and not cfg.get("demo_only"))
+    developer = bool(cfg.get("desktop"))
+    if developer and (not local_session or not cfg.get("jobs") or cfg.get("app") == "dashboard"):
+        raise ValueError("The desktop profile requires a local, loopback-only server.")
+    chooser = picker.command() if local_session else None
+    assistant = assistance.Assistance() if local_session else None
+    picker_lock = threading.Lock()
+    recent = []   # repos picked or analyzed during this local session
+
+    def remember(repo):
+        recent[:] = [repo] + [r for r in recent if r != repo][:19]
 
     class Handler(BaseHTTPRequestHandler):
         _NO_SECTION = object()
@@ -279,14 +291,26 @@ def make_handler(cfg):
         def _canon(self):
             return jobs_mod.canon if self._local() else None
 
+        def _same_origin(self):
+            host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
+            return host in {f"{h}:{self.server.server_port}" for h in ("127.0.0.1", "localhost", "[::1]")} and (
+                origin is None or origin == "http://" + host)
+
+        def _workspace(self):
+            try:
+                with TRACKED_LOCK:
+                    items = _read_tracked(_tracked_path(cfg))["items"]
+                snapshot = workspace.summary(cfg, self._repo_ok, items)
+            except ValueError as exc:
+                return self._json(409, {"error": str(exc)})
+            return self._json(200, snapshot)
+
         def _open_link(self, raw):
-            if not self._local() or not cfg.get("local_owner") or not cfg.get("jobs"):
+            if not local_session or not cfg.get("jobs"):
                 return self._json(404, {"error": "Browser handoff requires the local app."})
             if self.headers.get("X-Lenscheck") != "1":
                 return self._json(403, {"error": "missing X-Lenscheck header"})
-            host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
-            local_hosts = {f"{h}:{self.server.server_port}" for h in ("127.0.0.1", "localhost", "[::1]")}
-            if host not in local_hosts or (origin is not None and origin != "http://" + host):
+            if not self._same_origin():
                 return self._json(403, {"error": "Open links from the local app."})
             if self.headers.get_content_type() != "application/json":
                 return self._json(415, {"error": "send application/json"})
@@ -304,6 +328,33 @@ def make_handler(cfg):
                 pass
             return self._json(503, {"error": "Could not open your default browser."})
 
+        def _pick_repo(self):
+            if not chooser:
+                return self._json(404, {"error": "Folder selection is unavailable. Enter a repository path."})
+            if self.headers.get("X-Lenscheck") != "1":
+                return self._json(403, {"error": "missing X-Lenscheck header"})
+            if not self._same_origin():
+                return self._json(403, {"error": "Open the picker from the local app."})
+            if not picker_lock.acquire(blocking=False):
+                return self._json(409, {"error": "A folder picker is already open."})
+            try:
+                folder = picker.choose(chooser)
+            except subprocess.TimeoutExpired:
+                return self._json(408, {"error": "Folder selection timed out. Try again."})
+            except (OSError, subprocess.CalledProcessError, UnicodeError):
+                return self._json(503, {"error": "Could not open the folder picker. Enter a repository path."})
+            finally:
+                picker_lock.release()
+            if not folder:
+                return self._json(200, {"repo": None})
+            if not self._repo_ok(folder):
+                return self._json(403, {"error": "This repository is outside the allowed paths."})
+            repo = None if is_url(folder) else jobs_mod.local_repo(folder)
+            if not repo or git_toplevel(repo) != repo:
+                return self._json(400, {"error": "Choose the root folder of a Git repository."})
+            remember(repo)
+            return self._json(200, {"repo": repo})
+
         def _job_get(self, path, g):
             """The analysis routes (both modes). A page gets the last saved result at once; a background job
             refreshes it (see jobs.py). True when the path was one of these."""
@@ -319,7 +370,7 @@ def make_handler(cfg):
 
             def view(spec):
                 if self._local() and spec.get("repo"):
-                    RECENT[:] = [spec["repo"]] + [r for r in RECENT if r != spec["repo"]][:19]
+                    remember(spec["repo"])
                 try:
                     return jobs.view(spec, name)
                 except ValueError as e:                       # a branch or ref this clone does not have
@@ -368,8 +419,11 @@ def make_handler(cfg):
                 job = jobs.get_job(path[len("/api/jobs/"):])
                 self._json(200 if job else 404, job or {"error": "unknown job"})
             elif path == "/api/repos" and self._local():   # this server's repo and the ones analyzed lately
-                known = [r for r in [jobs_mod.canon(cfg["repo"]) if cfg.get("repo") else None] + RECENT if r]
-                self._json(200, {"cloned": list(dict.fromkeys(known)), "mode": "local"})
+                known = [r for r in [jobs_mod.canon(cfg["repo"]) if cfg.get("repo") else None] + recent if r]
+                if developer:
+                    known = [r["repo"] for r in workspace.read(cfg)["repos"]] + known
+                self._json(200, {"cloned": [r for r in dict.fromkeys(known) if self._repo_ok(r)],
+                                 "mode": "local", "folder_picker": bool(chooser)})
             elif path == "/api/repos":
                 from lenscheck.server import dashboard as dash
                 cloned = sorted(f"{o}/{r}" for o in (os.listdir(cfg["clone_dir"]) if os.path.isdir(cfg["clone_dir"]) else [])
@@ -460,6 +514,8 @@ def make_handler(cfg):
         def _confirm_state(self, who):
             """(may this person confirm a rule here, and if not, why). Hosted, Confirm opens a PR in the repo; local,
             it writes the rules file this server was started with."""
+            if developer:
+                return False, "Repository rules are read-only in the desktop app."
             if "propose_rules" not in who["caps"]:
                 return False, "Confirming a rule needs the lead or admin role."
             if self._local():
@@ -744,6 +800,10 @@ def make_handler(cfg):
                 body = json.loads(raw or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError("send a JSON object")
+                if body.get("explain"):
+                    return self._json(403, {"error": "Preview an explanation and send it separately."})
+                if developer and body.get("kind") not in workspace.KINDS:
+                    return self._json(403, {"error": "This action is unavailable in the desktop app."})
                 specs = jobs_mod.job_specs(body.get("kind"), body, self._repo_id_ok, self._canon())
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
@@ -751,7 +811,14 @@ def make_handler(cfg):
             out = []
             for spec in specs:
                 try:
-                    job, why = cfg["jobs"].submit(spec, name, force=True)
+                    runner = cfg["jobs"]
+                    if developer and spec["kind"] == "audit":
+                        # A new local revision is independent of a recent scan of the previous revision.
+                        job, why = runner.submit(spec, name)
+                        if why == "fresh":
+                            job, why = runner.submit(spec, name, force=True)
+                    else:
+                        job, why = runner.submit(spec, name, force=True)
                 except ValueError as e:                       # a branch or ref this clone does not have
                     job, why = None, str(e)
                 out.append({"repo": spec.get("repo"), "branch": spec.get("branch"), "job": job, "note": why})
@@ -777,8 +844,6 @@ def make_handler(cfg):
                     if self._local() else []             # hosted: the Flow catalog lists them
                 return self._json(200, {"repo": repo, "entries": entries, "journeys": list(js.values())})
             params = {k: g(k) for k in ("repo", "branch", "q", "journey", "pick", "others")}
-            if self._local():                            # Claude explains a trace on your own machine only
-                params["explain"] = g("explain")
             try:
                 spec = jobs_mod.job_specs("flow", params, self._repo_id_ok, self._canon())[0]
             except ValueError as e:
@@ -798,6 +863,10 @@ def make_handler(cfg):
             bp = cfg["base_path"]
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
+            if developer and path in ("/api/dashboard", "/api/policy", "/api/audit"):
+                return self._json(404, {"error": "This view is unavailable in the desktop app."})
+            if developer and path.startswith("/api/") and not self._same_origin():
+                return self._json(403, {"error": "Open this view in the desktop app."})
             if cfg.get("app") == "dashboard":
                 allowed = {"/", "", "/index.html", "/dashboard", "/dashboard.html", "/flow", "/flow.html", "/glossary.js",
                            "/graph.js", "/flow.js", "/diffview.js", "/healthz", "/api/dashboard", "/api/config",
@@ -819,8 +888,20 @@ def make_handler(cfg):
                     to = f"#{view}?{urlencode(params)}" if params else "" if page == "/" else f"#{view}"
                     return self._redirect(f"{bp or ''}/dashboard{token}{to}")
                 if path in ("/dashboard", "/dashboard.html"):
-                    return self._send(200, open(os.path.join(HERE, "web", "dashboard.html"), "rb").read(),
-                                      "text/html; charset=utf-8")
+                    with open(os.path.join(HERE, "web", "dashboard.html"), encoding="utf-8") as f:
+                        html = f.read()
+                    if local_session:
+                        html = html.replace('<!-- local assistance -->', '<script src="assistance.js"></script>')
+                    if developer:
+                        html = html.replace('<html lang="en">', '<html lang="en" data-shell="app" data-profile="desktop">')
+                        html = html.replace('<!-- desktop assets -->', '<script src="desktop.js"></script>')
+                    return self._send(200, html, "text/html; charset=utf-8")
+                if developer and path == "/desktop.js":
+                    with open(os.path.join(HERE, "web", "desktop.js"), "rb") as f:
+                        return self._send(200, f.read(), "application/javascript; charset=utf-8")
+                if local_session and path == "/assistance.js":
+                    with open(os.path.join(HERE, "web", "assistance.js"), "rb") as f:
+                        return self._send(200, f.read(), "application/javascript; charset=utf-8")
                 if path == "/jobs.js":          # the shared "show the saved result, refresh in the background" helper
                     return self._send(200, open(os.path.join(HERE, "web", "jobs.js"), "rb").read(),
                                       "application/javascript; charset=utf-8")
@@ -831,7 +912,7 @@ def make_handler(cfg):
                     return self._send(200, open(os.path.join(HERE, "web", path[1:]), "rb").read(),
                                       "application/javascript; charset=utf-8")
                 if path == "/healthz":
-                    return self._json(200, {"ok": True})
+                    return self._json(200, {"ok": True, "profile": "desktop"} if developer else {"ok": True})
 
                 # pre-baked demos are public (no token, no engine) — served before the auth gate
                 if path == "/api/demos":
@@ -959,6 +1040,11 @@ def make_handler(cfg):
                     if g("repo") and out["policy"] is not None:
                         out["resolved"] = policy_mod.resolve(out["policy"], g("repo"), g("base"))
                     return self._json(200, out)
+                if developer and path == "/api/workspace":
+                    return self._workspace()
+                if developer and path == "/api/config":
+                    return self._json(200, {"mode": "local", "profile": "desktop", "views": workspace.VIEWS,
+                                            "jobs": workspace.KINDS, "folder_picker": bool(chooser)})
                 if path == "/api/config":
                     out = {"repo": "" if cfg.get("demo_only") else cfg["repo"],    # a public server: no paths of this machine
                            "hosted": bool(cfg.get("jobs")), "mode": cfg.get("mode"), "demo_only": bool(cfg.get("demo_only"))}
@@ -986,6 +1072,11 @@ def make_handler(cfg):
             bp = cfg["base_path"]
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
+            if developer:
+                if path not in ("/api/jobs", "/api/repos/pick", "/api/open", "/api/workspace", "/api/bookmarks", "/api/tracked", "/api/assist"):
+                    return self._json(404, {"error": "Action unavailable in desktop mode."})
+                if not self._same_origin() or self.headers.get("X-Lenscheck") != "1":
+                    return self._json(403, {"error": "Request must come from the local app."})
             # the dashboard app never reaches the local corpus writer; hosted Confirm opens a PR instead
             hosted_post = cfg.get("jobs") and path in ("/api/invariants/confirm", "/api/repo-config", "/api/tracked")
             if cfg.get("app") == "dashboard" and path not in ("/api/policy", "/api/jobs") and not hosted_post:
@@ -994,14 +1085,37 @@ def make_handler(cfg):
                 if not self._authorized(g):
                     return self._json(401, {"error": "unauthorized — append ?token=…"})
                 length = int(self.headers.get("Content-Length") or 0)
+                if (developer or path == "/api/assist") and not 0 <= length <= 65536:
+                    return self._json(413, {"error": "Invalid request size."})
                 if path == "/api/open" and not 0 <= length <= 16384:
                     return self._json(413, {"error": "Invalid link size."})
                 raw = self.rfile.read(length) if length else b""
 
                 if cfg.get("demo_only"):                # a public demo server: nothing here takes a write
                     return self._json(403, {"error": "this server only shows demos"})
+                if path == "/api/assist":
+                    if not assistant or not cfg.get("jobs"):
+                        return self._json(404, {"error": "Assistance requires a local session."})
+                    if not self._same_origin() or self.headers.get("X-Lenscheck") != "1":
+                        return self._json(403, {"error": "Preview from the local app."})
+                    if self.headers.get_content_type() != "application/json":
+                        return self._json(415, {"error": "send application/json"})
+                    try:
+                        return self._json(200, assistant.handle(cfg["jobs"], json.loads(raw), self._repo_id_ok))
+                    except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
+                        return self._json(400, {"error": str(exc)})
+                if developer and path in ("/api/workspace", "/api/bookmarks"):
+                    if self.headers.get_content_type() != "application/json":
+                        return self._json(415, {"error": "send application/json"})
+                    try:
+                        handle = workspace.bookmarks if path == "/api/bookmarks" else workspace.change
+                        return self._json(200, handle(cfg, json.loads(raw), self._repo_ok))
+                    except (ValueError, OSError) as exc:
+                        return self._json(400, {"error": str(exc)})
                 if path == "/api/open":
                     return self._open_link(raw)
+                if path == "/api/repos/pick" and cfg.get("jobs"):
+                    return self._pick_repo()
                 if path == "/api/invariants/confirm" and cfg.get("jobs"):
                     return self._confirm(raw)
                 if path == "/api/repo-config" and cfg.get("jobs"):
@@ -1215,6 +1329,7 @@ def main(argv=None, app="full"):
                     help="dashboard-only: allow an open bind with no proxy/token")
     ap.add_argument("--demo-dir", default=os.environ.get("LENSCHECK_DEMO_DIR", ""),
                     help="folder of pre-baked reviews (with manifest.json) to serve as demos")
+    ap.add_argument("--desktop", action="store_true", help="open a local developer workspace")
     args = ap.parse_args(argv)
 
     # auto-select the current git repo when no repo was given
@@ -1244,6 +1359,12 @@ def main(argv=None, app="full"):
     cfg["policy"], cfg["policy_default"] = policy_source(os.environ.get("LENSCHECK_POLICY", ""),
                                                          cfg["dashboard_dir"])
     cfg["local_owner"] = local_owner(args.host, cfg["trust_proxy"])
+    if args.desktop:
+        if app != "full" or not cfg["local_owner"] or args.host != "127.0.0.1":
+            ap.error("--desktop requires 127.0.0.1 without a proxy")
+        cfg.update(desktop=True, base_path="", invariants="", repo="", demos={}, demo_dir="")
+        cfg["workspace_path"] = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                                             "lenscheck", "workspace.json")
     from lenscheck.server import dashboard as dashboard_mod
     out = cfg["dashboard_dir"] or dashboard_mod.default_out()
     timeout, workers = int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")), int(os.environ.get("LENSCHECK_JOB_WORKERS", "2"))
@@ -1256,7 +1377,7 @@ def main(argv=None, app="full"):
                "policy": cfg["policy"], "out": out}
         cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.join(out, "results")), ctx, workers=workers)
     else:
-        ctx = {"local": True, "clone_dir": None, "allowed_orgs": [], "timeout": timeout, "policy": cfg["policy"],
+        ctx = {"local": True, "desktop": args.desktop, "clone_dir": None, "allowed_orgs": [], "timeout": timeout, "policy": cfg["policy"],
                "out": out}
         cfg["jobs"] = jobs_mod.Jobs(jobs_mod.Store(os.path.expanduser("~/.cache/lenscheck/results")), ctx,
                                     workers=workers)
@@ -1266,6 +1387,9 @@ def main(argv=None, app="full"):
               "(LENSCHECK_TRUST_PROXY=1) or set LENSCHECK_TOKEN, or pass --insecure", file=sys.stderr)
         return 2
     cfg["demo_only"] = rule == "demo_only"
+    if args.desktop and not args.no_open:
+        from lenscheck.server import desktop
+        return desktop.launch(cfg, args.port, make_handler(cfg))
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"

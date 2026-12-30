@@ -343,13 +343,15 @@ What "supported" means for a language, and how each one is measured before it is
 
 ## FAQ
 
-**Does my code leave my machine?** No. Lenscheck runs locally or in your CI. It calls only two outside services:
+**Does my code leave my machine?** Lenscheck analyzes local checkouts on your machine.
+Git remotes, GitHub reviews, an external policy or PyPI dependency checks can make network requests.
+Set `LENSCHECK_SCAN_DEPS=0` to disable PyPI checks.
 
-- the GitHub API, for PR data
-- PyPI, for dependency bumps (`LENSCHECK_SCAN_DEPS=0` turns that off)
-
-**Does it use an LLM?** No. The one optional exception is `lenscheck flow --explain`, which asks the Claude Code CLI
-for a written overview.
+**Does it use an LLM?** The analysis and verdict run without one. In the installed app, enable **AI Assistant** in
+**Preferences** to use Claude Code, Codex, Gemini CLI, Copilot CLI, Ollama or a trusted custom agent.
+You can change agents for one question. Review the prompt and approve each request. Snippets are opt-in.
+The separate CLI command `lenscheck flow --explain` can also include source excerpts in its request.
+[Desktop workspace and privacy](guides/LOCAL_VS_HOSTED.md#using-the-installed-app)
 
 **Will it block my team on day one?** No. The Action only comments until you choose `violation` or `crit`. Rules
 you bootstrap fail only on **new** breaks.

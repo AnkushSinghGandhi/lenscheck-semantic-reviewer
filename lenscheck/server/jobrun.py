@@ -96,7 +96,7 @@ def _audit(work):
             app_of.setdefault(r["route"], a["app"])
             rows.append({"kind": "endpoint", "app": a["app"],
                          "tables": sorted({n["label"] for n in r["graph"]["nodes"] if n["type"] == "table"}),
-                         **{k: r[k] for k in ("route", "handler", "auth", "sev", "why", "loc", "methods", "tags")},
+                         **{k: r[k] for k in ("route", "handler", "auth", "sev", "why", "loc", "methods", "tags", "unknowns")},
                          "entry": r["kind"]})
     try:
         corpus = json.loads(_rules_text(work["path"], work["sha"]) or "[]")

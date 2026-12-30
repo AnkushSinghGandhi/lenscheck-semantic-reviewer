@@ -39,7 +39,7 @@
     add.addEventListener("change", doAdd);
     const wo = el("input", { type: "checkbox", checked: S.writes });
     wo.addEventListener("change", () => { S.writes = wo.checked; show(); });
-    box.append(add, el("button", { class: "btn", type: "button", onclick: doAdd }, "Add"),
+    box.append(L.repoField(add), el("button", { class: "btn", type: "button", onclick: doAdd }, "Add"),
       el("label", { class: "note" }, wo, " writes only"));
     if (S.repos.length >= 2) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"));
   }

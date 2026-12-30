@@ -71,7 +71,104 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   select:focus,.inp:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
   .inp{min-width:0}
   textarea.inp{height:auto;width:100%;padding:8px 10px;resize:vertical;line-height:1.5}
-  .ip-pick > .inp[list="auRepos"],.filters > .inp[list="auRepos"]{width:280px}   /* a local path is long: show it whole */
+  #assistPanel{position:fixed;margin:0 0 0 auto;max-height:100dvh;height:100dvh;max-width:100vw;
+    width:min(530px,100vw);border-radius:0;overflow-y:auto}
+  #assistPanel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:36vh;overflow:auto;color:var(--mut);
+    font-size:12px;background:var(--field);padding:14px;border-radius:8px}
+  #assistPanel pre span:target,#assistPanel pre span:focus{background:var(--active);outline:2px solid var(--icon)}
+  #assistPanel p{overflow-wrap:anywhere}
+  #assistPanel .acts{flex-wrap:wrap}
+  .ai-enable,.ai-title,.ai-check{display:flex;align-items:center;gap:9px}
+  .ai-title{justify-content:space-between}
+  .ai-enable{margin-top:16px;font-weight:600}
+  .ai-enable input{accent-color:var(--acc);width:16px;height:16px;margin:0}
+  .ai-fields{display:grid;grid-template-columns:1.2fr 1fr;gap:12px}
+  .ai-fields label,.ai-controls>label{font-weight:500;min-width:0}
+  .ai-fields .inp,.ai-controls>label .inp{display:block;width:100%;margin:5px 0 12px}
+  .ai-settings,.ai-controls{border:0;border-block:1px solid var(--line);margin:16px 0;padding:16px 0;min-width:0}
+  .ai-settings p.note{margin-bottom:0}
+  .ai-check .btn{flex-shrink:0}
+  .ai-check .note:empty,.ai-detail:empty{display:none}
+  .ai-detail,.ai-check .note:not(:empty){font-size:12px;color:var(--mut);overflow-wrap:anywhere;margin-bottom:12px}
+  .ai-detail code{color:var(--fg)}
+  .ai-detail>*+*{margin-top:6px}
+  .ai-settings .ai-check .note{margin:0}
+  @media(max-width:460px){.ai-fields{grid-template-columns:1fr;gap:0}.ai-check{flex-wrap:wrap}}
+  [data-profile="desktop"] .ws-tiles button{background:var(--panel);padding:16px 19px}
+  [data-profile="desktop"] .ws-tiles button:hover{border-color:var(--icon)}
+  .ws-suspended{display:none!important}
+  [data-profile="desktop"]:not(.workspace-ready) .shell{visibility:hidden}
+  [data-profile="desktop"] #scopeSel{min-width:0;max-width:min(32vw,340px)}
+  [data-profile="desktop"] #orgName{font-size:12px}
+  [data-profile="desktop"] .side .grp{margin-top:22px}
+  [data-profile="desktop"] #s-overview .head{margin-bottom:20px}
+  .ws-empty{margin:clamp(32px,13vh,150px) auto 0;max-width:590px}
+  .ws-empty h1{font-size:28px;letter-spacing:-.04em;margin:12px 0 4px}
+  .ws-empty>.ico{height:38px;width:38px;color:var(--icon)}
+  .ws-empty p{color:var(--mut);font-size:14px;margin:0 0 24px}
+  .ws-add{display:flex;gap:8px;flex-wrap:wrap}
+  .ws-add .inp{flex:1 1 220px;height:36px}
+  .ws-add .btn{height:36px}
+  .ws-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ws-tiles button .ico{color:var(--icon);width:17px;height:17px}
+  .ws-tiles button:hover,.ws-action:hover{border-color:var(--icon);background:var(--hover)}
+  .ws-tiles .note{display:block;margin-top:7px}
+  .ws-cols{display:grid;gap:14px;grid-template-columns:minmax(0,1.7fr) minmax(265px,1fr);margin-bottom:14px}
+  .ws-list{display:grid;gap:0}
+  .ws-item{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line);color:inherit}
+  .ws-item:hover{text-decoration:none;color:var(--link)}
+  .ws-item .detail{min-width:0;flex:1;overflow-wrap:anywhere}
+  .ws-item .rmeta{display:block;margin-top:3px}
+  .ws-item strong{font-size:13.5px;font-weight:600}
+  .ws-repos .tw{overflow-x:auto}
+  .ws-repos .t td:first-child{min-width:155px;overflow-wrap:anywhere}
+  .ws-repos .t td:last-child{white-space:nowrap;text-align:right}
+  .ws-repos .t .btn{margin:2px;height:27px}
+  .ws-repos .t .rmeta{display:block;margin:3px 0}
+  .ws-repos .t .ico{vertical-align:text-bottom;margin-right:5px;color:var(--icon)}
+  .ws-repos .t .scope-link{overflow-wrap:anywhere;text-align:left}
+  .ws-form label{display:grid;gap:5px;margin:10px 0;font-size:13px}
+  .ws-form select,.ws-form input{width:100%;max-width:100%}
+  .ws-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .ws-flag{color:var(--mut);font-size:12.5px}
+  .ws-error{color:var(--crit);margin:8px 0;overflow-wrap:anywhere}
+  .ws-error:empty{display:none}
+  .ws-tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 18px}
+  .ws-tabs a{font-weight:550;color:var(--mut);padding:0 0 10px}
+  .ws-tabs [aria-current]{border-bottom:2px solid var(--acc);color:var(--fg)}
+  .ws-choice{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}
+  [data-profile=desktop] .ws-choice .btn{height:auto;padding:10px 12px;white-space:normal;overflow-wrap:anywhere}
+  @media(max-width:1040px){.ws-cols{grid-template-columns:minmax(0,1fr)}}
+  @media(max-width:920px){.ws-tiles{grid-template-columns:1fr 1fr}}
+  @media(max-width:540px){[data-profile=desktop] #commands,[data-profile=desktop] .brand .g{display:none}
+    [data-profile=desktop] #scopeSel{max-width:45vw}.ws-tiles{gap:8px}.ws-item{gap:8px}}
+  @media(max-width:700px){
+    .ranking.ws-repos .tw{max-height:none}
+    .ws-repos .t,.ws-repos .t tbody{display:block}
+    .ws-repos .t thead{display:none}
+    .ws-repos .t tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;padding:12px 14px;border-top:1px solid var(--line)}
+    .ws-repos .t tbody td{border:0;text-align:left;padding:0}
+    .ws-repos .t td:first-child,.ws-repos .t td:last-child,.ws-repos .t td:nth-child(2){grid-column:1/-1}
+    .ws-repos .t td:nth-child(3){grid-row:3/5;grid-column:1}
+    .ws-repos .t td:nth-child(4)::before{content:"Critical  ";color:var(--mut)}
+    .ws-repos .t td:nth-child(5)::before{content:"High  ";color:var(--mut)}
+    .ws-repos .t td:last-child{text-align:left}
+    #auditRoot .seg{flex-wrap:wrap}
+  }
+  .repo-field{display:flex;align-items:stretch;width:340px;max-width:100%;min-width:0}
+  .repo-field .inp{flex:1;border-radius:6px 0 0 6px}
+  .repo-field .btn{height:auto;border-radius:0 6px 6px 0;margin-left:-1px;padding:0 10px}
+  .repo-field .inp:focus{position:relative}
+  .repo-field .ico,.repo-choice .ico{color:var(--icon)}
+  #repoPicker .inp{width:100%;margin-top:6px}
+  #repoPicker .choices{max-height:40vh;overflow-y:auto;margin:10px -6px 0;padding:3px}
+  .repo-choice{display:flex;align-items:center;gap:10px;padding:10px;width:100%;border:none;border-radius:6px;
+    background:none;cursor:pointer;text-align:left;font-size:13px;overflow-wrap:anywhere}
+  .repo-choice:hover,.repo-choice:focus-visible{background:var(--active)}
+  .repo-choice .note{display:block;margin:2px 0 0}
+  .repo-choice .current{margin-left:auto;font-size:12px;color:var(--mut)}
+  #repoPicker .message{margin:10px 0 0}
+  #repoPicker .message:empty{display:none}
   .inp::placeholder{color:var(--faint)}
   input[type=checkbox],input[type=radio]{accent-color:var(--acc)}
   label.note{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
@@ -554,6 +651,9 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   <symbol id="ic-track" viewBox="0 0 24 24">
     <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4.5z" fill="currentColor" fill-opacity=".1"/>
     <path d="M9 8h6"/>
+  </symbol>
+  <symbol id="ic-folder" viewBox="0 0 24 24">
+    <path d="M3 18V6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v1M3 18l2.5-7H23l-2.7 7.5A2.2 2.2 0 0 1 18 20H5a2 2 0 0 1-2-2Z"/>
   </symbol>
   <symbol id="ic-repos" viewBox="0 0 24 24">
     <path d="M4 18.5V6a3 3 0 0 1 3-3h12v13H6.5a2.5 2.5 0 0 0 0 5H20M18 16v5M9 3v7l2.5-1.5L14 10V3"/>
@@ -1049,6 +1149,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
 <div id="tip" aria-hidden="true"></div>
 
 <script src="jobs.js"></script>
+<!-- local assistance -->
+<!-- desktop assets -->
 <script src="graph.js"></script>
 <script src="diffview.js"></script>
 <script src="flow.js"></script>
@@ -1058,7 +1160,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
 "use strict";
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
 const APP=document.documentElement.getAttribute("data-shell")==="app";   // the app window, set in <head>
-
+const DESKTOP=document.documentElement.dataset.profile==="desktop";
+let desk;
 const scrollTopOfView=()=>(APP?$("#main"):window).scrollTo(0,0);
 
 /* DOM helpers: data strings always go in via textContent, never markup */
@@ -1322,6 +1425,21 @@ function showNoData(){
 }
 
 async function load(){
+  if(DESKTOP){
+    try{
+      const config=await LCJobs.request("api/config");
+      if(config.profile!=="desktop")throw new Error("This server does not support a local workspace.");
+      HOSTED=TOOLS=true;MODE="local";
+      if(!desk)desk=window.createDesktop(window.LC,config,go);
+      if(!await desk.load())return;
+      const r=route();go(r.s||"overview",r.p);
+    }catch(e){
+      document.documentElement.classList.add("workspace-ready");
+      $("#main").replaceChildren(el("div",{class:"card",role:"alert"},"Cannot open the workspace. "+e.message,
+        el("button",{class:"btn",onclick:()=>location.reload()},"Retry")));
+    }
+    return;
+  }
   let r;
   try{
     r=await fetch("api/dashboard"+(TOKEN?"?token="+encodeURIComponent(TOKEN):""));
@@ -2754,23 +2872,110 @@ function asOf(){const at=(RAW||D||{}).generated_at;return at?"Updated "+localTim
    Cloned repos (the #auRepos datalist every repo input uses) and a repo's branches and commits. */
 let REPOS=[];
 const REFS={};
-function auRepoList(){
+function repoOptions(){
   return LCJobs.request("api/repos").then(d=>{
     REPOS=d.cloned||[];
     const dl=$("#auRepos");dl.textContent="";
     REPOS.forEach(x=>dl.append(el("option",{value:x})));
-    return REPOS;
-  }).catch(()=>REPOS);
+    return d;
+  });
+}
+function auRepoList(){return repoOptions().then(()=>REPOS).catch(()=>REPOS)}
+
+/* Keep path/URL entry and the datalist. The explicit chooser also works when the field is already filled. */
+function repoField(input,{multiple=false,onPick}={}){
+  if(desk&&!multiple&&["impact","flow","map","inv"].includes(state.section)){
+    input.hidden=true;
+    return input;
+  }
+  const slot=multiple?"others":"repo";
+  const showName=()=>{
+    input.title=input.value;
+    if(document.activeElement!==input)input.scrollLeft=input.scrollWidth;
+  };
+  requestAnimationFrame(showName);
+  input.addEventListener("blur",showName);
+  input.addEventListener("repo-picked",showName);
+  input.addEventListener("repo-picked",onPick||(()=>input.dispatchEvent(new Event("change"))));
+  const button=el("button",{type:"button",class:"btn","aria-haspopup":"dialog",
+    "aria-label":multiple?"Choose another repository":"Choose repository",
+    onclick:()=>openRepoPicker(input.closest("section"),slot)},icon("folder"),"Choose repo");
+  return el("span",{class:"repo-field","data-slot":slot},input,button);
+}
+function openRepoPicker(section,slot){
+  const multiple=slot==="others";
+  // A job can redraw the toolbar while the native dialog is open. Use the live field in the same view.
+  const field=()=>$('.repo-field[data-slot="'+slot+'"] input',section);
+  const dialog=el("dialog",{id:"repoPicker",class:"lc","aria-labelledby":"repoPickTitle"});
+  const search=el("input",{type:"search",class:"inp",placeholder:"Search repositories",autocomplete:"off",
+    "aria-label":"Search repositories",autofocus:true});
+  const list=el("div",{class:"choices"});
+  const message=el("p",{class:"note message",role:"status"},"Loading repositories…");
+  const cancel=el("button",{type:"button",class:"btn",onclick:()=>dialog.close()},"Cancel");
+  const browse=el("button",{type:"button",class:"btn pri",hidden:true,onclick:chooseFolder},icon("folder"),"Browse folders…");
+  dialog.append(el("div",{class:"dlg"},el("h2",{id:"repoPickTitle"},"Choose a repository"),
+    search,list,message,el("div",{class:"acts"},cancel,browse)));
+  document.body.append(dialog);
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  dialog.showModal();
+
+  function choose(repo){
+    if(!dialog.open)return;
+    dialog.close();
+    const input=field();
+    if(!input||section.hidden)return;
+    const values=multiple?input.value.split(",").map(x=>x.trim()).filter(Boolean):[];
+    input.value=[...new Set([...values,repo])].join(",");
+    input.dispatchEvent(new Event("repo-picked"));
+  }
+  async function chooseFolder(){
+    browse.disabled=true;
+    message.textContent="Choose a Git repository in the folder window.";
+    try{
+      const d=await LCJobs.request("api/repos/pick",{method:"POST",headers:{"X-Lenscheck":"1"}});
+      if(d.repo)choose(d.repo);
+      else renderChoices();
+    }catch(e){message.textContent=e.message}
+    finally{browse.disabled=false}
+  }
+  function renderChoices(){
+    const q=search.value.trim().toLowerCase(),current=field()?.value;
+    const matches=REPOS.filter(r=>r.toLowerCase().includes(q));
+    list.replaceChildren(...matches.map(r=>{
+      const name=MODE==="local"?r.split(/[/\\]/).pop():r;
+      return el("button",{type:"button",class:"repo-choice",onclick:()=>choose(r)},icon("repos"),
+        el("span",null,el("strong",null,name),r!==name?el("span",{class:"note"},r):null),
+        r===current?el("span",{class:"current"},"Current"):null);
+    }));
+    message.textContent=matches.length?"":q?"No matching repositories.":!browse.hidden?
+      "Browse folders to choose a Git repository on this computer.":"No repositories listed yet. Enter "+window.LC.repoHint+" in the repository field.";
+  }
+  repoOptions().then(d=>{
+    browse.hidden=!d.folder_picker;
+    search.hidden=!REPOS.length;
+    renderChoices();
+    if(!REPOS.length&&!browse.hidden)browse.focus();
+  }).catch(e=>{message.textContent="Could not load repositories. "+e.message});
+  search.addEventListener("input",renderChoices);
+  search.addEventListener("keydown",e=>{
+    if(e.key==="Enter")list.firstElementChild?.click();
+    if(e.key==="ArrowDown"){e.preventDefault();list.firstElementChild?.focus()}
+  });
+  list.addEventListener("keydown",e=>{
+    if(e.key==="ArrowDown"){e.preventDefault();e.target.nextElementSibling?.focus()}
+    if(e.key==="ArrowUp"){e.preventDefault();(e.target.previousElementSibling||search).focus()}
+  });
 }
 /* the repo a view opens on when its link names none: this server's own (local), else the one picked in the top
    bar, else the only one there is (a single-repo dashboard) */
 function defaultRepo(){
+  if(desk)return desk.selected();
   if(MODE==="local")return DEFAULT_REPO;
   if(OK_REPOS.length===1&&OK_REPOS[0].slug)return OK_REPOS[0].slug;
   return REPOS.length===1?REPOS[0]:"";
 }
 function refsOf(slug){   // cached once the repo is cloned
-  if(REFS[slug]&&REFS[slug].cloned)return Promise.resolve(REFS[slug]);
+  if(!DESKTOP&&REFS[slug]&&REFS[slug].cloned)return Promise.resolve(REFS[slug]);
   return LCJobs.request("api/refs?repo="+encodeURIComponent(slug)).then(d=>{REFS[slug]=d;return d})
     .catch(()=>({cloned:false,branches:[],commits:[]}));
 }
@@ -2782,12 +2987,12 @@ async function toolsOnly(){
   let c={};try{c=await LCJobs.request("api/config")}catch(e){}
   if(!c.hosted){showNoData();return}
   TOOLS=true;HOSTED=true;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";DEMO_ONLY=!!c.demo_only;
-  const org=$("#orgName");if(org)org.textContent=MODE==="local"?"local":NAME;
+  const org=$("#orgName");if(org)org.textContent=MODE==="local"?(APP?"Local workspace":"local"):NAME;
   $$(".side .hosted").forEach(n=>{n.hidden=false});
   DATA_SECTIONS.forEach(x=>{const b=$('.nav-item[data-s="'+x+'"]');if(b)b.hidden=true});
   if(DEMO_ONLY)$$(".nav-item[data-s]").forEach(b=>{b.hidden=b.dataset.s!=="impact"});   // a public demo server: examples only
   $$(".side .grp").forEach(g=>{let n=g.nextElementSibling,any=false;
-    while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden)any=true;n=n.nextElementSibling}
+    while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden&&(!APP||n.dataset.s))any=true;n=n.nextElementSibling}
     g.hidden=!any});
   $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(c=>{c.hidden=true});   // the rule table reads dashboard.json
   REFRESH_OK="dashboard_job" in c;
@@ -2965,7 +3170,7 @@ document.addEventListener("keydown",e=>{
 window.matchMedia("(max-width:860px)").addEventListener("change",()=>toggleSections(false));
 $("#scoreSearch").addEventListener("input",renderScoreboard);
 segWire("range",v=>{state.range=+v;renderOverview()});
-$("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
+if(!DESKTOP)$("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
 segWire("mxKind",v=>{mxKind=v;renderShared()});
 segWire("piiFilter",v=>{piiFilter=v;renderPII()});
 segWire("prSev",v=>{prSev=v;renderPRs()});
@@ -3006,6 +3211,12 @@ function invRule(id){   // a rule id → the statement the Invariants table is k
   return id;
 }
 function go(s,p){p=p||{};ROUTED=location.hash;
+  $("#repoPicker")?.close();
+  if(DESKTOP){
+    if(!desk||!desk.ready())return;
+    if(!desk.valid(s)){s="overview";p={};setParams(s,p)}
+    p=desk.enter(s,p);
+  }
   if(APP&&s!==state.section)scrollTopOfView();
   if(!SECTIONS.includes(s))s="overview";state.section=s;
   if($("#sections").classList.contains("open")){
@@ -3016,9 +3227,17 @@ function go(s,p){p=p||{};ROUTED=location.hash;
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   if(APP){const l=$('.nav-item[data-s="'+s+'"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
   tip.hide();
+  if(desk){
+    if(s==="tracked")$('.nav-item[data-s="audit"]').setAttribute("aria-current","page");
+    if(!desk.render(s,p)){
+      if(VW.want)unmountView(VW.want);
+      if(VW.cur)unmountView(VW.cur);
+      return;
+    }
+  }
   if(s==="overview"&&!TOOLS)requestAnimationFrame(renderOverview);
   if(s==="impact")mountView("impact",$("#impactRoot"),p);else unmountView("impact");
-  if(s==="audit")mountView("audit",$("#auditRoot"),p);else unmountView("audit");
+  if(s==="audit"&&!DESKTOP)mountView("audit",$("#auditRoot"),p);else unmountView("audit");
   if(s==="tracked")mountView("tracked",$("#trackedRoot"),p);else unmountView("tracked");
   if(s==="map")mountView("map",$("#mapRoot"),p);else unmountView("map");
   if(s==="crossrepo")mountView("crossrepo",$("#crossrepoRoot"),p);else unmountView("crossrepo");
@@ -3047,6 +3266,9 @@ function palCommands(){
   cmds.push({label:"Open command palette",symbol:icon("search"),key:"Ctrl+K",run:palOpen},
             {label:"Reload data",symbol:icon("refresh"),key:"Ctrl+R",run:load},
             {label:"Keyboard shortcuts",symbol:icon("keys"),key:"?",run:showKeys});
+  if(desk)cmds.push({label:"Preferences",symbol:icon("settings"),run:()=>$("#preferences").click()},
+                   {label:"Add repo",symbol:icon("folder"),run:()=>desk.add()},
+                   {label:"Tracked findings",symbol:icon("track"),run:()=>{location.hash="tracked"}});
   if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});
   cmds.push({label:"Toggle theme",symbol:$("#themeBtn .ico"),hint:"",run:()=>$("#themeBtn").click()},
             {label:"About Lenscheck",symbol:icon("info"),hint:"",run:()=>$("#about").showModal()});
@@ -3130,12 +3352,13 @@ if(APP){
 }
 
 /* what views in their own file (web/views/*.js) may use */
-window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
+window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,app:APP,
+  get desktop(){return desk},
   get mode(){return MODE},get defaultRepo(){return defaultRepo()},get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},
-  repos:auRepoList,refsOf,mapOn,route};
+  repos:auRepoList,repoField,refsOf,mapOn,route};
 
 let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview"&&D&&$("#tiles"))renderOverview()},150)});
 
