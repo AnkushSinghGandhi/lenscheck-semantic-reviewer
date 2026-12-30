@@ -1020,6 +1020,7 @@ class FactCollector(ast.NodeVisitor):
         self.write_cols = {}   # (model, file, line) -> set of column names, or None = written, cols unknown
         self.where_only = set()  # ids of filter()/exclude() Call nodes that are only an UPDATE/DELETE
                                  # WHERE clause (no SELECT) — their read must not be recorded
+        self.twilio_lookups = set()  # resource selectors already reported with their final method
         self.external = []     # (root, dest, file, line)
         self.async_ = []       # (mechanism, target, file, line)
         self.pii = []          # (attr, file, line)
@@ -1457,15 +1458,21 @@ class FactCollector(ast.NodeVisitor):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
-                # Twilio exposes operations through a resource, e.g. client.messages.create().
-                if not c and isinstance(f.value, ast.Attribute):
-                    receiver = f.value.value
+                # client.messages.create() and client.messages(sid).fetch() each make one call.
+                # shortcut: only one resource level is tracked, not chains such as client.api.v2010.accounts.
+                destination = node
+                resource = f.value.func if isinstance(f.value, ast.Call) else f.value
+                if not c and isinstance(resource, ast.Attribute):
+                    receiver = resource.value
                     owner = self.ext_clients.get(_receiver_key(receiver) or "")
                     if not owner and isinstance(receiver, ast.Call):
                         owner = _client_of(receiver, self.index,
                                            os.path.join(self.index.root, self.file) if self.index else None)
                     if owner and owner[0] == "twilio":
-                        c = owner
+                        c = (f"twilio.{resource.attr}", owner[1])
+                        if isinstance(f.value, ast.Call):
+                            self.twilio_lookups.add(f.value)
+                            destination = f.value
                 if not c and isinstance(f.value, ast.Call):
                     c = _client_of(f.value, self.index,
                                    os.path.join(self.index.root, self.file) if self.index else None)
@@ -1475,8 +1482,9 @@ class FactCollector(ast.NodeVisitor):
                     sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
                     lib = _http_lib(self.index, svc, sfile) if sfile else None
                     c = (lib, _HTTP_VERBS) if lib else None
-                if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
-                    self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+                if c and node not in self.twilio_lookups and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
+                    dest = "email" if c[0] == "mail" else _dest_of(destination, self.str_vars)
+                    self.external.append((f"{c[0]}.{f.attr}", dest, fl, ln))
                     if c[0] in _KAFKA_PRODUCERS:
                         kafka_sink = f"{c[0]}.{f.attr}"
             es = self._es_call(node, f) if len(self.external) == n_ext else None
