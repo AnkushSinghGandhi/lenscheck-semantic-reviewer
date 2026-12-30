@@ -161,7 +161,11 @@ def local_repo(rid):
     if gitutil.is_url(rid):
         return gitutil.cached_clone(rid)
     path = os.path.realpath(os.path.expanduser(rid))
-    return path if os.path.isdir(os.path.join(path, ".git")) else None
+    marker = os.path.join(path, ".git")
+    if os.path.isdir(marker):
+        return path
+    # Linked worktrees and submodules have a .git file pointing to the real Git directory.
+    return path if os.path.isfile(marker) and gitutil.git_toplevel(path) == path else None
 
 
 def canon(rid):
@@ -179,7 +183,7 @@ def worktree_sha(path):
     for rel in _git(path, "ls-files", "--others", "--exclude-standard").splitlines():
         try:
             st = os.stat(os.path.join(path, rel))
-            untracked.append(f"{rel}:{st.st_size}:{int(st.st_mtime)}")
+            untracked.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
         except OSError:
             pass
     return "wt-" + _hash(head, hashlib.sha1(d).hexdigest(), *untracked)
@@ -385,15 +389,26 @@ def run_job(ctx, spec):
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
-    if kind in ("audit", "map"):
+    remote_policy = kind == "audit" and ctx.get("desktop") and (ctx.get("policy") or "").startswith("github:")
+    if remote_policy:
+        try:
+            pol, _ = policy_mod.load(ctx["policy"])
+            work["mode"] = policy_mod.resolve(pol, spec["repo"], None)["mode"]
+            exceptions = list(policy_mod.accepted_for(pol, spec["repo"]).values())
+        except Exception:
+            exceptions = None
+    elif kind in ("audit", "map"):
         work["mode"] = _mode(ctx, spec["repo"])
     if kind == "flow":
         work.update(sha=local_sha(ctx, dict(spec, others=None)) if spec.get("others") else sha,   # its own commit
                     others=[_at(_clone(ctx, s), local_sha(ctx, {"kind": "audit", "repo": s, "branch": b}))
                             for s, b in map(_repo_branch, spec.get("others") or [])],
-                    explain=bool(spec.get("explain")) and bool(ctx.get("local")),   # Claude never runs on a shared server
+                    explain=bool(spec.get("explain")) and bool(ctx.get("local")) and not ctx.get("desktop"),
                     refresh=bool(spec.get("refresh")))
-    return sha, _analyze(ctx, work)
+    data = _analyze(ctx, work)
+    if remote_policy:
+        data.update(policy_source=ctx["policy"], exceptions=exceptions or [], policy_error=exceptions is None)
+    return sha, data
 
 
 def _at(path, sha):

@@ -68,7 +68,8 @@
   /* ---- the picker ---- */
   function modes() {
     const demos = (S.demos || []).length ? [["demo", "Example"]] : [];
-    return L.demoOnly ? demos : demos.concat(MODES);
+    const modes = L.desktop && !L.desktop.isRemote(S.p.repo) ? MODES.filter(([key]) => key !== "pr") : MODES;
+    return L.demoOnly ? demos : demos.concat(modes);
   }
   function drawPicker() {
     const p = S.p, m = S.mode, box = S.pick;
@@ -82,11 +83,14 @@
       repo.addEventListener("change", () => {
         const v = repo.value.trim();
         if (v === p.repo) return;
+        stop();
         S.p = { repo: v };
-        S.refs = null; S.merges = null;
+        S.refs = null; S.merges = null; S.draft = null; S.shown = null;
+        S.body.textContent = ""; S.status.textContent = "Pick a change above.";
+        L.setParams("impact", S.p);
         drawPicker(); drawOthers(); loadRefs();
       });
-      box.append(repo);
+      box.append(L.repoField(repo));
     }
     box.append(seg);
     const refs = S.refs || {}, branches = refs.branches || [];
@@ -505,7 +509,7 @@
     drawPicker();
     const mine = S;
     // Only the local server serves example reviews. The hosted dashboard has no demos route.
-    const examples = L.mode === "hosted" ? Promise.resolve({ demos: [] }) : LCJobs.request("api/demos");
+    const examples = L.desktop || L.mode === "hosted" ? Promise.resolve({ demos: [] }) : LCJobs.request("api/demos");
     examples.then(d => {
       if (S !== mine) return;
       S.demos = d.demos || [];
@@ -518,7 +522,7 @@
     L.repos().then(list => {
       if (S !== mine) return;
       if (!S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); }   // known once listed
-      S.repos = list; drawOthers();
+      S.repos = L.desktop ? L.desktop.openRepos() : list; drawOthers();
       if (complete(S.p)) show();      // after the repo list, so the default "reach into" set is known
       else S.status.textContent = "Pick a repo and a change above.";
     });

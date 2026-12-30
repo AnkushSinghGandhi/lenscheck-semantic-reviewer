@@ -90,7 +90,7 @@
     add.addEventListener("keydown", e => { if (e.key === "Enter") doAdd(); });
     const cross = el("input", { type: "checkbox", checked: S.cross, disabled: S.targets.length < 2 });
     cross.addEventListener("change", () => { S.cross = cross.checked; load(); });
-    box.append(add, el("button", { class: "btn", type: "button", onclick: doAdd }, "Add repo"),
+    box.append(L.repoField(add, { onPick: doAdd }), el("button", { class: "btn", type: "button", onclick: doAdd }, "Add repo"),
       el("button", { class: "btn", type: "button", onclick: () => { if (S.targets.length) refresh(S.targets); } }, "Refresh all"),
       el("label", { class: "note", title: "Marks endpoints that write a table another picked repo uses" }, cross,
         " shared tables across these repos"));

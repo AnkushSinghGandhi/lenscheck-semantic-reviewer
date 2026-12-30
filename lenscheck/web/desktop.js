@@ -1,0 +1,447 @@
+/* Loaded only by the dedicated desktop server. Overview and Findings share one read-only snapshot. */
+window.createDesktop = function (L, config, go) {
+  "use strict";
+  const { el, $, $$, icon, hashOf } = L;
+  const labels = { overview: "Overview", impact: "Review changes", audit: "Findings", map: "Repo map",
+    flow: "Trace flow", inv: "Repository rules", crossrepo: "Cross-repo", tracked: "Tracked" };
+  const subtitles = {
+    impact: "Compare branches, commits or merges. Select other repositories to check downstream effects.",
+    map: "Explore endpoints, background jobs and the data they touch.",
+    flow: "Follow an entrypoint or saved journey through the code.",
+    inv: "Inspect the rules this repository follows and the evidence behind them.",
+    crossrepo: "Select repositories to see shared tables, API calls and background tasks."
+  };
+  const severities = { "🔴": "crit", "🟠": "high", "🟡": "med", "🟢": "low" };
+  const status = { fresh: "Current", unscanned: "Not scanned", running: "Scanning…", queued: "Queued",
+    missing: "Folder missing", failed: "Scan failed", stale: "Changes since scan", incomplete: "Incomplete", blocked: "Unavailable" };
+  const single = ["impact", "map", "flow", "inv"];
+  const active = state => ["running", "queued"].includes(state);
+  const unavailable = r => ["missing", "blocked"].includes(r.state);
+  const busy = r => active(r.state) || active(r.base_state);
+  const priority = r => ["🔴", "🟠"].includes(r.sev);
+  const button = (label, fn, cls = "", attrs = {}) => el("button", { type: "button", class: "btn " + cls,
+    onclick: fn, ...attrs }, label);
+  const link = (label, section, params, cls = "btn") => el("a", { href: hashOf(section, params), class: cls }, label);
+  const api = (path, body) => LCJobs.request(path, { method: "POST", body: JSON.stringify(body),
+    headers: { "X-Lenscheck": "1", "Content-Type": "application/json" } });
+  const scope = $("#scopeSel"), alert = el("div", { class: "ws-error", role: "alert" });
+  let data, timer, generation = 0, view, params, message = "", scanning = false;
+  function basename(path) { return path.replace(/\/+$/, "").split("/").pop().replace(/\.git$/, ""); }
+  function name(repo) {
+    const others = data.repos.filter(r => basename(r.repo) === basename(repo));
+    if (others.length < 2) return basename(repo);
+    const chunks = repo.split("/");
+    let depth = 2;
+    while (depth < chunks.length && others.some(r => r.repo !== repo &&
+      r.repo.split("/").slice(-depth).join("/") === chunks.slice(-depth).join("/"))) depth++;
+    return chunks.slice(-depth).join("/");
+  }
+  const selected = () => data.scope || (data.repos.length === 1 ? data.repos[0].repo : "");
+  const inScope = row => data.repos.some(r => r.repo === row.repo && (!data.scope || data.scope === r.repo));
+  const openRepos = () => data.repos.filter(r => !unavailable(r)).map(r => r.repo);
+  const isRemote = repo => !!data.repos.find(r => repo === r.repo && r.remote);
+  const ref = r => r.branch || (r.current ? r.current + " · working tree" : "Working tree");
+  const valid = s => config.views.includes(s) && Object.hasOwn(labels, s);
+  const fail = err => { alert.textContent = err.message || String(err); };
+  let enabled = false;
+  try { enabled = localStorage.getItem("lenscheck.assistance") === "on"; } catch (_) {}
+  function preferences() {
+    const d = dialog("Preferences");
+    const option = el("input", { type: "checkbox", checked: enabled });
+    option.addEventListener("change", () => {
+      enabled = option.checked;
+      try { localStorage.setItem("lenscheck.assistance", enabled ? "on" : "off"); } catch (_) {}
+      if (view === "audit" || view === "flow") go(view, params);
+    });
+    const settings = el("div", { class: "ai-settings" });
+    d.body.append(el("label", { class: "ai-enable" }, option, "AI Assistant"),
+      el("p", { class: "note" }, "Show Ask AI on current Critical and High findings and single-repository traces."),
+      settings, el("div", { class: "acts" }, button("Toggle theme", () => $("#themeBtn").click()), button("Done", d.close, "pri")));
+    window.agentPreferences(settings);
+  }
+  function setup() {
+    // A resumed laptop can wake with a suspended poll or an out-of-date working tree.
+    window.addEventListener("focus", () => {
+      if (view === "overview" && !$("dialog[open]") && !scanning && data?.repos.length) refresh();
+    });
+    $("#orgName").textContent = "Local";
+    $(".top").setAttribute("aria-label", "Workspace controls");
+    $("#dataStatus").replaceWith(alert);
+    const nav = $("#sections"), actions = $("#appActions"), about = $("#aboutBtn");
+    const buttons = [];
+    for (const key of config.views) {
+      if (!valid(key)) continue;
+      const b = $('.nav-item[data-s="' + key + '"]');
+      if (key === "inv") buttons.push(el("div", { class: "grp" }, "More tools"));
+      if (key !== "tracked") {
+        b.hidden = false;
+        $(".lbl", b).textContent = labels[key];
+        buttons.push(b);
+      }
+      if (subtitles[key]) {
+        $("#h-" + key).textContent = labels[key];
+        $("#s-" + key + " .head p").textContent = subtitles[key];
+      }
+    }
+    actions.prepend(el("button", { class: "nav-item", id: "preferences", type: "button", onclick: preferences },
+      icon("settings"), el("span", { class: "lbl" }, "Preferences")));
+    nav.replaceChildren(...buttons, actions, about);
+    $$("#main > section").filter(s => !valid(s.id.slice(2))).forEach(s => s.remove());
+    $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(n => n.remove());
+    $("#s-overview").replaceChildren();
+    for (const key of ["audit", "tracked"]) {
+      const head = $("#s-" + key + " .head");
+      head.replaceChildren(el("h1", { id: "h-" + key }, "Findings"));
+      head.after(el("div", { class: "ws-tabs" }, link("All findings", "audit", {}, ""),
+        link("Tracked by me", "tracked", {}, "")));
+    }
+    scope.addEventListener("change", () => select(scope.value));
+    scope.after(button([icon("folder"), "Add repo"], () => add(), "", { id: "addRepo" }));
+    document.documentElement.classList.add("workspace-ready");
+  }
+
+  function toolbar() {
+    scope.replaceChildren(el("option", { value: "" }, "All repos (" + data.repos.length + ")"),
+      ...data.repos.map(r => el("option", { value: r.repo }, name(r.repo) + (r.branch || r.current ? " · " + (r.branch || r.current) : ""))));
+    scope.hidden = !data.repos.length;
+    scope.value = data.scope || "";
+    scope.title = data.scope || "All open repositories";
+    $("#addRepo").hidden = !data.repos.length;
+  }
+
+  async function load() {
+    const id = ++generation;
+    clearTimeout(timer);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    let result;
+    try { result = await LCJobs.request("api/workspace", { signal: controller.signal, cache: "no-store" }); }
+    finally { clearTimeout(timeout); }
+    if (id !== generation) return false;
+    if (!data) setup();
+    data = result;
+    toolbar();
+    return true;
+  }
+  function navigate(section, p = {}) {
+    const hash = hashOf(section, p);
+    if (location.hash === hash) go(section, p);
+    else location.hash = hash;
+  }
+  async function update(body, next = "overview") {
+    await api("api/workspace", body);
+    if (await load()) navigate(next);
+  }
+  function select(repo, next = view) {
+    update({ action: "scope", repo }, next).catch(fail);
+  }
+
+  function dialog(title) {
+    const d = el("dialog", { class: "lc", "aria-label": title });
+    const body = el("div", { class: "dlg" }, el("h2", null, title));
+    d.append(body); document.body.append(d);
+    d.addEventListener("close", () => d.remove(), { once: true });
+    d.showModal();
+    return { body, close: () => d.close() };
+  }
+
+  function addForm(close, previous) {
+    const error = el("div", { class: "ws-error", role: "alert" });
+    const path = el("input", { class: "inp", placeholder: "Repository path or Git URL", "aria-label": "Repository path or Git URL",
+      autocomplete: "off", spellcheck: "false" });
+    async function submit(value) {
+      if (!value.trim()) { path.focus(); return; }
+      try {
+        await update(previous ? { action: "reconnect", repo: previous, path: value } : { action: "add", repo: value });
+        if (close) close();
+      } catch (e) { error.textContent = e.message; }
+    }
+    const browse = button([icon("folder"), "Choose repo"], async () => {
+      browse.disabled = true;
+      try {
+        const d = await api("api/repos/pick", {});
+        if (d.repo && path.isConnected) await submit(d.repo);
+      } catch (e) { error.textContent = e.message; }
+      finally { browse.disabled = false; }
+    }, "pri");
+    const form = el("form", { class: "ws-add", onsubmit: e => { e.preventDefault(); submit(path.value); } },
+      config.folder_picker ? browse : null, path,
+      el("button", { type: "submit", class: "btn" + (config.folder_picker ? "" : " pri") }, previous ? "Reconnect" : "Add repo"));
+    return el("div", null, form, error);
+  }
+  function add(previous) {
+    const d = dialog(previous ? "Reconnect " + name(previous) : "Add a repository");
+    d.body.append(el("p", { class: "note" }, "Choose the folder containing .git, or paste a path or Git URL."),
+      addForm(d.close, previous), el("div", { class: "acts" }, button("Cancel", d.close)));
+    $("input", d.body).focus();
+  }
+
+  async function settings(r) {
+    const d = dialog(name(r.repo));
+    const fields = el("div", { class: "ws-form" });
+    const error = el("div", { class: "ws-error", role: "alert" });
+    const save = button("Save", async () => {
+      try {
+        await update({ action: "refs", repo: r.repo, branch: branch.value, base: base.value });
+        d.close();
+      } catch (e) { error.textContent = e.message; }
+    }, "pri");
+    const remove = button("Remove from workspace", async () => {
+      try { await update({ action: "remove", repo: r.repo }); d.close(); }
+      catch (e) { error.textContent = e.message; }
+    }, "ghost");
+    d.body.append(el("p", { class: "note mono", style: "overflow-wrap:anywhere" }, r.repo), fields, error,
+      el("p", { class: "note" }, "These choices never switch branches or delete files."),
+      el("div", { class: "acts" }, remove, button("Cancel", d.close), save));
+    save.disabled = true;
+    if (unavailable(r)) { save.hidden = true; return; }
+    const result = await L.refsOf(r.repo);
+    const pick = (value, none) => el("select", { class: "inp" }, el("option", { value: "" }, none),
+      [...new Set([value, ...result.branches].filter(Boolean))].map(b => el("option", { value: b, selected: b === value }, b)));
+    const branch = pick(r.branch, "Working tree"), base = pick(r.base, "No comparison");
+    fields.append(el("label", null, "Scan", branch), el("label", null, "Compare with", base));
+    if (!result.cloned) fields.append(el("p", { class: "note" }, "Scan once to load branches."));
+    save.disabled = false;
+  }
+
+  async function scan(repos) {
+    if (scanning) return;
+    scanning = true;
+    message = "";
+    const errors = [];
+    try {
+      for (const r of repos.filter(r => !unavailable(r) && !busy(r))) {
+        for (const branch of new Set([r.branch || "", ...(r.base ? [r.base] : [])])) {
+          try {
+            const response = await LCJobs.post({ kind: "audit", repo: r.repo, branch });
+            const note = response.jobs[0].note;
+            if (note && note !== "running") errors.push(name(r.repo) + " — " +
+              (note === "throttled" ? "Recently scanned. Retry in a minute." : note));
+          } catch (e) { errors.push(name(r.repo) + " — " + e.message); }
+        }
+      }
+    } finally {
+      scanning = false;
+      message = errors.join(" ");
+      refresh();
+    }
+  }
+  async function refresh() {
+    if (!["overview", "audit"].includes(view)) return;
+    try {
+      if (await load() && ["overview", "audit"].includes(view)) go(view, params);
+    } catch (e) {
+      fail(e);
+      if (data.repos.some(busy)) timer = setTimeout(refresh, 2500);
+    }
+  }
+
+  function refreshOnReturn() {
+    const id = generation;
+    setTimeout(() => { if (view === "overview" && generation === id) refresh(); }, 80);
+  }
+
+  function enter(section, p) {
+    clearTimeout(timer);
+    if (section === "overview" && view && view !== "overview") refreshOnReturn();
+    if (section !== view) $("#assistPanel")?.close();
+    view = section;
+    params = { ...p };
+    delete params.explain;
+    if (single.includes(view)) {
+      const repo = params.repo || selected();
+      const entry = data.repos.find(r => r.repo === repo);
+      if (entry && (!unavailable(entry) || (view === "map" && params.saved === "1"))) {
+        if (view === "map" && params.working === "1") params.branch = "";
+        if (view === "map" || view === "flow") params.branch = params.branch ?? entry.branch;
+        params.repo = repo;
+        scope.value = repo;
+        scope.title = repo;
+        if (view === "impact" && params.pr && !entry.remote) {
+          delete params.pr;
+          message = "PR review needs a GitHub URL. You can compare local branches here.";
+        }
+      } else {
+        params = {};
+        if (repo) message = "Add or reconnect the repository before opening this report.";
+      }
+    } else { scope.value = data.scope; scope.title = data.scope || "All open repositories"; }
+    return params;
+  }
+
+  function render(section, p) {
+    alert.textContent = message; message = "";
+    const host = $("#s-" + section);
+    $$(".ws-fallback").forEach(n => n.remove());
+    $$("#main > section > .ws-suspended").forEach(n => n.classList.remove("ws-suspended"));
+    if (section === "overview" && !data.repos.length) {
+      host.replaceChildren(el("div", { class: "ws-empty" }, icon("folder"), el("h1", { id: "h-overview" }, "Open a repository"),
+        el("p", null, "Review changes and track findings across your local projects. Add another repository at any time."),
+        addForm()));
+      return false;
+    }
+    if (single.includes(section) && !p.repo) {
+      [...host.children].filter(n => !n.classList.contains("head")).forEach(n => n.classList.add("ws-suspended"));
+      host.append(el("div", { class: "card ws-fallback" }, el("h2", null, "Choose a repository"),
+        el("div", { class: "ws-choice" }, openRepos().map(repo => button([icon("repos"), name(repo)], () => select(repo), "", { title: repo })),
+          button([icon("folder"), "Add repo"], () => add()))));
+      return false;
+    }
+    if (section === "tracked" || section === "audit") {
+      $$(".ws-tabs a", host).forEach(a => {
+        if (a.hash === "#" + section) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      });
+    }
+    if (section === "overview" || section === "audit") {
+      const repos = data.repos.filter(inScope), current = repos.filter(r => r.state === "fresh");
+      const rows = current.flatMap(r => r.rows);
+      const problems = rows.filter(f => priority(f) && !f.accepted).sort((a, b) =>
+        (a.sev === b.sev ? Number(!!b.new) - Number(!!a.new) : a.sev === "🔴" ? -1 : 1));
+      if (section === "overview") overview(host, repos, current, problems);
+      else findings($("#auditRoot"), repos, rows, problems, p);
+      if (repos.some(busy)) timer = setTimeout(refresh, 750);
+      return false;
+    }
+    return true;
+  }
+
+  function overview(host, repos, current, problems) {
+    const open = data.tracked.filter(t => inScope(t) && t.status === "open");
+    const available = repos.filter(r => !unavailable(r) && !busy(r));
+    const count = severity => current.length ? problems.filter(f => f.sev === severity).length : "—";
+    const comparable = current.filter(r => r.base && r.base_state === "fresh");
+    const coverage = current.length + " of " + repos.length + (repos.length === 1 ? " repository current" : " repositories current");
+    const scanLabel = repos.length === 1 ? "Scan repo" : "Scan all";
+    const title = el("div", { class: "head" }, el("div", null, el("h1", { id: "h-overview" }, "Overview"),
+      el("p", { role: "status" }, coverage, repos.some(busy) ? " · Scanning…" : "")),
+      el("div", { class: "ws-actions" }, button([icon("refresh"), "Reload"], refresh),
+        button(scanLabel, () => scan(repos), "pri", { disabled: !available.length })));
+    const metric = (label, symbol, n, note, section, args) => button([
+      el("div", { class: "label" }, icon(symbol), label), el("div", { class: "val" }, String(n)),
+      el("span", { class: "note" }, note)], () => navigate(section, args), "card tile ws-action",
+      { style: "display:block;height:auto;white-space:normal", "data-metric": symbol });
+    const cards = el("div", { class: "tiles ws-tiles" },
+      metric("Critical", "critical", count("🔴"), "Current scans", "audit", { severity: "crit" }),
+      metric("High", "high", count("🟠"), "Current scans", "audit", { severity: "high" }),
+      metric("New vs base", "impact", comparable.length ? problems.filter(f => f.new).length : "—",
+        comparable.length ? "Compared " + comparable.length + " of " + repos.length : "Choose a base in Repositories",
+        "audit", { filter: "new" }),
+      metric("Tracked by me", "track", open.length, "Open findings", "tracked"));
+    const panel = (label, to, items, empty) => el("section", { class: "card" },
+      el("div", { class: "ch" }, el("h2", null, label), link("View all", to, {}, "")),
+      items.length ? el("div", { class: "ws-list" }, items) : el("p", { class: "note" }, empty));
+    const queue = problems.slice(0, 5).map(f => link([L.sevBadge(severities[f.sev]),
+      el("span", { class: "detail" }, el("strong", null, f.rule || f.route || f.handler),
+        el("span", { class: "rmeta" }, name(f.repo), " · ", f.branch || "Working tree", f.loc ? " · " + f.loc : ""),
+        el("span", { class: "rmeta" }, f.why || "")), f.new ? el("span", { class: "chip acc" }, "New") : null, "→"],
+      "audit", { finding: String(problems.indexOf(f)), sha: f.sha, repo: f.repo, route: f.route }, "ws-item"));
+    const tracked = open.slice(0, 5).map(t => link([icon("track"), el("span", { class: "detail" },
+      el("strong", null, t.route || t.rule), el("span", { class: "rmeta" }, name(t.repo) + " · " +
+        (t.recheck?.verdict || (t.recheck?.state === "pending" ? "Rechecking…" : "Awaiting recheck"))))], "tracked", {}, "ws-item"));
+    host.replaceChildren(title, cards, repoTable(repos),
+      el("div", { class: "ws-cols" }, panel("Needs attention", "audit", queue,
+        current.length ? "No Critical or High findings in current scans." : "Scan a repository to see Critical and High findings here."),
+        panel("Tracked by me", "tracked", tracked, "Select Track on a finding to follow it here.")),
+      el("div", { class: "ws-actions" }, link("Accepted exceptions", "audit", { filter: "accepted" }, ""),
+        link("Unknowns", "audit", { filter: "unknown" }, ""), el("span", { class: "ws-flag" }, data.policy_note)));
+  }
+
+  function repoTable(repos) {
+    const table = el("table", { class: "t" }, el("thead", null, el("tr", null,
+      ["Repository", "Branch", "Last scan", "Critical", "High", "Actions"].map(text => el("th", { scope: "col" }, text)))));
+    const body = el("tbody");
+    for (const r of repos) {
+      const count = sev => r.sha && r.state === "fresh" ? String(r.rows.filter(f => !f.accepted && f.sev === sev).length) : "—";
+      const badge = r.state === "fresh" ? "ok" : busy(r) ? "gf run" : ["unscanned", "stale"].includes(r.state) ? "none" : "new";
+      const selectedRef = el("span", null, ref(r), r.base ? el("span", { class: "rmeta" },
+        "vs " + r.base + " · " + (status[r.base_state] || r.base_state)) : null);
+      body.append(el("tr", null,
+        el("td", null, icon("repos"), el("button", { class: "scope-link", title: r.repo, onclick: () => select(r.repo) }, name(r.repo)),
+          el("span", { class: "rmeta" }, r.remote ? "Git URL" : r.repo)),
+        el("td", null, selectedRef),
+        el("td", null, el("span", { class: "st " + badge }, status[r.state] || r.state),
+          r.computed_at ? el("span", { class: "rmeta", title: L.localTime(r.computed_at) }, L.ago(r.computed_at)) : null,
+          r.error ? el("span", { class: "rmeta" }, r.error) : null),
+        el("td", { class: "num" }, count("🔴")), el("td", { class: "num" }, count("🟠")),
+        el("td", null,
+          link("Saved APIs", "map", { repo: r.repo, saved: "1" }, "btn ghost"),
+          r.sha && r.state !== "fresh" ? link("Last report", "audit", { last: r.repo }) : null,
+          r.state === "missing" ? button("Reconnect", () => add(r.repo)) :
+            button(r.state === "failed" ? "Retry" : "Scan", () => scan([r]), "", { disabled: busy(r) || unavailable(r) }),
+          button("•••", () => settings(r), "ghost", { "aria-label": "Manage " + name(r.repo), title: "Branch, comparison base and removal" }))));
+    }
+    table.append(body);
+    return el("section", { class: "card ranking ws-repos", style: "margin-bottom:14px" },
+      el("div", { class: "ch" }, el("h2", null, "Repositories"),
+        repos.length > 1 ? link("Compare repositories", "crossrepo", {}, "btn ghost") : null),
+      el("div", { class: "tw" }, table));
+  }
+
+  function findings(host, repos, rows, problems, p) {
+    const last = p.last && repos.find(r => r.repo === p.last);
+    const filters = [["", "Critical & High"], ["new", "New vs base"], ["all", "All severities"],
+      ["accepted", "Accepted"], ["unknown", "Unknowns"]];
+    const filter = filters.some(([key]) => key === p.filter) ? p.filter : "";
+    if (p.severity && ["med","low"].includes(p.severity) && !filter) {
+      navigate("audit", { filter: "all", severity: p.severity }); return;
+    }
+    const initial = last ? last.rows : filter === "all" ? rows.filter(f => !f.accepted) :
+      filter === "accepted" ? rows.filter(f => f.accepted) : filter === "unknown" ? rows.filter(f => f.unknowns?.length) :
+      filter === "new" ? problems.filter(f => f.new) : problems;
+    const same = f => f && f.repo === p.repo && f.sha === p.sha && f.route === p.route;
+    const focus = p.finding !== undefined && problems[+p.finding];
+    const q = el("input", { class: "inp", type: "search", value: p.search || "", placeholder: "Search findings", "aria-label": "Search findings" });
+    const box = el("div", { class: "card" });
+    const activeFilter = key => !last && filter === key && !p.severity && p.finding === undefined;
+    const sev = el("select", { class: "inp", "aria-label": "Severity", onchange: () => navigate("audit", { filter, severity: sev.value }) },
+      el("option", { value: "" }, "Any severity"), Object.keys(L.SEV).map(k =>
+        el("option", { value: k, selected: p.severity === k }, L.SEV[k].l)));
+    const controls = el("div", { class: "filters" }, el("div", { class: "seg" },
+      filters.map(([key, label]) => el("button", { type: "button", "aria-pressed": String(activeFilter(key)),
+        onclick: () => navigate("audit", { filter: key }) }, label))), !last && p.finding === undefined ? sev : null, q);
+    function draw() {
+      const search = q.value.trim().toLowerCase();
+      const visible = initial.filter(f => (!p.severity || severities[f.sev] === p.severity) &&
+        (p.finding === undefined || (same(focus) && f === focus)) &&
+        (!search || [f.route, f.why, f.rule, f.repo, f.loc, f.handler].join(" ").toLowerCase().includes(search)));
+      const title = el("div", { class: "ch" }, el("h2", null, visible.length + (visible.length === 1 ? " finding" : " findings")),
+        link("Overview", "overview", {}, ""));
+      const note = p.finding !== undefined && !same(focus) ? "This report changed. Reopen the finding from Overview." :
+        filter === "new" && !repos.some(r => r.base_state === "fresh") ? "Choose a base in the repository menu and scan both branches." :
+        "No matches in these results.";
+      box.replaceChildren(title, ...(visible.length ? visible.map(f => finding(f, !!last)) : [el("p", { class: "note" }, note)]));
+    }
+    q.addEventListener("input", () => { params.search = q.value; draw(); });
+    const context = last ? "Last known report for " + name(last.repo) + " · " + L.localTime(last.computed_at) + " · " + status[last.state] :
+      repos.filter(r => r.state === "fresh").length + " of " + repos.length + " repositories current";
+    host.replaceChildren(controls, el("p", { class: "note" }, context, data.policy_note ? " · " + data.policy_note : ""), box);
+    draw();
+  }
+
+  function finding(f, last) {
+    const tracked = data.tracked.find(t => t.repo === f.repo && (t.branch || "") === (f.branch || "") &&
+      t.kind === f.kind && t.route === f.route && (t.rule || "") === (f.rule || "") && (t.handler || "") === (f.handler || ""));
+    const actions = el("div", { class: "ws-actions" });
+    if (!last) actions.append(L.drillBtns(f, ["map", "trace", "rule"]), link("Review changes", "impact", { repo: f.repo }),
+      tracked ? link("Tracked", "tracked", { status: tracked.status }) : button("Track", async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          const result = await api("api/tracked", { action: "track", repo: f.repo, branch: f.branch, sha: f.sha, row: f });
+          data.tracked = result.items;
+          b.replaceWith(link("Tracked", "tracked", {}));
+        } catch (err) { b.disabled = false; fail(err); }
+      }));
+    if (enabled && priority(f) && !last) {
+      const { kind, route, rule, handler, loc } = f;
+      actions.append(button("Ask AI", () => window.previewExplanation({ kind: "audit", repo: f.repo,
+        branch: f.branch, sha: f.sha, finding: { kind, route, rule, handler, loc } }), "", { "data-assist": "finding" }));
+    }
+    return el("div", { class: "ws-item" }, L.sevBadge(severities[f.sev]), el("div", { class: "detail" },
+      el("strong", null, f.route || f.handler || f.rule), f.new ? el("span", { class: "chip acc" }, "New") : null,
+      el("div", { class: "rmeta" }, [name(f.repo), f.branch || "Working tree", f.loc, f.rule].filter(Boolean).join(" · ")),
+      el("p", null, f.why || f.auth), f.accepted ? el("p", { class: "note" }, "Accepted · " + f.accepted.reason) : null,
+      f.known ? el("p", { class: "note" }, "Existing rule exception") : null,
+      (f.unknowns || []).map(u => el("div", { class: "note" }, u)), actions));
+  }
+  return { load, assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
+};

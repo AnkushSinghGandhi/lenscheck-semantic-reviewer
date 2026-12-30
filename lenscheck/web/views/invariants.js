@@ -22,7 +22,7 @@
       S.repo = r; S.rule = ""; show();
     };
     repo.addEventListener("change", go);
-    box.append(repo, el("button", { class: "btn pri", type: "button", onclick: go }, "Find its rules"));
+    box.append(L.repoField(repo), el("button", { class: "btn pri", type: "button", onclick: go }, "Find its rules"));
     if (S.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"));
   }
 

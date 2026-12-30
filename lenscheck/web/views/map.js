@@ -56,14 +56,14 @@
     };
     repo.addEventListener("change", go);
     branch.addEventListener("change", go);
-    box.append(repo, branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
+    box.append(L.repoField(repo), branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
     if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
       el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
   }
   function loadRefs() {
-    const mine = S;
-    if (!S.p.repo) return;
-    L.refsOf(S.p.repo).then(d => { if (S === mine) { S.refs = Object.assign({ repo: S.p.repo }, d); drawPicker(); } });
+    const mine = S, repo = S.p.repo;
+    if (!repo) return;
+    L.refsOf(repo).then(d => { if (S === mine && S.p.repo === repo) { S.refs = Object.assign({ repo }, d); drawPicker(); } });
   }
 
   /* ---- loading ---- */
@@ -73,6 +73,7 @@
     stop();
     S.data = null; S.shown = null; S.body.textContent = "";
     params();
+    if (L.desktop) loadBookmarks();
     if (!S.p.repo) { S.status.textContent = "Pick a repo (or press Map → on a repo row) to see its map."; return; }
     S.status.textContent = "Loading the saved map…";
     S.stop = LCJobs.show(path(), onView, e => { if (S) S.status.textContent = "Error: " + e.message; });
@@ -89,9 +90,9 @@
     if (!S) return;
     S.status.textContent = LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;
-    if (v.data && key !== S.shown) { S.shown = key; S.data = v.data; draw(); focus(); }
+    if (v.data && key !== S.shown) { S.shown = key; S.version = { sha: v.sha, computed_at: v.computed_at }; S.data = v.data; draw(); focus(); }
   }
-  function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, q: S.q }); }
+  function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, working: L.desktop && !S.p.branch ? "1" : null, q: S.q }); }
   function seed() {
     if (!S.data || !(S.data.seed || []).length) { S.status.textContent = "Map a repo first: this downloads its starter rules."; return; }
     const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(S.data.seed, null, 2)], { type: "application/json" })),
@@ -151,38 +152,107 @@
           el("span", { class: "mv-count" }, a.eps.length + (a.eps.length === 1 ? " endpoint" : " endpoints"),
             SEV.filter(s => a.counts[s]).map(s => el("span", { style: "display:inline-flex;align-items:center;gap:4px;margin-left:10px" },
               L.dot(KEY[s]), String(a.counts[s]))))),
-        a.eps.map(endpoint)));
+        a.eps.map(e => endpoint(e))));
     });
   }
 
-  function endpoint(e) {
+  function tabs() {
+    const { repo, branch } = S.p;
+    S.tabs.replaceChildren(el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null }), "aria-current": !S.saved && "page" }, "All endpoints"),
+      el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null, saved: "1" }), "aria-current": S.saved && "page" },
+        "Saved APIs" + (S.items?.length ? " (" + S.items.length + ")" : "")));
+  }
+
+  async function loadBookmarks(action = "list", extra = {}, button) {
+    const mine = S, repo = S.p.repo, seq = ++S.seq;
+    if (button) button.disabled = true;
+    if (action === "list") S.items = null;
+    tabs();
+    try {
+      const result = await LCJobs.request("api/bookmarks", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+        body: JSON.stringify({ action, repo, ...extra }) });
+      if (S !== mine || S.seq !== seq) return;
+      S.items = result.items;
+      tabs();
+      if (S.saved) drawSaved();
+      else S.body.querySelectorAll("[data-pin]").forEach(b => b.update());
+    } catch (err) {
+      if (S === mine && S.seq === seq) S.status.textContent = err.message;
+    } finally { if (button) button.disabled = false; }
+  }
+
+  function pin(e) {
+    const b = el("button", { type: "button", class: "btn", "data-pin": "" });
+    b.update = () => {
+      const old = S.items?.find(i => i.branch === S.p.branch && i.endpoint.route === e.route &&
+        i.endpoint.handler === e.handler && JSON.stringify(i.endpoint.methods) === JSON.stringify(e.methods));
+      const current = old && old.sha === S.version.sha && old.computed_at === S.version.computed_at;
+      b.title = current ? "Open this snapshot without analyzing again" : old ? "Replace the previous snapshot with this map" : "Keep a local copy of this graph";
+      b.textContent = current ? "View saved API" : old ? "Update saved map" : "Bookmark API";
+      b.onclick = () => {
+        if (current) location.hash = L.hashOf("map", { repo: S.p.repo, branch: S.p.branch, working: !S.p.branch ? "1" : null, saved: "1", id: old.id });
+        else loadBookmarks("save", { ...S.version, branch: S.p.branch, route: e.route,
+          handler: e.handler, methods: e.methods }, b);
+      };
+    };
+    b.update();
+    return b;
+  }
+
+  function drawSaved() {
+    S.body.replaceChildren();
+    S.status.textContent = S.items.length ? "Saved snapshots · compared with the last analyzed map for each branch. Opening a snapshot runs no analysis."
+      : "No saved APIs yet. Expand an HTTP endpoint under All endpoints and choose Bookmark API.";
+    for (const item of S.items) {
+      const e = item.endpoint, row = endpoint(e, true);
+      const remove = el("button", { type: "button", class: "btn ghost", onclick: () => {
+        if (confirm("Remove the saved map for " + e.route + "?")) loadBookmarks("remove", { id: item.id }, remove);
+      } }, "Remove bookmark");
+      row.querySelector("summary").append(el("span", { class: "note" }, item.branch || "Working tree",
+        " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status));
+      row.append(el("div", { class: "ws-actions", style: "padding:8px 16px" },
+        el("a", { class: "btn", href: L.hashOf("map", { repo: S.p.repo, branch: item.branch, working: !item.branch ? "1" : null, q: e.route }) },
+          "Open latest map"), remove));
+      S.body.append(row);
+      if (S.id === item.id || S.items.length === 1) row.open = true;
+      if (S.id === item.id) row.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function endpoint(e, snapshot = false) {
     const http = kindOf(e) === "http";
     const d = el("details", { class: "mv-ep" },
       el("summary", null, el("span", { title: L.SEV[KEY[e.sev]].l, style: "display:inline-flex" }, L.dot(KEY[e.sev])),
         el("code", null, e.route),
         el("span", { class: "mv-auth" }, http ? e.auth : "↻ " + (e.methods || []).join(", ")),
         el("span", { class: "mv-tags" }, e.tags.map(t => el("span", { class: "mv-tag" + (RISKY.includes(t) ? " risk" : "") }, t)))));
-    d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e)); } });
+    d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e, snapshot)); } });
     d._route = e.route;
     return d;
   }
 
-  function detail(e) {
+  function detail(e, snapshot) {
     const box = el("div", { class: "mv-detail" });
+    if (L.desktop && !snapshot && kindOf(e) === "http") box.append(pin(e));
     if (e.sev === "🔴" || e.sev === "🟠") box.append(el("div", { class: "mv-why" }, L.sevBadge(KEY[e.sev]), " ", e.why || ""));
     if ((e.enqueues || []).length) box.append(el("h4", null, "Enqueues (async)"), el("div", null, e.enqueues.map(x =>
       el("div", { class: "mv-fact" }, el("span", { class: "mv-loc" }, "async"), "enqueues ", el("b", null, x.task),
         x.writes.length ? " → writes " + x.writes.join(", ") : ""))));
     const graph = el("div", { class: "mv-graph" });
     graph.innerHTML = LCGraph.draw(e.graph);               // every label is escaped by graph.js
+    if (snapshot) graph.querySelectorAll("[data-loc]").forEach(n => {
+      n.removeAttribute("onclick");
+      n.style.cursor = "default";
+    });
     box.append(graph);
     const facts = e.graph.nodes.filter(n => n.loc);
     box.append(el("h4", null, "Where to look"), el("div", null,     // el() flattens the lists, append() would not
-      facts.length ? facts.map(n => el("button", { type: "button", class: "mv-fact clk", onclick: ev => source(n.loc, ev.currentTarget) },
+      facts.length ? facts.map(n => el(snapshot ? "div" : "button", snapshot ? { class: "mv-fact" } : { type: "button", class: "mv-fact clk", onclick: ev => source(n.loc, ev.currentTarget) },
         el("span", { class: "mv-loc" }, n.loc), n.label + " ", el("span", { class: "note" }, n.kind || n.type)))
         : el("div", { class: "mv-fact note" }, "—"),
       (e.unknowns || []).map(u => el("div", { class: "mv-fact mv-unk" }, "unresolved: " + u)),
-      L.drillBtns({ repo: S.p.repo, branch: S.p.branch, route: e.route }, ["trace"])));
+      !snapshot && L.drillBtns({ repo: S.p.repo, branch: S.p.branch, route: e.route }, ["trace"])));
     return box;
   }
 
@@ -225,6 +295,20 @@
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.body = el("div");
     host.append(S.pick, S.status, S.body);
+    if (L.desktop) {
+      S.saved = p.saved === "1";
+      S.seq = 0;
+      S.id = p.id;
+      S.tabs = el("div", { class: "ws-tabs" });
+      host.prepend(S.tabs);
+      if (S.saved) {
+        S.pick.hidden = true;
+        S.status.textContent = "Loading saved APIs…";
+        LCGraph.onNode = null;
+        loadBookmarks();
+        return;
+      }
+    }
     LCGraph.onNode = (loc, node) => source(loc, node);
     const mine = S;
     L.repos().then(() => { if (S === mine && !S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); show(); } });

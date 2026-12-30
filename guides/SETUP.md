@@ -377,7 +377,7 @@ The same dashboard the team server runs, on your own machine: a repo is a path (
 branch means your working tree, uncommitted changes included. The **Impact report** takes a PR, two branches, a
 merge or a commit; every change opens into its flow graph (`route → handler → tables / external / jobs`, PII
 flagged), its lines in the diff and **Where to look**, with filters and a link per change. **Repo map**,
-**Flow** (with *Explain with Claude*), **Cross-repo**, **Audit** and rule discovery sit in the sidebar. Each
+**Flow** (with optional *Ask AI*), **Cross-repo**, **Audit** and rule discovery sit in the sidebar. Each
 result is saved for the commit it read and refreshed in the background. Options: `--repo <path-or-url>` ·
 `--port 8765` · `--invariants <file>` (where **Confirm →** adds a discovered rule) · `--demo-dir <dir>` ·
 `--host` · `--no-open`. Old links to `/app`, `/map`, `/crossrepo` and `/flow` open the matching view.

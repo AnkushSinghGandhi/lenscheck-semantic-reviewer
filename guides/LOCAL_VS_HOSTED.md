@@ -24,7 +24,7 @@ way in both. What differs is where the repos come from and who can open the page
 | An empty branch means | your working tree, uncommitted changes included | the default branch |
 | Overview, PR feed and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file you started the server with | opens a pull request on the repo's `.lenscheck/invariants.json` |
-| **Explain with Claude** on a trace | yes (needs the Claude Code CLI) | no |
+| **Ask AI** on a trace | yes (optional agent) | no |
 | Who can open it | this machine only, unless you add a token or an SSO proxy | your team through SSO; the data is trimmed per role on the server |
 | Saved results | `~/.cache/lenscheck/results` | `<dashboard dir>/results` |
 
@@ -50,7 +50,10 @@ cd ~/code/shop
 lenscheck serve                 # opens http://127.0.0.1:8765/dashboard
 ```
 
-The page opens on the Impact report with this repo filled in.
+The page opens on the Impact report with this repo filled in. Click **Choose repo** to search recent
+repositories or **Browse folders…** to select a Git checkout on your computer. Select the folder that contains
+`.git`. You can also paste a path or Git URL. Folder browsing requires a local desktop with Zenity, KDialog
+or Python's Tkinter. The team dashboard lists the server's available clones and accepts `owner/name`.
 
 **2. Check your branch before you open a PR.** Pick **Branches**: the base is your default branch and the head is
 the branch you are on. **Show report** gives the verdict the PR comment will give, the team rules the change
@@ -64,11 +67,11 @@ lenscheck serve --repo https://github.com/acme/shop --pr 481     # GITHUB_TOKEN 
 
 **3. Trace a feature, uncommitted code included.** Open **Flow**, pick an entrypoint, or a saved journey from
 `.lenscheck/journeys` or `.flows`, and leave the branch empty: the trace reads your working tree, and the page
-says *dirty* when it has changes git doesn't have yet. Tick **Explain with Claude** for a plain-language overview
-(minutes the first time, cached after; **Refresh** asks again). **Repo map** and **Audit** read the working tree
-the same way.
+says *dirty* when it has changes git doesn't have yet. In a local session, tick **Offer AI explanations**
+to preview a single-repository trace and choose whether to send the prompt. Refreshing a trace never contacts
+an agent. **Repo map** and **Audit** read the working tree the same way.
 
-![lenscheck serve: a saved journey traced on the working tree, marked dirty, with Explain with Claude](../docs/images/readme/local-flow.png)
+![lenscheck serve: a saved journey traced on the working tree, marked dirty](../docs/images/readme/local-flow.png)
 
 **4. See all your repos (optional).**
 
@@ -102,8 +105,78 @@ lenscheck serve --demo-dir demos
 
 ### Using the installed app
 
-Open **Lenscheck** from the applications menu. The toolbar and sidebar stay in place while you
-scroll a report. External HTTPS links open in your default browser.
+Open **Lenscheck** from the applications menu or run `lenscheck serve --desktop`. The app starts a
+local server on the loopback interface and opens a 1340 × 980 window. If another service occupies port 8765,
+Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
+links open in your default browser.
+
+Use **Choose repo** for a checkout or enter its path or Git URL. **Add repo** leaves the others open.
+Workspace membership, branch choices, comparison bases and the selected scope are saved in
+`~/.config/lenscheck/workspace.json` (under `XDG_CONFIG_HOME` when configured). The **•••** menu
+lets you compare a branch with a base or remove a checkout from the workspace. This leaves its files alone.
+
+**Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes. A URL may need
+a clone or fetch during a scan. Only current results contribute to Critical and High counts.
+Select a count to open the matching **Findings**. Stale and failed scans keep their last report available.
+**Tracked by me** lets you recheck a fix. A stored team dashboard never enables team administration
+in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
+
+### Save an API map
+
+In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from the
+**Saved APIs** tab or the **Saved APIs** link on its repository row in **Overview**.
+The desktop app stores the graph, evidence locations and analysis revision locally in
+`saved-apis.json` beside `workspace.json`. The snapshot omits source files and survives cache cleanup.
+
+Opening a bookmark runs no analysis. Its status compares the snapshot with the last map for that
+repository and branch, so unscanned edits are invisible. Select **Open latest map** and **Refresh**
+to analyze changes, then **Update saved map** to replace the snapshot. **Remove bookmark** deletes
+the saved copy. Closing a repository keeps its bookmarks for when you add the same path again.
+
+### Optional AI Assistant
+
+In **Preferences**, enable **AI Assistant**. Select a default agent and optionally a model.
+Lenscheck remembers your choices for this browser profile and local server address. **Test connection**
+checks the local CLI or lists models on the local Ollama server. It sends no prompt and does not verify
+a provider login. Sign in through your CLI. Lenscheck has no separate AI subscription or API key form.
+Your provider’s usage terms and charges apply.
+
+Open **Ask AI** on a current Critical or High finding or a single-repository trace. Choose an explanation,
+verification steps or a test suggestion. Switch agents and models for this request without changing your
+default. Check the exact Lenscheck prompt before you select **Send**. If an agent fails, you choose what
+to try next. **Cancel** stops waiting and discards the answer. It cannot recall data already submitted.
+
+By default, the prompt includes categories such as severity and effects or trace step IDs and event types.
+**Include source snippets** adds up to three short lines per location, at most four locations per trace.
+Check for secrets before sending. Each new request starts with snippets off. The agent can add its own instructions,
+use its own credentials, and retain data under its own settings. Lenscheck keeps answers out of saved
+reports. Evidence references must exist in the preview, but suggestions can still be wrong.
+Only the static analysis determines the verdict.
+
+#### Agent setup
+
+The launcher checks PATH and common installation directories. To override an executable, put its
+absolute path in `~/.config/lenscheck/app.env` and restart the app. This file is read by your shell.
+For example, `LENSCHECK_CODEX="/home/me/.local/bin/codex"`. Keep it private and use trusted tools.
+The dashboard cannot set commands or executable paths.
+
+| Agent | Setup |
+| --- | --- |
+| Claude Code | `LENSCHECK_CLAUDE` · requires safe mode and restricted mode |
+| [OpenAI Codex](https://developers.openai.com/codex/cli/reference/) | `LENSCHECK_CODEX` · uses an ephemeral, read-only run with user configuration disabled |
+| [Gemini CLI](https://geminicli.com/docs/reference/policy-engine/) | `LENSCHECK_GEMINI` · requires policy support |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) | `LENSCHECK_COPILOT` · requires piped requests and tool restrictions |
+| [Ollama](https://docs.ollama.com/api/generate) | Run the local server at `127.0.0.1:11434` and select a downloaded model. Lenscheck does not pull models. |
+| Custom agent | `LENSCHECK_CUSTOM` · an absolute path to a trusted, read-only wrapper |
+
+CLIs run in a temporary folder. Built-in adapters request restricted tool access. A custom wrapper runs
+with your account permissions and must enforce its own read-only behavior. The wrapper should answer
+`--version` locally, accept an optional `--model NAME`, read a UTF-8 prompt from standard input and
+write one JSON object to standard output, such as
+`{"notes":[{"text":"Check how the route enforces access.","refs":["F1"]}]}`. Return one to four notes,
+each citing IDs in the prompt.
+
+The separate `lenscheck flow --explain` CLI command retains its own Claude settings and may include source excerpts.
 
 Press **?** outside a text field or choose **Keyboard shortcuts** in the command palette.
 **Ctrl+K** opens the palette, **Ctrl+1** through **Ctrl+9** select the first nine visible views

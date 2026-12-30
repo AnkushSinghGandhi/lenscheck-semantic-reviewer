@@ -338,6 +338,75 @@ def _serve_local(tmp_path, repo, **extra):
     return httpd
 
 
+def test_local_repo_picker(tmp_path, monkeypatch, chrome):
+    repo = tmp_path / "shop service"
+    _shop(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    choices = iter(["", str(tmp_path), str(repo)])
+    monkeypatch.setattr(serve.picker, "command", lambda: ["dialog"])
+    monkeypatch.setattr(serve.picker, "choose", lambda cmd: next(choices))
+    httpd = _serve_local(tmp_path, "")
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.go(f"http://127.0.0.1:{httpd.server_address[1]}/dashboard?app#impact")
+            await b.wait("document.querySelector('#impactRoot .repo-field button')", 15)
+            await b.js("document.querySelector('#impactRoot .repo-field button').click()")
+            browse = "document.querySelector('#repoPicker .pri')"
+            await b.wait(browse + " && !" + browse + ".hidden", 10)
+            await b.js(browse + ".click()")
+            await b.wait("!" + browse + ".disabled", 10)
+            assert await b.js("document.querySelector('#impactRoot input').value") == ""
+            await b.js(browse + ".click()")
+            await b.wait("document.querySelector('#repoPicker').innerText.includes('root folder')", 10)
+            await b.js(browse + ".click()")
+            await b.wait("document.querySelector('#impactRoot select[aria-label=Base]')?.value==='main'", 10)
+            assert await b.js("document.querySelector('#impactRoot input').value") == str(repo)
+            assert not await b.js("!!document.querySelector('#repoPicker[open]')")
+            # Select the same repo by name in another tool. The audit should start without a second Add click.
+            await b.js("location.hash='audit'")
+            await b.wait("document.querySelector('#auditRoot .repo-field button')", 15)
+            await b.js("document.querySelector('#auditRoot .repo-field button').click()")
+            await b.wait("document.querySelector('#repoPicker .repo-choice')", 10)
+            await b.js("document.querySelector('#repoPicker .repo-choice').click()")
+            await b.wait("document.querySelector('#auditRoot .au-row .repo')", 15)
+            assert await b.js("document.querySelector('#auditRoot .au-row .repo').innerText") == str(repo)
+            assert b.errors == [], b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
+
+
+def test_hosted_repo_picker(site, chrome):
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.go(site["url"] + "/dashboard#impact")
+            await b.wait("document.querySelector('#impactRoot .repo-field button')", 15)
+            await b.js("document.querySelector('#impactRoot .repo-field button').click()")
+            await b.wait("document.querySelectorAll('#repoPicker .repo-choice').length===2", 10)
+            assert await b.js("document.querySelector('#repoPicker .pri').hidden")
+            await b.js("const search=document.querySelector('#repoPicker input'); search.value='SHOP';"
+                       "search.dispatchEvent(new Event('input'))")
+            assert await b.js("document.querySelectorAll('#repoPicker .repo-choice').length") == 1
+            await b.js("search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
+            await b.wait("document.querySelector('#impactRoot input').value==='acme/shop'", 10)
+            await b.wait("document.querySelector('#impactRoot select[aria-label=Base]').value==='main'", 10)
+            await b.js("const repo=document.querySelector('#impactRoot input'); repo.value='acme/billing';"
+                       "repo.dispatchEvent(new Event('change'))")
+            await b.wait("document.querySelector('#impactRoot input').value==='acme/billing'", 10)
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())
+
+
 def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, chrome):
     async def run():
         async with websockets.connect(chrome, max_size=None) as ws:
@@ -535,3 +604,118 @@ def test_a_public_demo_server_opens_on_its_example_in_the_same_report(demo_site,
             assert b.errors == [], b.errors
 
     asyncio.run(run())
+
+
+def test_desktop_restores_open_repositories_and_finds_real_issues(tmp_path, monkeypatch, chrome):
+    from lenscheck.server import agents
+    prompts = []
+    def answer(exe, prompt, cancel, agent, model):
+        prompts.append((agent, model, prompt))
+        return {"notes": [{"text": "Verify the controller.", "refs": ["F1"]}]}
+    monkeypatch.setattr(agents, "executable", lambda agent: "simulated")
+    monkeypatch.setattr(agents, "run", answer)
+    repos = [tmp_path / folder / "shop" for folder in ("backend", "orders")]
+    for repo in repos:
+        _shop(repo)
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "init")
+    choices = iter(map(str, repos))
+    monkeypatch.setattr(serve.picker, "command", lambda: ["dialog"])
+    monkeypatch.setattr(serve.picker, "choose", lambda cmd: next(choices))
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    (tmp_path / "dash" / "dashboard.json").write_text('{"name": "Team data"}')
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url + "#settings")
+            await b.wait("document.querySelector('.ws-empty .pri')", 10)
+            assert not await b.js("!!document.querySelector('[data-s=settings], #s-settings, [data-s=alerts], #setupBtn')")
+            await b.js("document.querySelector('.ws-empty .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1", 10)
+            await b.js("document.querySelector('#addRepo').click();document.querySelector('dialog[open] .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===2", 10)
+            await b.go(url)
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===2", 10)
+            assert await b.js("document.querySelector('#scopeSel').innerText.includes('orders/shop')")
+            assert await b.js("document.querySelectorAll('main .ws-repos .st.none').length===2")
+            assert not await b.js(r"performance.getEntriesByType('resource').some(e=>/api\/(policy|dashboard|audit|jobs)/.test(e.name))")
+            await b.js("document.querySelector('#s-overview .head .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos .st.ok').length===2", 30)
+            metric = "document.querySelector('[data-metric=critical]')"
+            count = await b.js("Number(" + metric + ".querySelector('.val').textContent)")
+            assert count > 0
+            await b.js(metric + ".click()")
+            await b.wait("document.querySelector('#auditRoot .ws-item')", 10)
+            assert await b.js("document.querySelectorAll('#auditRoot .ws-item').length") == count
+            assert not await b.js("!!document.querySelector('#auditRoot [data-assist]')")
+            await b.js("document.querySelector('#preferences').click();document.querySelector('dialog[open] input').click()")
+            await b.wait("document.querySelector('.ai-settings select')", 10)
+            await b.js("const pref=document.querySelector('.ai-settings select');pref.value='codex';pref.onchange();"
+                       "const model=document.querySelector('.ai-settings input');model.value='demo';model.oninput();"
+                       "document.querySelector('dialog[open]').close()")
+            await b.js("document.querySelector('#auditRoot [data-assist]').click()")
+            ready = "document.querySelector('#assistPanel .pri:not([disabled])')"
+            await b.wait(ready, 10)
+            assert await b.js("document.querySelector('#assistPanel select').value==='codex' && "
+                              "document.querySelector('#assistPanel input[aria-label=Model]').value==='demo'")
+            prompt = await b.js("document.querySelector('#assistPanel pre').textContent")
+            assert not prompts and "orders/" not in prompt and '"source"' not in prompt
+            await b.js("const one=document.querySelector('#assistPanel select');one.value='gemini';one.onchange();"
+                       "document.querySelector('#assistPanel input[type=checkbox]').click()")
+            assert await b.js("document.querySelector('#assistPanel .pri').disabled")
+            await b.wait(ready, 10)
+            prompt = await b.js("document.querySelector('#assistPanel pre').textContent")
+            assert not prompts and '"source"' in prompt
+            await b.js("document.querySelector('#assistPanel .pri').click()")
+            await b.wait("document.querySelector('#assistPanel').innerText.includes('Verify the controller.')", 10)
+            assert prompts == [("gemini", "", prompt)]
+            await b.js("document.querySelector('#assistPanel').close()")
+            await b.wait("!document.querySelector('#assistPanel')", 5)
+            await b.js("document.querySelector('#auditRoot [data-assist]').click()")
+            await b.wait(ready, 10)
+            assert await b.js("document.querySelector('#assistPanel select').value==='codex' && "
+                              "!document.querySelector('#assistPanel input[type=checkbox]').checked")
+            await b.js("document.querySelector('#assistPanel').close()")
+            await b.js("document.querySelector('#auditRoot .ws-actions button').click()")
+            await b.wait("document.querySelector('#auditRoot a[href^=\"#tracked\"]')", 10)
+            await b.js("document.querySelector('[data-s=overview]').click()")
+            await b.wait("!document.querySelector('#s-overview').hidden", 10)
+            assert await b.js("document.querySelector('[data-metric=track] .val').textContent") == "1"
+            await b.js("document.querySelector('.ws-repos .scope-link').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1", 10)
+            assert await b.js("Number(" + metric + ".querySelector('.val').textContent)") == count // 2
+            await b.js("document.querySelector('[data-s=map]').click()")
+            await b.wait("document.querySelector('#mapRoot details.mv-ep')", 30)
+            await b.js("document.querySelector('#mapRoot details.mv-ep').open=true")
+            await b.wait("document.querySelector('#mapRoot [data-pin]')", 5)
+            await b.js("document.querySelector('#mapRoot [data-pin]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-pin]').textContent==='View saved API'", 8)
+            await b.js("document.querySelector('#mapRoot [data-pin]').click()")
+            await b.wait("document.querySelector('#mapRoot .mv-graph svg') && location.hash.includes('saved=1')", 8)
+            await b.wait("document.querySelector('#mapRoot').innerText.includes('Remove bookmark')", 5)
+            bookmarked = await b.js("location.href")
+            await b.go("about:blank")
+            await b.go(bookmarked)
+            await b.wait("document.querySelector('#mapRoot .mv-graph svg')", 10)
+            resources = await b.js("performance.getEntriesByType('resource').map(e=>e.name.split('?')[0].split('/').pop())")
+            assert "bookmarks" in resources and not {"map", "jobs", "source", "refs"}.intersection(resources), resources
+            assert await b.js("document.querySelector('#mapRoot').innerText.includes('Remove bookmark')")
+            await b.js("document.querySelector('[data-s=impact]').click()")
+            await b.wait("document.querySelector('#impactRoot select[aria-label=Base]')?.value==='main'", 10)
+            assert await b.js("document.querySelector('#impactRoot input').value") == str(repos[0])
+            await b.js("const sel=document.querySelector('#scopeSel');sel.selectedIndex=2;sel.dispatchEvent(new Event('change'))")
+            await b.wait("document.querySelector('#impactRoot input').value.includes('/orders/shop')", 10)
+            await b.js("location.hash='flow?explain=1'")
+            await b.wait("document.querySelector('#flowRoot input[aria-label=Entrypoint]')", 10)
+            assert not await b.js("document.querySelector('#flowRoot').innerText.includes('Claude')")
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()

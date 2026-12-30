@@ -2,8 +2,8 @@
    every step with its source. Drawn by flow.js, the same renderer as the exported flow page.
 
    State lives in the URL: #flow?repo=o/n&q=orders/&branch=dev (or &journey=signup.yaml, &pick=2 when several
-   entrypoints match), plus &others=o/b,o/c to follow its calls into other repos and, on your own machine,
-   &explain=1 for Claude's explanation. The server traces the exact commit (or, local, the working tree) in a
+   entrypoints match), plus &others=o/b,o/c to follow its calls into other repos.
+   The server traces the exact commit (or, local, the working tree) in a
    background job. Mounted by dashboard.html inside the Flow section, in place of the catalog. */
 (function () {
   "use strict";
@@ -30,7 +30,7 @@
     const others = el("input", { class: "inp", list: "auRepos", placeholder: "other repos (optional)",
                                  "aria-label": "Other repos to follow, comma-separated", value: p.others || "" });
     const go = () => {
-      const r = repo.value.trim(), next = { repo: r, branch: branch.value.trim(), others: others.value.trim(), explain: S.p.explain };
+      const r = repo.value.trim(), next = { repo: r, branch: branch.value.trim(), others: others.value.trim() };
       if (!L.repoOk(r)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
       if (S.mode === "journey") {
         if (!S.journey.value) { S.status.textContent = "Pick a saved journey (from .lenscheck/journeys or .flows)."; return; }
@@ -45,18 +45,26 @@
     repo.addEventListener("change", () => { const v = repo.value.trim(); if (v !== S.p.repo) { S.p = Object.assign({}, S.p, { repo: v }); loadCands(); } });
     [repo, q, branch, others].forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") go(); }));
     box.append(...[L.tools ? null : el("a", { class: "btn", href: "#flow" }, "← All entrypoints"),   // no catalog without data
-      repo, seg, q, S.entries, S.journey, branch, others,
+      L.repoField(repo), seg, q, S.entries, S.journey, branch, L.repoField(others, { multiple: true }),
       el("button", { class: "btn pri", type: "button", onclick: go }, "Trace"),
       el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh")].filter(Boolean));
     fillCands();
 
     S.opts.textContent = "";
-    if (L.mode === "local") {          // Claude runs on your own machine only
-      const ex = el("input", { type: "checkbox", checked: p.explain === "1" });
-      ex.addEventListener("change", () => { S.p = Object.assign({}, S.p, { explain: ex.checked ? "1" : "" }); });
-      S.opts.append(el("label", { "data-g": "fl-source" }, ex, " Explain with Claude: a few minutes the first time, " +
-        "then cached; Refresh asks again"));
+    if (window.previewExplanation && !L.desktop) {
+      const ex = el("input", { type: "checkbox", checked: S.assistance });
+      ex.addEventListener("change", () => { S.assistance = ex.checked; explainButton(); });
+      S.opts.append(el("label", { "data-g": "fl-source" }, ex, " Offer AI explanations for this trace"));
     }
+  }
+
+  function explainButton() {
+    S.opts.querySelector("[data-assist]")?.remove();
+    if (!window.previewExplanation || !S.result || S.p.others || S.result.state !== "fresh" ||
+        S.result.data?.ambiguous || !(L.desktop ? L.desktop.assistance() : S.assistance)) return;
+    const selection = { ...S.p, kind: "flow", sha: S.result.sha };
+    S.opts.append(el("button", { type: "button", class: "btn", "data-assist": "flow",
+      onclick: () => window.previewExplanation(selection) }, "Ask AI"));
   }
 
   /* the picker's suggestions: saved journeys, and (local) the repo's entrypoints */
@@ -82,6 +90,7 @@
   function stop() { if (S && S.stop) { S.stop(); S.stop = null; } }
   function show() {
     stop();
+    S.result = null;
     drawPicker();
     L.setParams("flow", S.p);
     S.out.textContent = ""; S.shown = null;
@@ -92,18 +101,15 @@
   function refresh() {
     if (!traceable()) return;
     stop();
-    const mine = S, body = Object.assign({ kind: "flow" }, S.p, S.p.explain ? { refresh: "1" } : {});   // a new explanation
+    const mine = S, body = Object.assign({ kind: "flow" }, S.p);
     LCJobs.refresh(body, "api/flow?" + query(), onView, onError)
       .then(s => { if (typeof s !== "function") return; if (S === mine) S.stop = s; else s(); });
   }
   function onView(v) {
     if (!S) return;
-    const m = (v.data && v.data.narrative_meta) || {};
-    let note = LCJobs.note(v);
-    if (S.p.explain && v.state === "running") note += " · Claude explains it: a few minutes when it is not cached";
-    if (m.source && m.source !== "facts") note += " · explained by " + m.source.replace("claude:", "") + (m.cached ? " (cached)" : "");
-    else if (S.p.explain && v.data && !v.data.ambiguous) note += " · Claude could not explain it, so these are the facts only";
-    S.status.textContent = note;
+    S.result = v;
+    explainButton();
+    S.status.textContent = LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;
     if (!v.data || key === S.shown) return;
     S.shown = key;
@@ -121,8 +127,7 @@
   function mount(host, p) {
     unmount();
     S = { p: { repo: p.repo || L.defaultRepo, q: p.q || "", journey: p.journey || "",
-               branch: p.branch || "", pick: p.pick || "", others: p.others || "",
-               explain: L.mode === "local" && p.explain === "1" ? "1" : "" },
+               branch: p.branch || "", pick: p.pick || "", others: p.others || "" },
           mode: p.journey ? "journey" : "entry", cands: {}, stop: null, shown: null };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Entrypoint to trace" });
