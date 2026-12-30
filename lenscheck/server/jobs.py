@@ -442,7 +442,7 @@ def _run_review(ctx, spec, path):
 def _save(store, spec, sha, data, began):
     kind, repo, name = target(spec)
     rec = {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(), "took_s": round(time.time() - began, 1),
-           "began": began, "data": data}
+           "began": began, "data": data, "engine": diff._lenscheck_version()}
     # The worker and server share the result directory. Hold the existing file lock convention across
     # the comparison, history update and atomic write; the lock lives beside the prunable results tree.
     with _SAVE_LOCK, dash.repo_lock(store.root):

@@ -719,3 +719,80 @@ def test_desktop_restores_open_repositories_and_finds_real_issues(tmp_path, monk
         asyncio.run(run())
     finally:
         httpd.shutdown()
+
+
+def test_desktop_watches_a_saved_api_and_reviews_a_new_write(tmp_path, monkeypatch, chrome):
+    repo = tmp_path / "code" / "shop"
+    _shop(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    monkeypatch.setattr(serve.picker, "command", lambda: ["dialog"])
+    monkeypatch.setattr(serve.picker, "choose", lambda cmd: str(repo))
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    pin = "document.querySelector('#mapRoot details.mv-ep[open] [data-pin]')"
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url)
+            await b.wait("document.querySelector('.ws-empty .pri')", 10)
+            await b.js("document.querySelector('.ws-empty .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1", 10)
+            await b.js("document.querySelector('[data-s=map]').click()")
+            await b.wait("[...document.querySelectorAll('#mapRoot details.mv-ep')].some(d=>d._route==='orders/')", 30)
+            await b.js("[...document.querySelectorAll('#mapRoot details.mv-ep')].find(d=>d._route==='orders/').open=true")
+            await b.wait(pin, 5)
+            await b.js(pin + ".click()")
+            await b.wait(pin + ".textContent==='View saved API'", 8)
+            await b.js(pin + ".click()")
+            await b.wait("document.querySelector('#mapRoot [data-watch]')", 8)
+            assert await b.js("document.querySelector('#mapRoot [data-state]').dataset.state") == "no_change"
+            await b.js("document.querySelector('#mapRoot [data-watch]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-watch]').getAttribute('aria-pressed')==='true'", 8)
+            _write(repo, "orders/models.py", "from django.db import models\nclass Order(models.Model):\n"
+                   "    email = models.EmailField()\n    class Meta:\n        db_table = 'orders'\n"
+                   "class Refund(models.Model):\n    class Meta:\n        db_table = 'refunds'\n")
+            _write(repo, "orders/views.py", "from django.contrib.auth.decorators import login_not_required\n"
+                   "from .models import Order, Refund\n@login_not_required\ndef create(request):\n"
+                   "    Order.objects.create(email=request.POST['email'])\n    Refund.objects.create()\n")
+            await b.go(url + "#overview")
+            await b.wait("document.querySelector('#s-overview .head .pri:not([disabled])')", 10)
+            assert await b.js("document.querySelector('[data-watched] [data-count]').textContent") == "0"
+            await b.js("document.querySelector('#s-overview .head .pri').click()")
+            for _ in range(240):
+                count = await b.js("fetch('api/workspace',{cache:'no-store'}).then(r=>r.json()).then(d=>d.watched.count)")
+                if count == 1:
+                    break
+                await asyncio.sleep(0.25)
+            assert count == 1
+            await b.go("about:blank")
+            await b.go(url + "#overview")
+            await b.wait("document.querySelector('[data-watched] [data-count]')?.textContent==='1'", 10)
+            assert await b.js("document.querySelector('[data-watched]').innerText.includes('orders/')")
+            await b.js("document.querySelector('[data-watched] a.ws-item').click()")
+            await b.wait("document.querySelector('#mapRoot .mv-compare svg')", 10)
+            changes = await b.js("document.querySelector('#mapRoot .mv-changes').innerText")
+            assert "+ added" in changes and "write Refund" in changes and "removed" not in changes, changes
+            assert await b.js("document.querySelector('#mapRoot .mv-compare svg').innerHTML.includes('refunds')")
+            saved = await b.js("location.href")
+            await b.js("document.querySelector('#mapRoot [data-review]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-state]')?.dataset.state==='no_change'", 10)
+            await b.go("about:blank")
+            await b.go(saved)
+            await b.wait("document.querySelector('#mapRoot .mv-compare svg')", 10)
+            resources = await b.js("performance.getEntriesByType('resource').map(e=>e.name.split('?')[0].split('/').pop())")
+            assert "bookmarks" in resources and not {"map", "jobs", "source", "refs"}.intersection(resources), resources
+            assert await b.js("document.querySelector('#mapRoot .mv-compare').innerText.includes('No observed behavior change')")
+            await b.go(url + "#overview")
+            await b.wait("document.querySelector('[data-watched] [data-count]')?.textContent==='0'", 10)
+            assert await b.js("document.querySelector('[data-watched]').innerText.includes('No changes in watched APIs')")
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
