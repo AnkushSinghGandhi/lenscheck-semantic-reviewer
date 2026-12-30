@@ -133,6 +133,46 @@ def chrome(tmp_path):
         proc.kill()
 
 
+def test_overview_filters_and_mobile_navigation(site, chrome):
+    """Filtering the ranking leaves totals alone. Picking a result scopes the whole dashboard."""
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(site["url"] + "/dashboard#overview")
+            await b.wait("document.querySelectorAll('#scoreboard .scope-link').length===2", 20)
+            # A missing SVG symbol leaves a blank button or metric without raising a browser error.
+            assert await b.js("""[...document.querySelectorAll('.nav-item .ico, #tiles .ico, .lensmark')]
+                .filter(svg=>svg.clientWidth).every(svg=>svg.getBBox().width>0)""")
+            totals = "document.querySelector('#tiles').innerText"
+            before = await b.js(totals)
+            assert "No comparison" in before
+            query = ("(value=>{const q=document.getElementById('scoreSearch');"
+                     "q.value=value;q.dispatchEvent(new Event('input'))})")
+            await b.js(query + "('missing')")
+            assert "No matches" in await b.js("document.querySelector('#scoreboard').innerText")
+            await b.js(query + "('SHOp')")
+            assert await b.js("document.querySelectorAll('#scoreboard .scope-link').length") == 1
+            assert await b.js(totals) == before
+            await b.js("document.querySelector('#scoreboard .scope-link').click()")
+            assert "shop" in await b.js("new URLSearchParams(location.search).get('repo')")
+            assert await b.js("document.querySelector('#scoreTitle').innerText") == "Risk by app"
+            assert not await b.js("document.getElementById('scoreSearch').value")
+
+            await b.call("Emulation.setDeviceMetricsOverride", width=375, height=800, deviceScaleFactor=1, mobile=True)
+            await b.wait("document.getElementById('sectionsBtn').offsetWidth>0", 5)
+            assert await b.js("document.documentElement.scrollWidth===document.documentElement.clientWidth")
+            await b.js("document.getElementById('sectionsBtn').click()")
+            assert await b.js("document.querySelector('.side').offsetWidth>0")
+            await b.js("document.querySelector('[data-s=pii]').click()")
+            await b.wait("!document.getElementById('s-pii').hidden", 5)
+            assert not await b.js("document.querySelector('.side').offsetWidth")
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())
+
+
 def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
     monkeypatch.setattr(jobs_mod, "FORCE_EVERY", 0)             # this test presses Refresh twice in a minute
 
@@ -362,6 +402,8 @@ def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local
             assert await b.js(frame)
             await b.js(key % "k")
             await b.wait("document.getElementById('palette').open", 5)
+            assert await b.js("""[...document.querySelectorAll('#palList [role=option]')]
+                .every(item=>item.querySelector('.ico')?.getBBox().width>0)""")
             await b.js("const q=document.getElementById('palQ');q.value='audit';q.dispatchEvent(new Event('input'))")
             assert await b.js("document.querySelector('#palList li').innerText.startsWith('Audit')")
             await b.js("document.getElementById('palQ').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
