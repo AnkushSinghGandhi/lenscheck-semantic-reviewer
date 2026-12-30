@@ -341,12 +341,16 @@ def _by_config(ep):
 
 
 MONEY_WORDS = ("payment", "order", "recharge", "invoice", "coupon")
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_WORD_SPLIT = re.compile(r"[^a-z0-9]+")
 
 
 def _money(ep, text, words=MONEY_WORDS):
     """(on a money path?, the why's note): `text` is the route (a job's: route + handler). The note is '' for a
     built-in word and ' (wallet: a money word from your config)' when only the repo config's `money_words` match."""
-    if any(k in text for k in words):
+    # shortcut: lowercase compounds need to start with a money word; camelCase exposes inner word boundaries.
+    tokens = _WORD_SPLIT.split(_CAMEL_BOUNDARY.sub(" ", text).lower())
+    if any(token.startswith(words) for token in tokens):
         return True, ""
     w = getattr(ep, "money_word", "")
     return bool(w), f" ({w}: a money word from your config)" if w else ""
@@ -408,7 +412,7 @@ def _job_risk(ep):
     pii = bool(ep.e6_pii.items) and ep.e6_pii.status in {"✓", "⚠", "?"}
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
-    money, money_note = _money(ep, (ep.route + ep.handler).lower())
+    money, money_note = _money(ep, f"{ep.route} {ep.handler}")
     if pii and ep.e6_pii.status == "✓":
         return HIGH, f"{noun} sends PII off-platform"
     if money and writes:
