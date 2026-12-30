@@ -4,20 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lenscheck dashboard</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='128' height='128'%3E%3Ccircle cx='16' cy='16' r='15.5' fill='%235965d8'/%3E%3Ccircle cx='16' cy='16' r='15' fill='none' stroke='%23fff' stroke-opacity='.16'/%3E%3Cg transform='translate(6 6) scale(.8)' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10.5' cy='10.5' r='7.5'/%3E%3Cpath d='m21 21-5.2-5.2M7.5 10.8l2.2 2.2 4-4.5'/%3E%3C/g%3E%3C/svg%3E">
 <script>(function(){var t=null;try{t=localStorage.getItem("lenscheck.theme")}catch(e){}if(t!=="light"&&t!=="dark"){t=(window.matchMedia&&matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark"}document.documentElement.setAttribute("data-theme",t)})();</script>
+<script>/* the app window (only the menu entry opens ?app): app chrome instead of the website's. Not display-mode:
+   a hosted dashboard someone opens "as window" from Chrome must stay exactly the website. */
+if(new URLSearchParams(location.search).has("app"))document.documentElement.setAttribute("data-shell","app");</script>
 <style>
   /* Lenscheck tokens: neutral surfaces a few lightness steps apart, hairline borders, one accent. Severity colours
      are the only loud ones, and every severity is shown the same way everywhere (the .sev pill). */
-  :root{--bg:#0b0c0f;--sidebar:#0e1014;--panel:#121419;--card:#171a20;--field:#14171c;--line:#23272f;--line2:#323743;
-    --fg:#e6e8eb;--mut:#9ba1aa;--faint:#6b717c;
-    --crit:#f2645d;--high:#f0994c;--med:#e3c04f;--low:#4bc27b;--link:#8ea6ff;--purple:#b394f6;
-    --acc:#6f7cf2;--acc2:#8592f6;--onacc:#ffffff;
+  :root{--top:58px;--bg:#090a0d;--sidebar:#0e1014;--panel:#191c23;--card:#1f232b;--field:#14171c;--line:#363c48;--line2:#474e5c;
+    --fg:#e6e8eb;--mut:#9ba1aa;--faint:#8b919c;
+    --crit:#f2645d;--high:#f0994c;--med:#e3c04f;--low:#4bc27b;--link:#adb5ff;--purple:#b394f6;
+    --acc:#5965d8;--acc2:#a5adff;--action-hover:#4c58c8;--onacc:#ffffff;--icon:#a5adff;
     --read:#1c5cab;--write:#6da7ec;--readtxt:#ffffff;--writetxt:#0b0b0b;
     --hover:rgba(255,255,255,.045);--active:rgba(255,255,255,.075);--shadow:0 12px 32px rgba(0,0,0,.5);color-scheme:dark}
-  :root[data-theme="light"]{--bg:#f6f7f9;--sidebar:#fbfbfc;--panel:#ffffff;--card:#f6f7f9;--field:#ffffff;--line:#e4e6ea;--line2:#cfd3da;
-    --fg:#15171c;--mut:#5d636e;--faint:#959ba5;
-    --crit:#d33b34;--high:#c2660f;--med:#9c7a00;--low:#1e8a4c;--link:#3d59d6;--purple:#7c3aed;
-    --acc:#4f5bd5;--acc2:#3f4bc4;--onacc:#ffffff;
+  :root[data-theme="light"]{--bg:#f6f7fb;--sidebar:#ffffff;--panel:#ffffff;--card:#f5f7fb;--field:#ffffff;--line:#dfe3ed;--line2:#acb6cb;
+    --fg:#172038;--mut:#505c73;--faint:#5c6980;
+    --crit:#c22e3c;--high:#974903;--med:#856000;--low:#137447;--link:#4854bf;--purple:#7c3aed;
+    --acc:#5965d8;--acc2:#4955c4;--action-hover:#4955c4;--onacc:#ffffff;--icon:#5965d8;
     --read:#86b6ef;--write:#256abf;--readtxt:#0b0b0b;--writetxt:#ffffff;
     --hover:rgba(15,20,30,.04);--active:rgba(15,20,30,.065);--shadow:0 12px 32px rgba(20,24,40,.12);color-scheme:light}
 
@@ -32,12 +36,17 @@
   .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
   /* ---- top bar ---- */
-  nav.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;height:48px;padding:0 16px;
+  nav.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:16px;height:var(--top);padding:0 22px;
     background:var(--sidebar);border-bottom:1px solid var(--line)}
-  .brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:14px;letter-spacing:-.01em;white-space:nowrap}
-  .brand .g{color:var(--fg)}
-  .brand small{color:var(--faint);font-weight:500;font-size:12.5px;padding-left:9px;margin-left:1px;border-left:1px solid var(--line)}
-  .domain{font-size:12.5px;color:var(--mut);white-space:nowrap}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:750;font-size:18px;letter-spacing:-.04em;white-space:nowrap}
+  .brand .lensmark{width:28px;height:28px}
+  .brand small{color:var(--faint);font-weight:500;font-size:13px;letter-spacing:0;padding-left:12px;margin-left:4px;border-left:1px solid var(--line)}
+  .domain{font-size:13px;font-weight:600;color:var(--mut);margin-left:14px}
+  .domain,#crumb,.who .chip{max-width:20vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who .chip{display:block;line-height:20px}
+  #scopeSel{max-width:24vw}
+  #themeBtn{flex:none;width:36px;height:36px;border:1px solid var(--line);border-radius:8px}
+  #sectionsBtn{display:none}
   .spacer{flex:1}
 
   /* ---- controls: one height, one radius; secondary by default, one primary per toolbar ---- */
@@ -46,14 +55,16 @@
     white-space:nowrap;text-decoration:none;transition:background .12s,border-color .12s,color .12s}
   .btn:hover{background:var(--hover);border-color:var(--line2);text-decoration:none}
   .btn.pri{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
-  .btn.pri:hover{background:var(--acc2);border-color:var(--acc2)}
+  .btn.pri:hover{background:var(--action-hover);border-color:var(--action-hover)}
   .btn.ghost{background:none;border-color:transparent;color:var(--mut)}
   .btn.ghost:hover{background:var(--hover);color:var(--fg)}
   .btn[disabled]{opacity:.5;cursor:not-allowed}
   .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:6px;border:1px solid transparent;
     background:none;color:var(--mut);cursor:pointer}
   .iconbtn:hover{background:var(--hover);color:var(--fg)}
-  .ico{width:16px;height:16px;flex:none}
+  .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .nav-item .ico,#themeBtn .ico,#sectionsBtn .ico{width:18px;height:18px}
+  .nav-item:hover .ico,#themeBtn:hover .ico,#palList .ico{color:var(--icon)}
   select,.inp{height:32px;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:0 10px;
     max-width:100%;font-size:13px}
   select:hover,.inp:hover{border-color:var(--line2)}
@@ -66,15 +77,16 @@
   label.note{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 
   /* ---- shell ---- */
-  .shell{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:calc(100vh - 48px)}
-  .side{background:var(--sidebar);border-right:1px solid var(--line);padding:8px 8px 16px;display:flex;flex-direction:column;
-    gap:1px;position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}
-  .side .grp{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:14px 10px 6px}
-  .nav-item{display:flex;align-items:center;gap:10px;width:100%;height:32px;text-align:left;padding:0 10px;border-radius:6px;
+  .shell{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:calc(100vh - var(--top))}
+  .side{background:var(--sidebar);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;
+    gap:2px;position:sticky;top:var(--top);height:calc(100vh - var(--top));overflow-y:auto}
+  .side .grp{font-size:12px;font-weight:600;letter-spacing:.01em;color:var(--faint);padding:14px 12px 4px}
+  .nav-item{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;text-align:left;padding:0 12px;border-radius:8px;
     border:0;background:none;cursor:pointer;color:var(--mut);font-size:13px;font-weight:500;text-decoration:none}
   .nav-item:hover{background:var(--hover);color:var(--fg)}
-  .nav-item[aria-current="page"]{background:var(--active);color:var(--fg)}
-  .nav-item[aria-current="page"] .ico{color:var(--acc)}
+  .nav-item[aria-current="page"]{background:var(--active);color:var(--fg);font-weight:650}
+  :root[data-theme="light"] .nav-item[aria-current="page"]{background:color-mix(in srgb,var(--acc) 11%,transparent);color:var(--link)}
+  .nav-item[aria-current="page"] .ico{color:var(--icon);stroke-width:2.2}
   .nav-item .lbl{flex:1}
   /* who made it: pinned to the bottom of the sidebar */
   .credit{margin-top:auto;padding:14px 10px 0;border-top:1px solid var(--line);font-size:12px;line-height:1.7;color:var(--faint)}
@@ -82,7 +94,24 @@
   .credit a:hover{color:var(--fg);text-decoration:underline}
   .credit .site{display:block;color:var(--fg);font-weight:600;font-size:12.5px}
   .credit .links{display:flex;flex-wrap:wrap;column-gap:10px}
-  .ov-refresh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  /* the app window: no website footer (About holds it), chrome you click rather than select */
+  html:not([data-shell="app"]) .app-only,[data-shell="app"] .credit{display:none}
+  [data-shell="app"] nav.top,[data-shell="app"] .side,[data-shell="app"] .btn{-webkit-user-select:none;user-select:none}
+  #aboutBtn{margin-top:auto}
+  #aboutH{display:flex;align-items:center;gap:7px}
+  #aboutH .ico{width:24px;height:24px}
+  dialog.lc{background:var(--panel);color:var(--fg);border:1px solid var(--line2);border-radius:10px;padding:0;
+    width:min(560px,calc(100vw - 32px))}
+  dialog.lc::backdrop{background:rgb(0 0 0 / .45)}
+  dialog.lc .dlg{padding:18px 20px}
+  dialog.lc h2{margin:0 0 6px;font-size:15px}
+  dialog.lc .acts{margin-top:14px;display:flex;justify-content:flex-end;gap:8px}
+  #palette{margin-top:12vh}
+  #palQ{width:100%;height:44px;border:0;border-bottom:1px solid var(--line);border-radius:10px 10px 0 0;box-shadow:none;padding:0 16px;font-size:14px}
+  #palList{list-style:none;margin:0;padding:6px;max-height:50vh;overflow-y:auto}
+  #palList li{display:flex;justify-content:space-between;gap:12px;padding:7px 10px;border-radius:6px;cursor:pointer}
+  #palList li:hover,#palList li[aria-selected="true"]{background:var(--active)}
+  #palList .cmd{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
   .drill{display:flex;flex-wrap:wrap;gap:6px}
   .drill .btn{height:24px;padding:0 7px;font-size:12px;color:var(--mut);background:none;border-color:transparent}
   .drill .btn:hover{color:var(--fg);background:var(--hover)}
@@ -182,10 +211,10 @@
   .chip.lock{color:var(--high);background:color-mix(in srgb,var(--high) 12%,transparent)}
   .who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 
-  main{padding:24px 28px 64px;min-width:0;max-width:1480px}
+  main{padding:26px clamp(20px,2.4vw,40px) 64px;min-width:0;width:100%;max-width:1500px;margin-inline:auto}
   [hidden]{display:none!important}  /* class display rules (.seg, .card…) must not resurrect hidden nodes */
-  .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:18px}
-  .head h1{margin:0;font-size:20px;font-weight:650;letter-spacing:-.015em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px}
+  .head h1{margin:0;font-size:26px;font-weight:700;line-height:1.25;letter-spacing:-.035em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .head p{margin:4px 0 0;color:var(--mut);max-width:72ch;font-size:13px}
   .filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 14px}
   .filters .fl{font-size:12.5px;color:var(--mut)}
@@ -196,8 +225,9 @@
   .seg button:hover{color:var(--fg)}
   .seg button[aria-pressed="true"]{background:var(--active);color:var(--fg)}
 
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;min-width:0}
-  .card h2{margin:0;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;min-width:0}
+  :root[data-theme="light"] .card{box-shadow:0 2px 4px #141c3c05}
+  .card h2{margin:0;font-size:15px;letter-spacing:-.015em;font-weight:650;display:flex;align-items:center;gap:8px}
   .card .sub{margin:3px 0 0;color:var(--mut);font-size:12.5px}
   .ch{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
   .tvb{font-size:12px;padding:4px 10px}
@@ -205,14 +235,15 @@
   .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
   .g32{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start}
   .note{color:var(--mut);font-size:12.5px}
+  #dataStatus{margin-bottom:16px;border-left:3px solid var(--high)}
+  #dataStatus p{margin:4px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  #dataStatus .acts{margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
   /* ---- figures ---- */
-  .tiles{display:grid;grid-template-columns:minmax(230px,1.4fr) repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
-  .tiles.t6{grid-template-columns:minmax(190px,1.2fr) repeat(5,minmax(0,1fr))}  /* + the PR tile */
+  .tiles{display:grid;gap:14px;margin-bottom:14px}
   .tile .label{font-size:12px;color:var(--mut);font-weight:500;display:flex;align-items:center;gap:7px}
   .tile .val{font-size:26px;font-weight:600;margin-top:6px;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
   .tile .delta{font-size:12px;margin-top:6px;color:var(--mut)}
-  .tile.hero .val{font-size:40px;line-height:1.05}
   .tiles.t3{grid-template-columns:repeat(3,minmax(0,1fr))}
   .tiles.t4{grid-template-columns:repeat(4,minmax(0,1fr))}
   button.tile{text-align:left;font:inherit;color:inherit;cursor:pointer}       /* a severity count that filters the list */
@@ -317,35 +348,45 @@
   .feed .fm{color:var(--mut);font-size:12px}
   .feed .fa{flex:none}
   .slack{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--card);display:flex;gap:12px}
-  .slack .av{width:36px;height:36px;border-radius:8px;flex:none;display:grid;place-items:center;
-    background:var(--acc);color:#fff;font-size:15px;font-weight:700}
+  .slack .av .ico{width:36px;height:36px;display:block}
   .slack .hd{font-size:13px} .slack .hd b{margin-right:6px} .slack .hd .app{font-size:10.5px;border:1px solid var(--line);
     border-radius:4px;padding:0 4px;color:var(--mut);margin-right:6px}
   .slack .bd{margin-top:4px;font-size:13.5px;line-height:1.55;overflow-wrap:anywhere}
   .det{overflow-wrap:anywhere;max-width:340px}
 
   @media (max-width:1180px){
-    .tiles,.tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles .hero{grid-column:1/-1}
     .g32{grid-template-columns:1fr}
   }
   @media (max-width:860px){
-    .shell{grid-template-columns:1fr;grid-template-rows:auto 1fr}  /* else a short section stretches the nav row */
-    .side{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 16px;gap:6px;
-      position:sticky;top:48px;z-index:20;height:auto}
-    .side .grp,.nav-item .chip{display:none}
-    .nav-item{width:auto;white-space:nowrap;padding:6px 10px}
-    .credit{margin:0 0 0 8px;padding:0 0 0 12px;border-top:0;border-left:1px solid var(--line);display:flex;align-items:center;
-      gap:10px;white-space:nowrap}
-    .credit .site{display:inline}
-    .credit .links{flex-wrap:nowrap}
-    main{padding:16px 16px 56px}
+    .shell{grid-template-columns:minmax(0,1fr)}
+    #sectionsBtn{display:inline-grid;width:36px;height:36px;flex:none}
+    .side{position:fixed;top:var(--top);left:0;height:auto;max-height:calc(100dvh - var(--top));
+      width:min(320px,95vw);z-index:25;box-shadow:var(--shadow);border-bottom:1px solid var(--line);border-radius:0 0 12px 0}
+    .side:not(.open){display:none}
+    .nav-item{min-height:40px}
+    main{padding:20px 16px 56px}
     .g2,.dgrid,.tiles.t3{grid-template-columns:1fr}
-    .domain{display:none}
-    nav.top{padding:0 16px;gap:10px}
+    .domain,.brand small,#crumb{display:none}
+    nav.top{padding:0 12px;gap:8px}
+    #scopeSel{min-width:0;max-width:34vw}
+    .who .chip{max-width:16vw}
+    .btn,.inp,select,.iconbtn{min-height:36px}
+    .head h1{font-size:23px}
   }
-  @media (max-width:520px){
-    .brand small{display:none}
-    .tile.hero .val{font-size:44px}
+  @media (max-width:600px){
+    .who .chip{display:none}
+    .who:empty{display:none}
+    .top:has(.who a) .g{display:none}
+    .top .spacer{min-width:0}
+    nav.top{gap:5px;padding:0 8px}
+    .brand{font-size:15px;gap:4px}
+    .brand .lensmark{width:21px;height:21px}
+    .seg{max-width:100%;overflow:auto}
+    .filters>*,.ip-pick>*,.acts>*{max-width:100%;min-width:0}
+    main{padding:16px 12px 48px}
+    .card{padding:14px;overflow-wrap:anywhere}
+    .card .sub{font-size:12px}
+    .tiles.t4{grid-template-columns:repeat(2,minmax(0,1fr))}
     .blast-name{min-width:0;flex:1}.blast-track{display:none}.blast-count{min-width:0}
     /* stack each entrypoint into a mini card: 4 columns can't fit a phone */
     #flowList thead{display:none}
@@ -359,14 +400,204 @@
   #flowList th:nth-child(4){width:96px}
   #flowList code{word-break:break-all}
   #flowQ{flex:1 1 240px;max-width:360px}
+  /* Overview */
+  .overview-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  #ovAsOf{display:block;margin-top:3px;overflow-wrap:anywhere}
+  :root[data-theme="light"] #range{background:var(--card)}
+  #range{padding:3px;gap:2px;height:36px;border-radius:9px}
+  #range button{border:0;border-radius:6px;padding:0 11px}
+  #range button[aria-pressed="true"]{font-weight:600}
+  :root[data-theme="light"] #range button[aria-pressed="true"]{background:var(--panel);box-shadow:0 1px 4px #0d14352b}
+  .seg button:focus-visible{outline-offset:-2px}
+  #ovRefresh{height:36px;font-weight:600}
+  #ovRefresh .ico{color:var(--icon)}
+  @media(prefers-reduced-motion:no-preference){
+    #ovRefresh:disabled .ico{animation:turn 1.4s linear infinite}
+    @keyframes turn{to{transform:rotate(360deg)}}
+  }
+  #tiles{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-bottom:20px}
+  #tiles.t6{grid-template-columns:repeat(6,minmax(0,1fr))}
+  #tiles .tile{padding:17px 18px}
+  #tiles .label{font-size:13px;line-height:1.4;font-weight:550;color:var(--mut);gap:8px}
+  #tiles .ico{color:var(--icon);width:18px;height:18px}
+  #tiles .val{font-size:32px;font-weight:650;letter-spacing:-.04em;margin-top:10px}
+  #tiles .crit :is(.val,.ico){color:var(--crit)}
+  #tiles .high :is(.val,.ico){color:var(--high)}
+  #tiles .delta{overflow-wrap:anywhere}
+  #tiles .delta span{font-weight:600}
+  .ranking{padding:0;overflow:hidden;margin-bottom:20px}
+  .ranking .ch{padding:16px 20px;margin:0;align-items:center;flex-wrap:wrap}
+  .ranking .tw{max-height:332px}
+  .ranking .tw:focus-visible{outline-offset:-3px}
+  #scoreSearch{width:205px}
+  #scoreboard{border-collapse:separate;border-spacing:0}
+  #scoreboard th{background:var(--card);position:sticky;top:0;z-index:1;border-top:1px solid var(--line);
+    color:var(--mut);font-size:12px;text-transform:none;letter-spacing:0;padding:10px}
+  #scoreboard td{padding:10px}
+  #scoreboard :is(th,td):first-child{padding-left:20px;position:sticky;left:0}
+  :root[data-theme="dark"] #scoreboard th{background:var(--panel);color:var(--faint)}
+  #scoreboard th:first-child{z-index:2}
+  #scoreboard td:first-child{background:var(--panel)}
+  #scoreboard :is(th,td):last-child{padding-right:20px}
+  #scoreboard tr:hover td{background:var(--card)}
+  #scoreboard .entity{display:flex;align-items:center;gap:10px;min-width:120px}
+  #scoreboard .entity .ico{color:var(--icon)}
+  .scope-link{background:none;border:0;padding:4px 0;text-align:left;font-weight:600;cursor:pointer;color:var(--link)}
+  .scope-link:hover{text-decoration:underline}
+  .entity :is(.rname,.scope-link){max-width:min(26vw,340px);overflow-wrap:anywhere}
+  .entity .btn{height:27px;font-size:12px;padding:0 8px;color:var(--mut)}
+  .score{display:inline-block;min-width:27px;text-align:center;border-radius:6px;padding:3px 5px;font-weight:600}
+  .score:not(.crit,.high){color:var(--mut);font-weight:400}
+  .score.crit{background:color-mix(in srgb,var(--crit) 10%,transparent);color:var(--crit)}
+  .score.high{background:color-mix(in srgb,var(--high) 10%,transparent);color:var(--high)}
+  #trendGrid{gap:18px;margin-bottom:20px}
+  #trendNote{margin:0 0 18px;overflow-wrap:anywhere}
+  #trendGrid .ch{margin-bottom:16px}
+  #trendGrid .chart svg line{stroke-dasharray:4 4}
+  #barCard .chart{max-height:360px;overflow:auto}
+  @media(max-width:1250px){
+    #tiles,#tiles.t6{gap:10px}
+    #tiles .tile{padding:14px}
+    #tiles.t6{grid-template-columns:repeat(3,minmax(0,1fr))}
+  }
+  @media(min-width:861px) and (max-width:1070px), (max-width:815px){
+    #tiles{grid-template-columns:repeat(6,minmax(0,1fr))}
+    #tiles:not(.t6) .tile{grid-column:span 2}
+    #tiles:not(.t6) .tile:nth-last-child(-n+2){grid-column:span 3}
+  }
+  @media(max-width:600px){
+    #tiles,#tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+    #tiles:not(.t6) .tile,#tiles:not(.t6) .tile:nth-last-child(-n+2){grid-column:auto}
+    #tiles:not(.t6) .tile:last-child{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    #tiles:not(.t6) .tile:last-child :is(.val,.delta){margin:0}
+    #tiles .label{font-size:12px;gap:5px}
+    #tiles .val{font-size:27px}
+    #tiles .tile{padding:12px;display:flex;flex-direction:column}
+    #tiles .tile .label{flex:1;align-items:flex-start}
+    #tiles:not(.t6) .tile:last-child{flex-direction:row}
+    #tiles:not(.t6) .tile:last-child .label{flex:none}
+    #tiles .delta{font-size:11.5px}
+    .ranking .ch{padding:14px}
+    #scoreSearch{width:100%}
+    #scoreboard :is(th,td):first-child{padding-left:12px;border-right:1px solid var(--line)}
+    #scoreboard .entity{min-width:0;flex-wrap:wrap;gap:5px}
+    #scoreboard .entity .ico{display:none}
+    #scoreboard :is(th,td){padding:8px}
+    #range button{padding:0 8px}
+    .overview-actions{gap:8px}
+    #ovRefresh{padding:0 8px}
+    .head .overview-actions{width:100%;justify-content:space-between}
+    #trendGrid,#barCard{gap:14px;margin-bottom:14px}
+    #trendGrid .card,#barCard{padding:14px}
+  }
+  @media(max-width:375px){#ovRefresh .ico{display:none}}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+    .st.run::before{animation:none;opacity:1}
+  }
 </style>
 </head>
 <body>
-<!-- line icons (Lucide style), used as <svg class="ico"><use href="#ic-name"/></svg> -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="ic-overview" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol><symbol id="ic-prs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5V21"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><path d="m15.5 3.5-2.5 2.5 2.5 2.5"/></symbol><symbol id="ic-impact" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M13 6h3a2 2 0 0 1 2 2v7.5"/><path d="M11 18H8a2 2 0 0 1-2-2V8.5"/></symbol><symbol id="ic-audit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21.5s7.5-3.5 7.5-9.5V5.5L12 3 4.5 5.5V12c0 6 7.5 9.5 7.5 9.5z"/><path d="M12 8.5v4"/><path d="M12 15.6v.1"/></symbol><symbol id="ic-repos" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol><symbol id="ic-shared" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol><symbol id="ic-pii" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol><symbol id="ic-inv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5 11 13.5 15 9.5"/><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/></symbol><symbol id="ic-flow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/><path d="M8.5 18.5h8a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7h8"/></symbol><symbol id="ic-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14"/><path d="M15 6v14"/></symbol><symbol id="ic-crossrepo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 13.3 7.6 4"/><path d="m15.8 6.7-7.6 4"/></symbol><symbol id="ic-alerts" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8.5a6 6 0 0 1 12 0c0 6.5 2.5 8.5 2.5 8.5h-17S6 15 6 8.5"/><path d="M10.3 20.5a2 2 0 0 0 3.4 0"/></symbol><symbol id="ic-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9"/><path d="M17 6h3"/><circle cx="15" cy="6" r="2"/><path d="M4 12h3"/><path d="M11 12h9"/><circle cx="9" cy="12" r="2"/><path d="M4 18h11"/><path d="M19 18h1"/><circle cx="17" cy="18" r="2"/></symbol><symbol id="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol><symbol id="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.5 6.5 0 0 0 11 11z"/></symbol><symbol id="ic-track" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></symbol><symbol id="ic-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 0 1-14.6 5.9"/><path d="M3.5 12A8.5 8.5 0 0 1 18.1 6.1"/><path d="M18.5 2.5v4h-4"/><path d="M5.5 21.5v-4h4"/></symbol></defs></svg>
+<!-- The navigation, command palette and overview share these 24-unit icons. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="ic-lens" viewBox="0 0 32 32" stroke="none" stroke-width="1">
+    <circle cx="16" cy="16" r="15.5" fill="#5965d8"/>
+    <circle cx="16" cy="16" r="15" stroke="#fff" stroke-opacity=".16"/>
+    <g transform="translate(6 6) scale(.8)" stroke="#fff" stroke-width="2.5">
+      <circle cx="10.5" cy="10.5" r="7.5"/>
+      <path d="m21 21-5.2-5.2M7.5 10.8l2.2 2.2 4-4.5"/>
+    </g>
+  </symbol>
+  <symbol id="ic-overview" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="18" height="18" rx="3" fill="currentColor" fill-opacity=".1"/>
+    <path d="M3 9h18M10 9v12"/>
+  </symbol>
+  <symbol id="ic-prs" viewBox="0 0 24 24">
+    <circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/>
+    <path d="M5 7.5V21M19 16.5V9a4 4 0 0 0-4-4h-4m3-3-3 3 3 3"/>
+  </symbol>
+  <symbol id="ic-impact" viewBox="0 0 24 24">
+    <path d="M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 6-6m-1 1V4l3-2v2h2l-2 3z"/>
+  </symbol>
+  <symbol id="ic-audit" viewBox="0 0 24 24">
+    <path d="M8 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h5M14 4h2a2 2 0 0 1 2 2v1M7 10h3M7 14h1"/>
+    <rect x="8" y="2" width="6" height="4" rx="1.5"/>
+    <circle cx="15.5" cy="14.5" r="4.5"/><path d="m19 18 3 3"/>
+  </symbol>
+  <symbol id="ic-track" viewBox="0 0 24 24">
+    <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4.5z" fill="currentColor" fill-opacity=".1"/>
+    <path d="M9 8h6"/>
+  </symbol>
+  <symbol id="ic-repos" viewBox="0 0 24 24">
+    <path d="M4 18.5V6a3 3 0 0 1 3-3h12v13H6.5a2.5 2.5 0 0 0 0 5H20M18 16v5M9 3v7l2.5-1.5L14 10V3"/>
+  </symbol>
+  <symbol id="ic-shared" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="6" rx="8" ry="3.5" fill="currentColor" fill-opacity=".12"/>
+    <path d="M4 6v12c0 4.7 16 4.7 16 0V6M4 12c0 4.7 16 4.7 16 0"/>
+  </symbol>
+  <symbol id="ic-pii" viewBox="0 0 24 24">
+    <rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="9" cy="10" r="2.2"/>
+    <path d="M5.5 16c1-3 6-3 7 0M15.5 9H19m-3.5 4H18"/>
+  </symbol>
+  <symbol id="ic-inv" viewBox="0 0 24 24">
+    <path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5z" fill="currentColor" fill-opacity=".1"/>
+    <path d="m8.5 11.5 2.5 2.6 4.8-5"/>
+  </symbol>
+  <symbol id="ic-flow" viewBox="0 0 24 24">
+    <rect x="2.5" y="2.5" width="7" height="7" rx="2"/><rect x="14.5" y="14.5" width="7" height="7" rx="2"/>
+    <path d="M6 10v4a4 4 0 0 0 4 4h4M10 6h4a4 4 0 0 1 4 4v4"/>
+  </symbol>
+  <symbol id="ic-map" viewBox="0 0 24 24">
+    <path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/>
+    <path d="m9 3 6 3v15l-6-3z" fill="currentColor" fill-opacity=".12" stroke="none"/>
+  </symbol>
+  <symbol id="ic-crossrepo" viewBox="0 0 24 24">
+    <rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="2" width="6" height="6" rx="1.5"/>
+    <rect x="16" y="16" width="6" height="6" rx="1.5"/><path d="M8 12h4m4-7h-2q-2 0-2 2v10q0 2 2 2h2"/>
+  </symbol>
+  <symbol id="ic-alerts" viewBox="0 0 24 24">
+    <path d="M12 4a6.5 6.5 0 0 0-6.5 6.5c0 3.5-1.5 4.5-2 6a1 1 0 0 0 1 1.5h15a1 1 0 0 0 1-1.5c-.5-1.5-2-2.5-2-6A6.5 6.5 0 0 0 12 4zM12 2v2m-2 17q2 2 4 0"/>
+  </symbol>
+  <symbol id="ic-settings" viewBox="0 0 24 24">
+    <path d="M10 2h4l.8 2.8 2 .9L19.5 5l2 3.5-2 2.1v2.8l2 2.1-2 3.5-2.7-.7-2 .9L14 22h-4l-.8-2.8-2-.9-2.7.7-2-3.5 2-2.1v-2.8l-2-2.1 2-3.5 2.7.7 2-.9z"/>
+    <circle cx="12" cy="12" r="3.3"/>
+  </symbol>
+  <symbol id="ic-critical" viewBox="0 0 24 24">
+    <path d="M8 2h8l6 6v8l-6 6H8l-6-6V8z" fill="currentColor" fill-opacity=".1"/>
+    <path d="M12 7v6m0 3.5v.1" stroke-width="2.4"/>
+  </symbol>
+  <symbol id="ic-high" viewBox="0 0 24 24">
+    <path d="M10.2 4a2.1 2.1 0 0 1 3.6 0l8 14a2 2 0 0 1-1.8 3H4a2 2 0 0 1-1.8-3z" fill="currentColor" fill-opacity=".1"/>
+    <path d="M12 9v4.5m0 3.5v.1" stroke-width="2.4"/>
+  </symbol>
+  <symbol id="ic-open" viewBox="0 0 24 24">
+    <rect x="4" y="10" width="16" height="12" rx="3" fill="currentColor" fill-opacity=".1"/>
+    <path d="M8 10V6a4 4 0 0 1 8 0M12 15v2.5"/>
+  </symbol>
+  <symbol id="ic-endpoints" viewBox="0 0 24 24">
+    <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>
+  </symbol>
+  <symbol id="ic-info" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9.5"/><path d="M11 11h1v6m-1 0h3M12 7v.2"/>
+  </symbol>
+  <symbol id="ic-refresh" viewBox="0 0 24 24">
+    <path d="M3 11a9 9 0 0 1 16-4l2 2m0-6v6h-6m6 4a9 9 0 0 1-16 4l-2-2m0 6v-6h6"/>
+  </symbol>
+  <symbol id="ic-sun" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="4.5" fill="currentColor" fill-opacity=".15"/>
+    <path d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11.2 11.2 1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/>
+  </symbol>
+  <symbol id="ic-moon" viewBox="0 0 24 24">
+    <path d="M21 14A9.5 9.5 0 0 1 10 3a9.2 9.2 0 1 0 11 11z" fill="currentColor" fill-opacity=".14"/>
+    <path d="M17.5 3v5m-2.5-2.5h5"/>
+  </symbol>
+</defs></svg>
 
-<nav class="top">
-  <div class="brand"><svg class="lensmark" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#FF5A2B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg><span class="g">Lenscheck</span><small>dashboard</small></div>
+<nav class="top" aria-label="Dashboard controls">
+  <button class="iconbtn" id="sectionsBtn" type="button" aria-label="Sections" aria-controls="sections" aria-expanded="false">
+    <svg class="ico" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+  </button>
+  <div class="brand"><svg class="ico lensmark" aria-hidden="true"><use href="#ic-lens"/></svg><span class="g">Lenscheck</span><small>Dashboard</small></div>
   <span class="domain" id="orgName">dashboard</span>
   <span id="crumb" hidden></span>
   <select id="scopeSel" class="inp" aria-label="Repository" hidden></select>
@@ -375,14 +606,38 @@
   <button class="iconbtn" id="themeBtn" type="button" aria-label="Toggle theme"><svg class="ico" aria-hidden="true"><use href="#ic-sun"/></svg></button>
 </nav>
 
+<!-- the app window only: About (the website footer), the Ctrl+K palette, and the server-stopped state -->
+<dialog class="lc" id="about" aria-labelledby="aboutH">
+  <form method="dialog" class="dlg">
+    <h2 id="aboutH"><svg class="ico" aria-hidden="true"><use href="#ic-lens"/></svg>Lenscheck</h2>
+    <p class="note">Semantic PR review: what a change does to each endpoint.</p>
+    <p><a href="https://lenscheck.dev" target="_blank" rel="noopener">lenscheck.dev</a> ·
+      <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/sponsors/AnkushSinghGandhi" target="_blank" rel="noopener">♥ Sponsor</a></p>
+    <p class="note">by <a href="https://warriorwhocodes.com" target="_blank" rel="noopener">Ankush Singh Gandhi</a></p>
+    <div class="acts"><button class="btn">Close</button></div>
+  </form>
+</dialog>
+<dialog class="lc" id="palette" aria-label="Go to">
+  <input class="inp" id="palQ" type="search" autocomplete="off" aria-controls="palList"
+    placeholder="Go to a view or repo, or run a command…">
+  <ul id="palList" role="listbox" aria-label="Matches"></ul>
+</dialog>
+<dialog class="lc" id="stopped" aria-labelledby="stoppedH">
+  <div class="dlg">
+    <h2 id="stoppedH">Lenscheck stopped</h2>
+    <p class="note">This window lost its Lenscheck server. It reconnects by itself when the server is back, or open
+      Lenscheck again from your app menu.</p>
+    <p><span class="st run">reconnecting</span></p>
+  </div>
+</dialog>
+
 <div class="shell">
-  <nav class="side" aria-label="Sections">
+  <nav id="sections" class="side" aria-label="Sections">
     <button class="nav-item" data-s="overview"><svg class="ico" aria-hidden="true"><use href="#ic-overview"/></svg><span class="lbl">Overview</span></button>
     <button class="nav-item" data-s="prs"><svg class="ico" aria-hidden="true"><use href="#ic-prs"/></svg><span class="lbl">PR feed</span></button>
-    <!-- two questions get an answer each; everything under Explore is evidence they drill into -->
-    <div class="grp hosted" hidden title="Is this change safe?">Change</div>
+    <div class="grp hosted" hidden>Review</div>
     <button class="nav-item hosted" data-s="impact" hidden><svg class="ico" aria-hidden="true"><use href="#ic-impact"/></svg><span class="lbl">Impact report</span></button>
-    <div class="grp hosted" hidden title="What is risky right now?">Risk now</div>
     <button class="nav-item hosted" data-s="audit" hidden><svg class="ico" aria-hidden="true"><use href="#ic-audit"/></svg><span class="lbl">Audit</span></button>
     <button class="nav-item hosted" data-s="tracked" hidden><svg class="ico" aria-hidden="true"><use href="#ic-track"/></svg><span class="lbl">Tracked</span></button>
     <div class="grp">Explore</div>
@@ -396,6 +651,7 @@
     <div class="grp">Admin</div>
     <button class="nav-item" data-s="alerts"><svg class="ico" aria-hidden="true"><use href="#ic-alerts"/></svg><span class="lbl">Digest &amp; alerts</span></button>
     <button class="nav-item" data-s="settings"><svg class="ico" aria-hidden="true"><use href="#ic-settings"/></svg><span class="lbl">Settings</span></button>
+    <button class="nav-item app-only" id="aboutBtn" type="button"><svg class="ico" aria-hidden="true"><use href="#ic-info"/></svg><span class="lbl">About</span></button>
     <div class="credit">
       <a class="site" href="https://lenscheck.dev" target="_blank" rel="noopener">lenscheck.dev</a>
       <div>by <a href="https://warriorwhocodes.com" target="_blank" rel="noopener">Ankush Singh Gandhi</a></div>
@@ -407,44 +663,55 @@
     </div>
   </nav>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
+
+    <!-- what is missing or still building, on every view -->
+    <div class="card" id="dataStatus" role="status" aria-live="polite" hidden></div>
 
     <!-- ================= OVERVIEW ================= -->
     <section class="sec" id="s-overview" aria-labelledby="h-overview">
       <div class="head">
         <div>
           <h1 id="h-overview">Overview</h1>
-          <p>Risk across all <span id="ovUnit">repositories</span>, from the same engine the PR check runs. Worst first.</p>
+          <span class="note" id="ovAsOf" role="status"></span>
         </div>
-        <div class="ov-refresh">
-          <span class="note" id="ovAsOf"></span>
-          <button class="btn" id="ovRefresh" type="button" hidden>Refresh</button>
-        </div>
-      </div>
-      <div class="filters" role="group" aria-label="Overview filters">
-        <span class="fl">Range</span>
-        <div class="seg" id="range">
-          <button type="button" data-v="7" aria-pressed="false">7 days</button>
-          <button type="button" data-v="30" aria-pressed="true">30 days</button>
-          <button type="button" data-v="90" aria-pressed="false">90 days</button>
+        <div class="overview-actions">
+          <div class="seg" id="range" role="group" aria-label="Trend period">
+            <button type="button" data-v="7" aria-pressed="false">7 days</button>
+            <button type="button" data-v="30" aria-pressed="true">30 days</button>
+            <button type="button" data-v="90" aria-pressed="false">90 days</button>
+          </div>
+          <button class="btn" id="ovRefresh" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#ic-refresh"/></svg><span>Refresh</span></button>
         </div>
       </div>
 
       <div class="tiles" id="tiles"></div>
 
-      <p class="note" id="trendNote" hidden>One data point so far — run <code>lenscheck dashboard refresh --backfill 12</code> to fill the trend from git history</p>
+      <div class="card ranking">
+        <div class="ch">
+          <div>
+            <h2 id="scoreTitle">Risk by repository</h2>
+            <p class="sub">Default branch · Ranked by critical findings, then high</p>
+          </div>
+          <input class="inp" type="search" id="scoreSearch" aria-label="Filter by name" aria-controls="scoreboard" autocomplete="off" hidden>
+        </div>
+        <div class="tw" tabindex="0" role="region" aria-labelledby="scoreTitle">
+          <table class="t" id="scoreboard" aria-labelledby="scoreTitle"></table>
+        </div>
+      </div>
 
+      <p class="note" id="trendNote" hidden></p>
       <div class="grid g2" id="trendGrid">
         <figure class="card" style="margin:0">
           <div class="ch">
-            <div><h2><i class="dot crit"></i>Critical findings open</h2><p class="sub" id="critSub"></p></div>
+            <div><h2><i class="dot crit"></i>Critical findings</h2><p class="sub" id="critSub"></p></div>
             <button class="btn tvb" type="button" data-tv="c-crit" aria-pressed="false">Table view</button>
           </div>
           <div class="chart" id="c-crit"></div><div class="tw" id="c-crit-tv" hidden></div>
         </figure>
         <figure class="card" style="margin:0">
           <div class="ch">
-            <div><h2><i class="dot high"></i>High findings open</h2><p class="sub" id="highSub"></p></div>
+            <div><h2><i class="dot high"></i>High findings</h2><p class="sub" id="highSub"></p></div>
             <button class="btn tvb" type="button" data-tv="c-high" aria-pressed="false">Table view</button>
           </div>
           <div class="chart" id="c-high"></div><div class="tw" id="c-high-tv" hidden></div>
@@ -453,7 +720,7 @@
 
       <figure class="card" style="margin:0 0 14px" id="barCard">
         <div class="ch">
-          <div><h2><i class="dot crit"></i>Open critical findings by entity</h2><p class="sub">Today, worst first</p></div>
+          <div><h2><i class="dot crit"></i><span id="barTitle">Critical findings by repository</span></h2><p class="sub">Latest snapshot</p></div>
           <button class="btn tvb" type="button" data-tv="c-bar" aria-pressed="false">Table view</button>
         </div>
         <div class="chart bars" id="c-bar"></div><div class="tw" id="c-bar-tv" hidden></div>
@@ -461,11 +728,6 @@
       </figure>
 
       <div id="prActivity"></div>
-
-      <div class="card">
-        <div class="ch"><div><h2>Scoreboard</h2><p class="sub">Default branch state · sorted by critical, then high</p></div></div>
-        <div class="tw"><table class="t" id="scoreboard"></table></div>
-      </div>
     </section>
 
     <!-- ================= PR FEED ================= -->
@@ -741,6 +1003,7 @@
 (function(){
 "use strict";
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const APP=document.documentElement.getAttribute("data-shell")==="app";   // the app window, set in <head>
 
 /* DOM helpers: data strings always go in via textContent, never markup */
 function el(tag,attrs,...kids){
@@ -775,7 +1038,7 @@ function niceStep(max,count){const raw=max/count;const mag=Math.pow(10,Math.floo
 
 function lineChart(host,o){
   host.textContent="";
-  const W=Math.max(260,Math.floor(host.clientWidth||600)),H=210,m={t:12,r:46,b:26,l:36};
+  const W=Math.max(260,Math.floor(host.clientWidth||600)),H=164,m={t:12,r:46,b:26,l:36};
   const pw=W-m.l-m.r,ph=H-m.t-m.b,n=o.values.length;
   const vmax=Math.max.apply(null,o.values.concat([1])),step=niceStep(vmax,4),top=Math.ceil(vmax/step)*step;
   const X=i=>m.l+(n===1?pw/2:i*pw/(n-1)), Y=v=>m.t+ph-(v/top)*ph;
@@ -784,10 +1047,18 @@ function lineChart(host,o){
   for(let v=0;v<=top;v+=step){const y=Y(v);
     svg.append(sv("line",{x1:m.l,x2:W-m.r,y1:y,y2:y},{stroke:v===0?"var(--faint)":"var(--line)",strokeWidth:"1"}));
     svg.append(stext(m.l-8,y+4,String(v),{fill:"var(--mut)",fontSize:"11px",fontVariantNumeric:"tabular-nums"},"end"))}
-  [0,Math.floor((n-1)/2),n-1].forEach((i,k)=>svg.append(stext(X(i),H-6,fmtD(o.dates[i]),{fill:"var(--mut)",fontSize:"11px"},k===0?"start":k===2?"end":"middle")));
+  const labels=n<3?[0,n-1]:[0,Math.floor((n-1)/2),n-1];
+  labels.forEach(i=>svg.append(stext(X(i),H-6,fmtD(o.dates[i]),{fill:"var(--mut)",fontSize:"11px"},i===0?"start":i===n-1?"end":"middle")));
   let d="";o.values.forEach((v,i)=>{d+=(i?"L":"M")+X(i).toFixed(1)+","+Y(v).toFixed(1)});
-  svg.append(sv("path",{d:d+"L"+X(n-1).toFixed(1)+","+Y(0)+"L"+X(0).toFixed(1)+","+Y(0)+"Z"},{fill:"var("+o.colorVar+")",fillOpacity:".1",stroke:"none"}));
+  const fillId=host.id+"-fill",gradient=sv("linearGradient",{id:fillId,x1:"0",y1:"0",x2:"0",y2:"1"});
+  gradient.append(sv("stop",{offset:"0","stop-opacity":".15"},{stopColor:"var("+o.colorVar+")"}),
+    sv("stop",{offset:"1","stop-opacity":".01"},{stopColor:"var("+o.colorVar+")"}));
+  svg.append(gradient,sv("path",{d:d+"L"+X(n-1).toFixed(1)+","+Y(0)+"L"+X(0).toFixed(1)+","+Y(0)+"Z"},{fill:"url(#"+fillId+")"}));
   svg.append(sv("path",{d:d},{fill:"none",stroke:"var("+o.colorVar+")",strokeWidth:"2",strokeLinejoin:"round",strokeLinecap:"round"}));
+  // Mark individual snapshots while there is room to distinguish them.
+  if(pw/(n-1)>28)o.values.slice(0,-1).forEach((v,i)=>{
+    svg.append(sv("circle",{cx:X(i),cy:Y(v),r:3},{fill:"var("+o.colorVar+")",stroke:"var(--panel)",strokeWidth:"1.5"}));
+  });
   const ex=X(n-1),ey=Y(o.values[n-1]);
   svg.append(sv("circle",{cx:ex,cy:ey,r:4},{fill:"var("+o.colorVar+")",stroke:"var(--panel)",strokeWidth:"2"}));
   svg.append(stext(ex+9,ey+4,String(o.values[n-1]),{fill:"var(--fg)",fontSize:"12px",fontWeight:"600"}));
@@ -978,6 +1249,7 @@ function matchQ(q, ...parts){
 function showMessage(title,...lines){
   const main=$("#main");if(!main)return;
   const shell=$(".shell");if(shell)shell.style.gridTemplateColumns="1fr";
+  $("#sectionsBtn").hidden=true;
   const side=$(".side");if(side)side.style.display="none";
   main.textContent="";
   const card=el("div",{class:"card",style:"max-width:680px;margin:40px auto"});
@@ -1036,6 +1308,7 @@ function applyScope(){
 
 function setScope(name){
   SCOPE=name||"all";
+  $("#scoreSearch").value="";
   const rq=$("#repoQ");if(rq)rq.value="";
   const params=new URLSearchParams(location.search);
   if(SCOPE==="all")params.delete("repo");else params.set("repo",SCOPE);
@@ -1053,7 +1326,7 @@ function renderScopeBar(){
   if(crumb&&SCOPE!=="all"){
     crumb.textContent="";
     crumb.append(el("button",{class:"btn ghost",type:"button",onclick:()=>setScope("all")},"All repos"),
-      el("span",{class:"note"}," / "+SCOPE));
+      el("span",{class:"note","aria-hidden":"true"}," /"));
   }
   if(sel){
     sel.textContent="";
@@ -1071,64 +1344,51 @@ function rangeIdx(){
   if(!idx.length)idx=[DATES.length-1];
   return idx;
 }
-function totalsAt(key,idx){return idx.map(i=>(D.trend[i].totals||{})[key]||0)}
-function deltaEl(d,n,downIsGood){
-  if(!d)return el("div",{class:"delta"},"No change vs "+n+" days ago");
-  const good=downIsGood?d<0:d>0;
-  return el("div",{class:"delta"},el("span",{class:good?"good":"bad"},(d<0?"▼ ":"▲ ")+Math.abs(d))," vs "+n+" days ago");
+function totalsAt(key,idx){return idx.map(i=>D.trend[i].totals[key])}
+function deltaEl(series,dates){
+  if(series.length<2)return "No comparison";
+  const change=series[series.length-1]-series[0];
+  const label=change?el("span",{class:change<0?"good":"bad"},(change<0?"−":"+")+Math.abs(change)):"Unchanged";
+  return [label," since "+fmtD(dates[0])];
 }
-function renderOverview(){
-  const idx=rangeIdx(),dates=idx.map(i=>DATES[i]);
-  const critT=totalsAt("crit",idx),highT=totalsAt("high",idx);
-  const critD=critT.length>1?critT[critT.length-1]-critT[0]:0;
-  const highD=highT.length>1?highT[highT.length-1]-highT[0]:0;
-  const scope=state.repo!=="all"?state.repo:("across "+ENT.length+" "+unitPlural());
 
-  const tiles=$("#tiles");tiles.textContent="";
-  tiles.classList.toggle("t6",Array.isArray(D.prs)&&D.prs.length>0);
+function renderOverview(){
+  // Skip snapshots from before the selected repository had data.
+  const idx=rangeIdx().filter(i=>{
+    const t=D.trend[i].totals;
+    return t&&t.crit!=null&&t.high!=null;
+  }),dates=idx.map(i=>DATES[i]);
+  const critT=totalsAt("crit",idx),highT=totalsAt("high",idx);
+  const tiles=$("#tiles"),hasPRs=Array.isArray(D.prs)&&D.prs.length>0;
+  tiles.textContent="";
+  tiles.classList.toggle("t6",hasPRs);
+  function metric(label,symbol,value,detail,tone=""){
+    return el("div",{class:"card tile "+tone},
+      el("div",{class:"label"},icon(symbol),label),
+      el("div",{class:"val"},value==null?"—":value.toLocaleString()),
+      el("div",{class:"delta"},detail));
+  }
+  const units=ENT.length===1?entityLabel().toLowerCase():unitPlural();
   tiles.append(
-    el("div",{class:"card tile hero"},
-      el("div",{class:"label"},"Endpoints"),
-      el("div",{class:"val"},(TOTALS.endpoints||0).toLocaleString()),
-      el("div",{class:"delta"},scope)),
-    el("div",{class:"card tile"},
-      el("div",{class:"label"},dot("crit"),"Critical findings"),
-      el("div",{class:"val"},String(TOTALS.crit||0)),
-      deltaEl(critD,state.range,true)),
-    el("div",{class:"card tile"},
-      el("div",{class:"label"},dot("high"),"High findings"),
-      el("div",{class:"val"},String(TOTALS.high||0)),
-      deltaEl(highD,state.range,true)),
-    el("div",{class:"card tile"},
-      el("div",{class:"label"},"Open writes"),
-      el("div",{class:"val"},String(TOTALS.open_writes||0)),
-      el("div",{class:"delta"},"unauthenticated DB writes")),
-    el("div",{class:"card tile"},
-      el("div",{class:"label"},"PII endpoints"),
-      el("div",{class:"val"},String(TOTALS.pii||0)),
-      el("div",{class:"delta"},"personal data")),
-    Array.isArray(D.prs)&&D.prs.length?el("div",{class:"card tile"},
-      el("div",{class:"label"},"PRs blocked (7 days)"),
-      el("div",{class:"val"},String(prBlocked7())),
-      el("div",{class:"delta"},"blocked by the gate")):"");
+    metric("Critical findings","critical",TOTALS.crit,deltaEl(critT,dates),"crit"),
+    metric("High findings","high",TOTALS.high,deltaEl(highT,dates),"high"),
+    metric("Open writes","open",TOTALS.open_writes,"Without login"),
+    metric("PII endpoints","pii",TOTALS.pii,"Personal data"),
+    metric("Endpoints","endpoints",TOTALS.endpoints,"Across "+ENT.length+" "+units));
+  if(hasPRs)tiles.append(metric("Blocked PRs","prs",prBlocked7(),"Last 7 days"));
 
   const note=$("#trendNote"),grid=$("#trendGrid");
-  if((D.trend||[]).length<2){
+  if(idx.length<2){
+    note.textContent=(D.trend||[]).length<2
+      ?"Trends need two snapshots. To add history, run lenscheck dashboard refresh --backfill 12."
+      :"Fewer than two snapshots in this period. Choose a longer range to compare findings.";
     grid.style.display="none";note.hidden=false;
   }else{
     grid.style.display="grid";note.hidden=true;
-    $("#critSub").textContent="Last "+state.range+" days · "+scope;
-    $("#highSub").textContent="Last "+state.range+" days · "+scope;
-    let critS={dates:dates,values:critT},highS={dates:dates,values:highT};
-    if(UNIT==="repo"&&state.repo!=="all"){
-      const pick=key=>{
-        const pairs=idx.map(i=>({d:DATES[i],v:(D.trend[i].repos&&D.trend[i].repos[state.repo])?D.trend[i].repos[state.repo][key]:null}))
-          .filter(p=>p.v!=null);
-        return pairs.length?{dates:pairs.map(p=>p.d),values:pairs.map(p=>p.v)}:null;
-      };
-      const cs=pick("crit");if(cs)critS=cs;
-      const hs=pick("high");if(hs)highS=hs;
-    }
+    const period=fmtD(dates[0])+" – "+fmtD(dates[dates.length-1])+" · "+dates.length+" snapshots";
+    $("#critSub").textContent=period;
+    $("#highSub").textContent=period;
+    const critS={dates:dates,values:critT},highS={dates:dates,values:highT};
     lineChart($("#c-crit"),{values:critS.values,dates:critS.dates,colorVar:"--crit",name:"Critical findings"});
     lineChart($("#c-high"),{values:highS.values,dates:highS.dates,colorVar:"--high",name:"High findings"});
     TV["c-crit"]=()=>dataTable(["Date","Critical"],critS.dates.map((d,i)=>[fmtD(d),critS.values[i]]).reverse(),[1]);
@@ -1144,27 +1404,41 @@ function renderOverview(){
   TV["c-bar"]=()=>dataTable([entityLabel(),"Critical"],rows.map(r=>[r.label,r.value]),[1]);
   ["c-crit","c-high","c-bar"].forEach(id=>{const tv=$("#"+id+"-tv");if(TV[id]&&!tv.hidden){tv.textContent="";tv.append(TV[id]())}});
 
-  const sb=$("#scoreboard");sb.textContent="";
-  const repoMode=UNIT==="repo";
-  const head=[UNIT==="repo"?"Repo":"App","Crit","High","Med","Endpoints","Open writes","PII"];
-  if(repoMode)head.push("Rules","Violations");
-  if(repoMode)head.push(state.range+"-day critical trend");
-  const numeric=new Set([1,2,3,4,5,6]);if(repoMode){numeric.add(7);numeric.add(8)}
-  sb.append(el("thead",null,el("tr",null,head.map((h,i)=>el("th",{scope:"col",class:numeric.has(i)?"num":null},h)))));
+  renderScoreboard();
+  renderPRActivity();
+}
+
+function renderScoreboard(){
+  const repoMode=UNIT==="repo",idx=rangeIdx(),entity=entityLabel().toLowerCase();
+  const sb=$("#scoreboard"),search=$("#scoreSearch");
+  $("#scoreTitle").textContent="Risk by "+entity;
+  $("#barTitle").textContent="Critical findings by "+entity;
+  search.placeholder="Filter "+unitPlural()+"…";
+  search.hidden=ENT.length<2&&!search.value;
+  const q=search.value.trim().toLowerCase();
+  const head=[entityLabel(),"Critical","High","Medium","Endpoints","Open writes","PII"];
+  if(repoMode)head.push("Rules","Violations",state.range+"d critical trend");
+  const header=el("tr",null,head.map((h,i)=>el("th",{scope:"col",class:i?"num":null},h)));
   const tb=el("tbody");
-  ENT.slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
-    const tds=[el("td",null,el("div",{class:"rname"},e.id),mapBtn(e))];
-    [e.crit,e.high,e.med,e.endpoints,e.open,e.pii].forEach(v=>tds.push(el("td",{class:"num"},String(v))));
+  const entities=ENT.filter(e=>String(e.id).toLowerCase().includes(q)).sort((a,b)=>b.crit-a.crit||b.high-a.high);
+  entities.forEach(e=>{
+    const name=repoMode?el("button",{class:"scope-link",type:"button","aria-label":"Focus on "+e.id,
+      onclick:()=>{setScope(e.id);$("#scopeSel").focus();window.scrollTo(0,0)}},e.id):el("span",{class:"rname"},e.id);
+    const tds=[el("td",null,el("div",{class:"entity"},icon("repos"),name,mapBtn(e)))];
+    [e.crit,e.high,e.med,e.endpoints,e.open,e.pii].forEach((v,i)=>{
+      const value=i<2?el("span",{class:"score "+(v?(i===0?"crit":"high"):"")},v):String(v);
+      tds.push(el("td",{class:"num"},value));
+    });
     if(repoMode){
       tds.push(el("td",{class:"num"},String(e.rules||0)),el("td",{class:"num"},String(e.viol||0)));
-      const s=idx.map(i=>e.critS?e.critS[i]:null).filter(v=>v!=null);
-      tds.push(el("td",null,s.length>=2?spark(s):el("span",{class:"rmeta"},"—")));
+      const s=idx.map(i=>e.critS[i]).filter(v=>v!=null);
+      tds.push(el("td",{class:"num"},s.length>=2?spark(s):el("span",{class:"rmeta"},"—")));
     }
     tb.append(el("tr",null,tds));
   });
-  if(!ENT.length)tb.append(el("tr",null,el("td",{colspan:String(head.length),class:"note"},"none found")));
-  sb.append(tb);
-  renderPRActivity();
+  if(!entities.length)tb.append(el("tr",null,el("td",{colspan:String(head.length),class:"note"},
+    q?"No matches. Clear the filter to see all "+unitPlural()+".":"No "+unitPlural()+" available.")));
+  sb.replaceChildren(el("thead",null,header),tb);
 }
 
 /* ---------------- PR feed ---------------- */
@@ -1281,7 +1555,9 @@ function renderPRs(){
       el("p",null,el("code",null,"lenscheck dashboard refresh … --prs 30")),
       el("p",{class:"note"},"Private repos need GITHUB_TOKEN set where refresh runs.")));
   }else if(!list.length){
-    body.append(el("p",{class:"note"},"No recent PRs found."));
+    body.append(el("p",{class:"note"},(D.repos||[]).some(r=>r.prs_error)
+      ?"No PRs found where they could be read; the repos that couldn't be read are listed below."
+      :"No recent PRs found."));
   }else{
     const t=el("table",{class:"t"});
     t.append(el("thead",null,el("tr",null,
@@ -1362,7 +1638,7 @@ function renderAlerts(){
   if(db){
     if(R&&R.digest){
       db.append(el("div",{class:"slack"},
-        el("div",{class:"av"},"L"),
+        el("div",{class:"av"},icon("lens")),
         el("div",null,
           el("div",{class:"hd"},el("b",null,"Lenscheck"),el("span",{class:"app"},"APP")),
           renderDigestLines(R.digest))));
@@ -1604,14 +1880,52 @@ function renderInvDetail(){
     formHolder=form;
   }
 
-  let hasViolRows=false,acceptButtons=0;
-  fs.filter(f=>VIOL_KINDS.includes(f.kind)).forEach(f=>{
+  function showRoutes(f,makeRow){
     const routes=f.routes||[];
     if((f.count||0)>0&&!routes.length){
       box.append(el("p",{class:"note"},"Endpoint detail is for engineers and security."));
       return;
     }
-    routes.forEach(rt=>{
+    routes.forEach(rt=>box.append(makeRow(rt)));
+    if(routes.length>=(f.count||0))return;
+    const snapshot=RAW.generated_at;
+    const status=el("span",{class:"note",role:"status"});
+    const more=el("button",{class:"btn",type:"button"},"Load more");
+    const pager=el("div",{class:"prow"},status,more);
+    const update=()=>{status.textContent=routes.length+" of "+f.count+" routes"};
+    update();
+    box.append(pager);
+    more.addEventListener("click",async()=>{
+      more.disabled=true;
+      const q=new URLSearchParams({repo:repoName,finding:repo.invariants.findings.indexOf(f),
+        offset:routes.length,generated_at:snapshot});
+      if(TOKEN)q.set("token",TOKEN);
+      try{
+        const res=await fetch("api/dashboard?"+q);
+        if(res.status===409){
+          pager.textContent="Dashboard changed. Reload to see the latest routes.";
+          return;
+        }
+        if(!res.ok)throw new Error();
+        const page=await res.json();
+        if(!pager.isConnected)return;
+        if(!page.routes.length){
+          pager.textContent="Refresh the dashboard to include the remaining routes.";
+          return;
+        }
+        routes.push(...page.routes);
+        page.routes.forEach(rt=>pager.before(makeRow(rt)));
+        if(routes.length>=f.count)pager.remove();
+        else update();
+      }catch(e){
+        status.textContent="Could not load routes. Try again.";
+      }finally{more.disabled=false}
+    });
+  }
+
+  let hasViolRows=false,acceptButtons=0;
+  fs.filter(f=>VIOL_KINDS.includes(f.kind)).forEach(f=>{
+    showRoutes(f,rt=>{
       hasViolRows=true;
       const row=el("div",{class:"prow"});
       row.append(el("code",null,rt.route||""),el("span",null,rt.why||""),
@@ -1620,17 +1934,12 @@ function renderInvDetail(){
         acceptButtons++;
         row.append(el("button",{class:"btn",type:"button",onclick:()=>openAcceptForm(row,f,rt)},"Accept"));
       }
-      box.append(row);
+      return row;
     });
   });
 
   fs.filter(f=>f.kind==="ACCEPTED").forEach(f=>{
-    const routes=f.routes||[];
-    if((f.count||0)>0&&!routes.length){
-      box.append(el("p",{class:"note"},"Endpoint detail is for engineers and security."));
-      return;
-    }
-    routes.forEach(rt=>{
+    showRoutes(f,rt=>{
       const row=el("div",{class:"prow"});
       row.append(el("code",null,rt.route||""),el("span",{class:"rmeta"},rt.why||""));
       if(canAcceptHere(repo,f)){
@@ -1642,7 +1951,7 @@ function renderInvDetail(){
         });
         row.append(btn);
       }
-      box.append(row);
+      return row;
     });
   });
 
@@ -2351,7 +2660,7 @@ function renderSettings(){
 /* ---------------- render ---------------- */
 function render(){
   document.title="Lenscheck dashboard";
-  const org=$("#orgName");if(org)org.textContent=NAME;
+  const org=$("#orgName");if(org)org.textContent=RAW.name||NAME;
   const chip=$("#userChip");
   if(chip){
     chip.textContent="";
@@ -2377,13 +2686,13 @@ function render(){
     }
   }
   const nav=$("#entNavLbl");if(nav)nav.textContent=unitLabel();
-  const ov=$("#ovUnit");if(ov)ov.textContent=unitPlural();
   renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
   $("#ovAsOf").textContent=asOf();
+  renderStatus();
   hostedNav();
   const r=route();go(r.s||"overview",r.p);
 }
-function asOf(){const at=(RAW||D||{}).generated_at;return at?"data as of "+localTime(at)+" ("+ago(at)+")":""}
+function asOf(){const at=(RAW||D||{}).generated_at;return at?"Updated "+localTime(at)+" ("+ago(at)+")":""}
 
 /* ---------------- shared pickers ----------------
    Cloned repos (the #auRepos datalist every repo input uses) and a repo's branches and commits. */
@@ -2425,6 +2734,8 @@ async function toolsOnly(){
     while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden)any=true;n=n.nextElementSibling}
     g.hidden=!any});
   $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(c=>{c.hidden=true});   // the rule table reads dashboard.json
+  REFRESH_OK="dashboard_job" in c;
+  if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
   const r=route();go(DEMO_ONLY||DATA_SECTIONS.includes(r.s)||!r.s?"impact":r.s,r.p);
 }
 const mapOn=()=>HOSTED&&can("risky");
@@ -2480,22 +2791,71 @@ function unmountView(name){
   if(VW.cur===name){const v=LCViews[name];if(v&&v.unmount)v.unmount();VW.cur=null}
 }
 
-/* ---------------- overview refresh (hosted): one background job rebuilds the data this page reads ---------------- */
-let OVT=null;
+/* ---------------- overview refresh: one background job rebuilds the data this page reads ---------------- */
+let OVT=null,JOB=null,JOB_NOTE="",REFRESH_OK=false;   // REFRESH_OK: api/config names a dashboard_job, so this server can run it
 function ovJob(job,note){
   clearTimeout(OVT);
+  JOB=job||null;JOB_NOTE=note||"";
   const b=$("#ovRefresh"),busy=!!job&&(job.state==="queued"||job.state==="running");
-  b.disabled=busy;b.textContent=busy?"Refreshing…":"Refresh";
+  b.disabled=busy;b.querySelector("span").textContent=busy?"Refreshing…":"Refresh";
   $("#ovAsOf").textContent=[asOf(),note||(job&&job.state==="failed"?"last refresh failed: "+(job.error||"unknown"):"")]
     .filter(Boolean).join(" · ");
+  renderStatus();
+  // the first build: the data views were hidden for want of data, so start the page over
   if(busy)OVT=setTimeout(()=>LCJobs.request("api/jobs/"+job.id)
-    .then(j=>{if(j.state==="done"){ovJob(null);load()}else ovJob(j)}).catch(()=>ovJob(null)),3000);
+    .then(j=>{if(j.state==="done"){if(!RAW)return location.reload();ovJob(null);load()}else ovJob(j)})
+    .catch(()=>ovJob(null)),3000);
 }
-$("#ovRefresh").addEventListener("click",()=>{
+function startRefresh(){
   LCJobs.post({kind:"dashboard"}).then(d=>{const j=(d.jobs||[])[0]||{};
     ovJob(j.job,j.note==="throttled"?"refreshed a moment ago — try again in a few minutes":"")})
     .catch(e=>ovJob(null,"refresh failed: "+e.message));
-});
+}
+$("#ovRefresh").addEventListener("click",startRefresh);
+
+/* ---------------- data status: what is missing or still building, above every view, with a way to refresh ----------------
+   An empty tab must not read as "nothing found" when the data is still building or a repo could not be read. */
+function repoNames(list){
+  const n=list.map(r=>String(r.name||r.path||"?"));
+  return n.slice(0,3).join(", ")+(n.length>3?" and "+(n.length-3)+" more":"");
+}
+function renderStatus(){
+  const box=$("#dataStatus");if(!box)return;
+  box.textContent="";
+  const busy=!!JOB&&(JOB.state==="queued"||JOB.state==="running");
+  const repos=(RAW&&RAW.repos)||[],set=(RAW&&RAW.settings)||{};
+  const bad=repos.filter(r=>r&&r.error),noPrs=repos.filter(r=>r&&!r.error&&r.prs_error);
+  const lines=[];
+  if(busy)lines.push(el("p",null,el("span",{class:"st run"},"building"),
+    RAW?"Rebuilding the dashboard data. This page updates when it is done."
+       :"Building the dashboard data for the first time. This page loads it when it is done."));
+  else if(!RAW)lines.push(el("p",null,el("span",{class:"st none"},"no data"),
+    "No dashboard data yet, so Overview, PR feed and the other data views are hidden."));
+  const failed=!busy&&(JOB_NOTE.startsWith("refresh failed")?JOB_NOTE:JOB&&JOB.state==="failed"?
+    "last refresh failed: "+(JOB.error||"unknown error"):"");
+  if(failed)lines.push(el("p",null,el("span",{class:"st blocked"},"failed"),failed));
+  if(bad.length)lines.push(el("p",null,el("span",{class:"st gf"},"unknown"),
+    (bad.length===1?"1 repo couldn't be read, so its":bad.length+" repos couldn't be read, so their")+
+      " findings are unknown, not zero: "+repoNames(bad)+".",
+    el("a",{href:"#repos"},"Details →")));
+  if(noPrs.length)lines.push(el("p",null,el("span",{class:"st gf"},"PRs"),"Couldn't read the PRs of "+repoNames(noPrs)+".",
+    el("a",{href:"#prs"},"Details →")));
+  if((bad.length||noPrs.length)&&set.github_token===false)
+    lines.push(el("p",{class:"note"},"GITHUB_TOKEN was not set when this data was built. Private repos need it where the refresh runs."));
+  if(DEMO_ONLY||!lines.length){box.hidden=true;return}
+  box.append(...lines);
+  const acts=el("div",{class:"acts"});
+  if(REFRESH_OK)acts.append(el("button",{class:"btn pri",type:"button",disabled:busy,onclick:startRefresh},
+    busy?"Refreshing…":RAW?"Refresh":"Build it now"));
+  else if(!busy){
+    acts.append(el("span",{class:"note"},"Run"),
+      el("code",null,RAW?"lenscheck dashboard refresh":"lenscheck dashboard refresh . --backfill 12"),
+      el("span",{class:"note"},"where this data is built, then"),
+      el("button",{class:"btn",type:"button",onclick:()=>location.reload()},"Reload"));
+  }
+  if(acts.children.length)box.append(acts);
+  box.hidden=false;
+}
 
 /* the Tools group only where the server can run analyses and the viewer may use them */
 function hostedNav(){
@@ -2505,8 +2865,9 @@ function hostedNav(){
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
     if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
-    $("#ovRefresh").hidden=!on||MODE==="local";      // local: re-run `lenscheck dashboard refresh` on your clones
-    if(on&&c.dashboard_job)ovJob(c.dashboard_job);
+    REFRESH_OK="dashboard_job" in c;                   // the server says it can run the refresh (and that you may)
+    $("#ovRefresh").hidden=!REFRESH_OK;
+    if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
     if(on&&(state.section==="inv"||state.section==="flow"))go(state.section,route().p);   // their hosted parts appear now
     if(on)renderFlow();                                  // Trace → links become in-place traces
   }).catch(()=>{});
@@ -2515,13 +2876,38 @@ function hostedNav(){
 /* ---------------- wiring ---------------- */
 function themeBtn(t){const b=$("#themeBtn");b.querySelector("use").setAttribute("href",t==="dark"?"#ic-sun":"#ic-moon");
   b.setAttribute("aria-label",t==="dark"?"Switch to light theme":"Switch to dark theme")}
-function setTheme(t){document.documentElement.setAttribute("data-theme",t);try{localStorage.setItem("lenscheck.theme",t)}catch(e){}themeBtn(t)}
-themeBtn(document.documentElement.getAttribute("data-theme")||"dark");
+function paintFrame(){   // the app window's title bar takes the top bar's colour, so the two read as one header
+  if(!APP)return;
+  let m=$('meta[name="theme-color"]');
+  if(!m){m=el("meta",{name:"theme-color"});document.head.append(m)}
+  m.setAttribute("content",getComputedStyle($("nav.top")).backgroundColor);
+}
+function setTheme(t){document.documentElement.setAttribute("data-theme",t);try{localStorage.setItem("lenscheck.theme",t)}catch(e){}themeBtn(t);paintFrame()}
+themeBtn(document.documentElement.getAttribute("data-theme")||"dark");paintFrame();
 $("#themeBtn").addEventListener("click",()=>setTheme(document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark"));
 
 function segWire(id,fn){$$("#"+id+" button").forEach(b=>b.addEventListener("click",()=>{
   $$("#"+id+" button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));fn(b.dataset.v)}))}
 
+const sectionsBtn=$("#sectionsBtn"),sections=$("#sections");
+function toggleSections(open){
+  sections.classList.toggle("open",open);
+  sectionsBtn.setAttribute("aria-expanded",String(open));
+  if(open)(sections.querySelector('[aria-current="page"]')||sections.querySelector('.nav-item:not([hidden])'))?.focus();
+}
+sectionsBtn.addEventListener("click",()=>toggleSections(!sections.classList.contains("open")));
+function dismissSections(e){
+  if(sections.classList.contains("open")&&!sections.contains(e.target)&&!sectionsBtn.contains(e.target))toggleSections(false);
+}
+document.addEventListener("click",dismissSections);
+document.addEventListener("focusin",dismissSections);
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&sections.classList.contains("open")){
+    toggleSections(false);sectionsBtn.focus();
+  }
+});
+window.matchMedia("(max-width:860px)").addEventListener("change",()=>toggleSections(false));
+$("#scoreSearch").addEventListener("input",renderScoreboard);
 segWire("range",v=>{state.range=+v;renderOverview()});
 $("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
 segWire("mxKind",v=>{mxKind=v;renderShared()});
@@ -2565,8 +2951,13 @@ function invRule(id){   // a rule id → the statement the Invariants table is k
 }
 function go(s,p){p=p||{};ROUTED=location.hash;
   if(!SECTIONS.includes(s))s="overview";state.section=s;
+  if($("#sections").classList.contains("open")){
+    toggleSections(false);
+    $("#main").focus({preventScroll:true});
+  }
   SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
+  if(APP){const l=$('.nav-item[data-s="'+s+'"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
   tip.hide();
   if(s==="overview"&&!TOOLS)requestAnimationFrame(renderOverview);
   if(s==="impact")mountView("impact",$("#impactRoot"),p);else unmountView("impact");
@@ -2585,6 +2976,63 @@ function go(s,p){p=p||{};ROUTED=location.hash;
 $$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);window.scrollTo(0,0)}));
 window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
+/* ---------------- the app window: Ctrl+K palette, Ctrl+1…9 views, Ctrl+R data, server-stopped ----------------
+   Only with data-shell="app": in a browser tab these keys stay the browser's. */
+let PAL=[],PALI=0;
+function palCommands(){
+  const cmds=$$(".nav-item[data-s]").filter(b=>!b.hidden)
+    .map((b,i)=>({label:b.querySelector(".lbl").textContent,symbol:b.querySelector(".ico"),hint:i<9?"Ctrl+"+(i+1):"view",run:()=>b.click()}));
+  if(RAW&&RAW.unit==="repo"){
+    const repoIcon=icon("repos");
+    cmds.push({label:"All repos",symbol:repoIcon,hint:"scope",run:()=>setScope("all")});
+    (RAW.repos||[]).filter(r=>r&&!r.error).forEach(r=>cmds.push({label:r.name,symbol:repoIcon,hint:"scope",run:()=>setScope(r.name)}));
+  }
+  cmds.push({label:"Reload data",symbol:icon("refresh"),hint:"Ctrl+R",run:load});
+  if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});
+  cmds.push({label:"Toggle theme",symbol:$("#themeBtn .ico"),hint:"",run:()=>$("#themeBtn").click()},
+            {label:"About Lenscheck",symbol:icon("info"),hint:"",run:()=>$("#about").showModal()});
+  return cmds;
+}
+function palRender(){
+  const q=$("#palQ").value.trim().toLowerCase(),ul=$("#palList");
+  PAL=palCommands().filter(c=>!q||c.label.toLowerCase().includes(q));
+  PALI=Math.min(PALI,Math.max(PAL.length-1,0));
+  ul.textContent="";
+  PAL.forEach((c,i)=>ul.append(el("li",{role:"option",id:"pal-"+i,"aria-selected":String(i===PALI),onclick:()=>palRun(i)},
+    el("span",{class:"cmd"},c.symbol.cloneNode(true),c.label),el("span",{class:"note"},c.hint))));
+  if(!PAL.length)ul.append(el("li",{class:"note"},"Nothing matches."));
+  $("#palQ").setAttribute("aria-activedescendant",PAL.length?"pal-"+PALI:"");
+  const on=$("#pal-"+PALI);if(on)on.scrollIntoView({block:"nearest"});
+}
+function palRun(i){const c=PAL[i];if(!c)return;$("#palette").close();c.run()}
+function palOpen(){const d=$("#palette");if(d.open)return;$("#palQ").value="";PALI=0;palRender();d.showModal();$("#palQ").focus()}
+$("#palQ").addEventListener("input",()=>{PALI=0;palRender()});
+$("#palQ").addEventListener("keydown",e=>{
+  if((e.key==="ArrowDown"||e.key==="ArrowUp")&&PAL.length){e.preventDefault();
+    PALI=(PALI+(e.key==="ArrowDown"?1:PAL.length-1))%PAL.length;palRender()}
+  else if(e.key==="Enter"){e.preventDefault();palRun(PALI)}
+});
+$("#aboutBtn").addEventListener("click",()=>$("#about").showModal());
+if(APP){
+  document.addEventListener("keydown",e=>{
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey)return;
+    const k=e.key.toLowerCase();
+    if(k==="k"){e.preventDefault();palOpen()}
+    else if(k==="r"){e.preventDefault();load()}          // the data, not the page: no white flash, the view stays
+    else if(/^[1-9]$/.test(k)){const b=$$(".nav-item[data-s]").filter(x=>!x.hidden)[+k-1];if(b){e.preventDefault();b.click()}}
+  });
+  // a local app has nothing to show without its server: say so once, and come back by itself
+  let down=false;
+  const beat=()=>fetch("healthz",{cache:"no-store"}).then(r=>r.ok,()=>false).then(ok=>{
+    const d=$("#stopped");
+    if(!ok&&!down){down=true;d.showModal()}
+    else if(ok&&down){down=false;d.close();load()}
+    setTimeout(beat,down?2000:5000);
+  });
+  $("#stopped").addEventListener("cancel",e=>e.preventDefault());   // no Esc out of it: nothing works until it is back
+  setTimeout(beat,5000);
+}
+
 /* what views in their own file (web/views/*.js) may use */
 window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,
   get mode(){return MODE},get defaultRepo(){return defaultRepo()},get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
@@ -2593,7 +3041,7 @@ window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setPara
   get branchHint(){return MODE==="local"?"working tree":"default branch"},
   repos:auRepoList,refsOf,mapOn,route};
 
-let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview")renderOverview()},150)});
+let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview"&&D&&$("#tiles"))renderOverview()},150)});
 
 load();
 })();
