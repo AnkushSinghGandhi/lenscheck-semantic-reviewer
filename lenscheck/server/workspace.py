@@ -305,12 +305,19 @@ def bookmarks(cfg, body, allowed):
                                    body.get("methods"))
                 elif action == "compare":
                     return history.compare(conn, repo, body.get("id"), body.get("before"), body.get("after"))
+                elif action == "storage":
+                    return {"storage": history.storage(conn, repo)}
+                elif action == "cleanup":
+                    removed = history.cleanup(conn, repo)
                 elif action != "list":
                     raise ValueError("Unknown bookmark action.")
             except sqlite3.Error:
                 raise ValueError(RECOVERY)
             try:
                 history.reconcile(conn, store, repo, current)
-                return {"items": history.views(conn, store, repo, _resolver(cfg, repo))}
+                items = history.views(conn, store, repo, _resolver(cfg, repo))
+                if action == "cleanup":
+                    return {"items": items, "storage": history.storage(conn, repo), "removed": removed}
+                return {"items": items}
             except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                 raise ValueError(RECOVERY)

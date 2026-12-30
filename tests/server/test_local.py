@@ -506,7 +506,7 @@ def test_watched_api_keeps_versions_and_reports_a_new_write_until_reviewed(tmp_p
     assert {i["route"]: i["versions"] for i in request(server, "list")["items"]}["orders/"] == item["versions"]
     diff = request(server, "compare", id=item["id"])
     assert diff["before"]["id"] == item["reviewed_id"] and diff["after"]["id"] == item["latest_id"]
-    assert any(c == {"category": "Data", "change": "added", "label": "write Refund", "loc": c["loc"]}
+    assert any((c["category"], c["change"], c["label"]) == ("Data", "added", "write Refund")
                for c in diff["changes"])
     assert not any(c["change"] == "removed" for c in diff["changes"]) and not diff["same"]
     assert any(n["label"] == "refunds" and n["state"] == "added" for n in diff["graph"]["nodes"])
@@ -611,3 +611,41 @@ def test_saved_api_follows_a_rename_offers_a_relink_and_asks_on_a_branch_switch(
     request("baseline", id=item["id"], obs=item["latest_id"])
     item = request("review", id=item["id"], obs=item["latest_id"])["items"][0]
     assert item["state"] == "no_change" and not item["branch_switched"]
+
+
+def test_saved_api_storage_previews_and_cleans_old_versions(tmp_path, repo, stop, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    spec = {"kind": "map", "repo": repo, "branch": None}
+    views = os.path.join(repo, "orders", "views.py")
+    original = open(views).read()
+
+    def scan(lines):
+        with open(views, "w") as f:
+            f.write("\n" * lines + original)            # only the line numbers move: a new version, same facts
+        job, _ = runner.submit(spec)
+        assert _settle(runner, job)["state"] == "done"
+        return runner.store.get(*jobs_mod.target(spec))
+
+    def request(action, **fields):
+        code, data = _post(server, "/api/bookmarks", dict(repo=repo, action=action, **fields))
+        assert code == 200, data
+        return data
+
+    rec = scan(0)
+    ep = next(e for a in rec["data"]["apps"] for e in a["endpoints"] if e["route"] == "orders/")
+    request("save", route="orders/", handler=ep["handler"], methods=ep["methods"], sha=rec["sha"],
+            computed_at=rec["computed_at"])
+    for lines in (1, 2, 3):
+        scan(lines)
+        request("list")
+    monkeypatch.setattr(runner, "submit", lambda *a, **k: pytest.fail("must not submit a job"))
+    monkeypatch.setattr(runner, "view", lambda *a, **k: pytest.fail("must not read through the job view"))
+    preview = request("storage")["storage"]
+    assert preview["bookmarks"] == 1 and preview["versions"] == 4 and preview["prunable"] == 2
+    out = request("cleanup")
+    assert out["removed"] == 2 and out["storage"]["prunable"] == 0 and out["storage"]["versions"] == 2
+    item = out["items"][0]
+    assert [v["id"] for v in item["versions"]] == [item["latest_id"], item["baseline_id"]]   # newest first
+    assert request("compare", id=item["id"])["before"]["id"] == item["reviewed_id"]
+    assert _post(server, "/api/bookmarks", dict(repo="acme/elsewhere", action="storage"))[0] == 400

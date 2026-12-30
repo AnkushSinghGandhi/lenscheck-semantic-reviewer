@@ -146,6 +146,11 @@ to the new route and joins the histories only after you confirm. If you checked 
 your last review, choose **Compare across branches** or **Start a separate baseline**. **Changes only**
 hides the parts of the compared graph that stayed the same.
 
+**Side by side** shows the two versions next to each other with one zoom (Zoom in, Zoom out, Reset zoom;
+Ctrl + wheel, drag to pan); selecting a change highlights both ends of its path; the Saved APIs tab shows
+how much history is stored, and **Clean up** previews which old automatic versions it would remove (saved,
+baseline, reviewed and latest versions stay) before you confirm.
+
 ### Optional AI Assistant
 
 In **Preferences**, enable **AI Assistant**. Select a default agent and optionally a model.

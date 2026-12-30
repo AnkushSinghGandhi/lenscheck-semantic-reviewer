@@ -5,6 +5,7 @@
                              graph, whose nodes and edges carry a `state` (added, removed, same: dimmed)
      LCGraph.blast(graph)    a review's blast radius as a ranked list (HTML): each table, service or job two or more
                              changed endpoints touch; an endpoint chip carries data-route for the page to jump to
+     LCGraph.zoom(svgs)      one viewBox for every svg passed in: side-by-side panes share a layout, so they zoom and pan together
      LCGraph.onNode          set by the page: called as onNode(loc, element) when a node with a source line is clicked
 */
 (function () {
@@ -61,7 +62,8 @@
       // inline style: a page's `svg text {fill}` rule would beat a fill attribute
       var mark = st === "added" ? '<text x="' + (x - 11) + '" y="' + (y + 4) + '" style="fill:var(--low)" font-weight="700">+</text>'
         : st === "removed" ? '<text x="' + (x - 11) + '" y="' + (y + 4) + '" style="fill:var(--crit)" font-weight="700">−</text>' : "";
-      return '<g' + click + ' opacity="' + op + '" data-g="' + gk + '" data-gx="' + esc(tip) + '">' + mark + '<rect x="' + x +
+      return '<g' + click + ' data-id="' + esc(n.id) + '"' + (st ? ' data-diff="' + st + '"' : '') +
+        ' opacity="' + op + '" data-g="' + gk + '" data-gx="' + esc(tip) + '">' + mark + '<rect x="' + x +
         '" y="' + (y - boxH / 2) + '" width="' + ww + '" height="' + boxH + '" rx="6" fill="var(--panel)" stroke="' + stroke +
         '" stroke-width="' + (st === "added" ? 2.4 : 1.8) + '"' + (st === "removed" ? ' stroke-dasharray="4 3"' : "") + '/>' +
         '<text x="' + (x + 9) + '" y="' + (y + 4) + '">' + esc(clip(n.label, 34)) + '</text>' + pii + '</g>';
@@ -78,16 +80,47 @@
       var st = diff ? (e.state || "same") : "";
       var lineOp = !st ? 0.55 : st === "same" ? 0.3 : st === "removed" ? 0.55 : 0.95;
       var labelOp = !st ? 0.85 : st === "same" ? 0.7 : st === "removed" ? 0.75 : 1;
+      var ends = ' data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '"' + (st ? ' data-diff="' + st + '"' : '');
       return '<path d="M' + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2 +
         '" fill="none" stroke="' + col + '" stroke-width="' + (st === "added" ? 1.9 : st ? 1.3 : 1.4) + '" opacity="' + lineOp + '"' +
-        (st === "removed" ? ' stroke-dasharray="5 4"' : "") + '/>' +
+        (st === "removed" ? ' stroke-dasharray="5 4"' : "") + ends + '/>' +
         '<text class="elabel" x="' + lx + '" y="' + ly + '" text-anchor="' + anchor + '" opacity="' + labelOp + '" data-g="edge-label" data-gx="' +
-        esc(k) + '">' + esc(k) + '</text>';
+        esc(k) + '"' + ends + '>' + esc(k) + '</text>';
     }
 
     var width = (dbt.length ? colT + maxW(dbt) : colL + maxW(leaves)) + 24;
     return '<svg class="lc-graph" width="100%" viewBox="0 0 ' + width + " " + H + '" style="max-width:' + width + 'px">' +
       g.edges.map(edgeSvg).join("") + g.nodes.map(nodeSvg).join("") + "</svg>";
+  }
+
+  // one viewBox for every svg passed in: side-by-side panes share a layout, so they zoom and pan together
+  function zoom(svgs, opts) {
+    opts = opts || {};
+    var full = svgs[0].getAttribute("viewBox").split(" ").map(Number), v = full.slice();
+    var min = opts.min || 1, max = opts.max || 4;            // zoom level = full width / visible width
+    var apply = function () { svgs.forEach(function (s) { s.setAttribute("viewBox", v.join(" ")); }); };
+    var scale = function (f) {
+      var k = Math.min(max, Math.max(min, full[2] / v[2] * f)), cx = v[0] + v[2] / 2, cy = v[1] + v[3] / 2;
+      v[2] = full[2] / k; v[3] = full[3] / k; v[0] = cx - v[2] / 2; v[1] = cy - v[3] / 2;
+      apply();
+    };
+    svgs.forEach(function (s) {
+      s.addEventListener("wheel", function (e) {
+        if (!e.ctrlKey) return;                                 // a plain wheel still scrolls the page
+        e.preventDefault(); scale(e.deltaY < 0 ? 1.25 : 0.8);
+      }, { passive: false });
+      var drag = null;
+      s.addEventListener("pointerdown", function (e) { drag = [e.clientX, e.clientY, v[0], v[1]]; });
+      s.addEventListener("pointermove", function (e) {
+        if (!drag) return;
+        var r = v[2] / (s.clientWidth || 1);
+        v[0] = drag[2] - (e.clientX - drag[0]) * r; v[1] = drag[3] - (e.clientY - drag[1]) * r;
+        apply();
+      });
+      ["pointerup", "pointerleave"].forEach(function (t) { s.addEventListener(t, function () { drag = null; }); });
+    });
+    return { zoomIn: function () { scale(1.25); }, zoomOut: function () { scale(0.8); },
+             reset: function () { v = full.slice(); apply(); } };
   }
 
   // a review's blast radius, ranked: what many changed endpoints share is where one bug ripples furthest
@@ -116,5 +149,5 @@
     }).join("") + "</div>";
   }
 
-  window.LCGraph = { draw: draw, blast: blast, onNode: null };
+  window.LCGraph = { draw: draw, blast: blast, zoom: zoom, onNode: null };
 })();

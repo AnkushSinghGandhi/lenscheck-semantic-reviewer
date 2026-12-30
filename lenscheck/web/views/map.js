@@ -230,23 +230,67 @@
       const g = el("div", { class: "mv-graph" });
       const checkbox = el("input", { type: "checkbox", "data-changes-only": "" });
       checkbox.checked = !!S.changesOnly;
+      let zoomer = null, picked = null;
+      const mark = () => {
+        g.querySelectorAll("[data-id],[data-from]").forEach(n => {
+          const on = n.hasAttribute("data-id")
+            ? !!picked && picked.includes(n.getAttribute("data-id"))
+            : !!picked && picked.includes(n.getAttribute("data-from")) && picked.includes(n.getAttribute("data-to"));
+          n.classList.toggle("lc-hl", on);
+        });
+      };
+      const overlay = el("button", { type: "button", "aria-pressed": String(!S.side),
+        onclick: () => { S.side = false; paint(); } }, "Overlay");
+      const side = el("button", { type: "button", "data-side": "", "aria-pressed": String(!!S.side),
+        onclick: () => { S.side = true; paint(); } }, "Side by side");
       const paint = () => {
         const graph = checkbox.checked ? only(result.graph) : result.graph;
+        overlay.setAttribute("aria-pressed", String(!S.side));
+        side.setAttribute("aria-pressed", String(!!S.side));
         g.textContent = "";
-        if (!graph.nodes.length) { g.append(el("p", { class: "note" }, "No changed nodes.")); return; }
-        g.innerHTML = LCGraph.draw(graph);
+        if (!graph.nodes.length) { g.append(el("p", { class: "note" }, "No changed nodes.")); zoomer = null; mark(); return; }
+        const svg = LCGraph.draw(graph);
+        g.classList.toggle("mv-side", !!S.side);
+        if (S.side) {
+          [["mv-before", "Before · ", result.before.computed_at], ["mv-after", "After · ", result.after.computed_at]]
+            .forEach(([cls, lbl, at]) => {
+              const pane = el("div", { class: cls }, el("p", { class: "note" }, lbl + L.localTime(at)));
+              pane.insertAdjacentHTML("beforeend", svg);
+              g.append(pane);
+            });
+        } else g.innerHTML = svg;
         g.querySelectorAll("[data-loc]").forEach(n => {
           n.removeAttribute("onclick");
           n.style.cursor = "default";
         });
+        zoomer = LCGraph.zoom([...g.querySelectorAll("svg")]);
+        mark();
       };
       checkbox.addEventListener("change", () => { S.changesOnly = checkbox.checked; paint(); });
       paint();
-      kids.push(g, el("label", { class: "note" }, checkbox, " Changes only"));
-      kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, result.changes.map(c =>
-        el("li", { class: "mv-fact" }, el("b", null, c.change === "added" ? "+ added" : "− removed"), " ",
+      const toggle = el("div", { class: "seg", role: "group", "aria-label": "Graph view" }, overlay, side);
+      const zoomButtons = el("div", { class: "ws-actions" },
+        el("button", { type: "button", class: "btn ghost", "data-zoom": "in", onclick: () => zoomer && zoomer.zoomIn() }, "Zoom in"),
+        el("button", { type: "button", class: "btn ghost", "data-zoom": "out", onclick: () => zoomer && zoomer.zoomOut() }, "Zoom out"),
+        el("button", { type: "button", class: "btn ghost", "data-zoom": "reset", onclick: () => zoomer && zoomer.reset() }, "Reset zoom"));
+      const changeButtons = [];
+      const changes = result.changes.map(c => {
+        const body = [el("b", null, c.change === "added" ? "+ added" : "− removed"), " ",
           c.category, ": ", el("code", null, c.label),
-          c.loc ? el("span", { class: "mv-loc" }, " " + c.loc) : null))));
+          c.loc ? el("span", { class: "mv-loc" }, " " + c.loc) : null];
+        if (!c.ids || !c.ids.length) return el("li", { class: "mv-fact" }, body);
+        const btn = el("button", { type: "button", "data-ids": JSON.stringify(c.ids),
+          "aria-pressed": "false" }, body);
+        btn.addEventListener("click", () => {
+          picked = btn.getAttribute("aria-pressed") === "true" ? null : c.ids;
+          changeButtons.forEach(b => b.setAttribute("aria-pressed", String(b === btn && !!picked)));
+          mark();
+        });
+        changeButtons.push(btn);
+        return el("li", { class: "mv-fact" }, btn);
+      });
+      kids.push(toggle, zoomButtons, g, el("label", { class: "note" }, checkbox, " Changes only"));
+      kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, changes));
       box.replaceChildren(...kids);
     } catch (err) {
       if (S === mine) S.status.textContent = err.message;
@@ -258,6 +302,36 @@
     S.status.textContent = S.items.length ? "Every saved version stays on this computer. Opening, comparing and reviewing run no analysis."
       : "No saved APIs yet. Expand an HTTP endpoint under All endpoints and choose Bookmark API.";
     if (S.recovery) S.body.append(el("div", { class: "callout" }, S.recovery));
+    const size = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + " KB" : (b / 1048576).toFixed(1) + " MB";
+    if (S.items.length && !S.recovery) {
+      const mine = S, line = el("p", { class: "note", "data-storage": "" });
+      S.body.append(line);
+      LCJobs.request("api/bookmarks", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+        body: JSON.stringify({ action: "storage", repo: S.p.repo }) }).then(d => {
+        if (S !== mine || !d.storage) return;
+        const st = d.storage, n = st.versions;
+        line.textContent = "History: " + n + (n === 1 ? " version" : " versions") + " · " + size(st.bytes) + " ";
+        const clean = el("button", { type: "button", class: "btn ghost", "data-cleanup": "" }, "Clean up");
+        if (!st.prunable) { clean.disabled = true; clean.title = "Nothing to clean up"; }
+        let shown = false;
+        clean.addEventListener("click", () => {
+          if (shown) return;
+          shown = true;
+          const p = st.prunable;
+          const ok = el("button", { type: "button", class: "btn", "data-cleanup-confirm": "" }, "Confirm");
+          const cancel = el("button", { type: "button", class: "btn ghost" }, "Cancel");
+          const preview = el("div", { class: "callout" },
+            "Removes " + p + " old automatic version" + (p === 1 ? "" : "s") + " (~" + size(st.prunable_bytes) +
+            "). Saved, baseline, reviewed and latest versions stay.",
+            el("div", { class: "ws-actions", style: "margin-top:8px" }, ok, cancel));
+          ok.addEventListener("click", () => loadBookmarks("cleanup", {}, ok));
+          cancel.addEventListener("click", () => { preview.remove(); shown = false; });
+          line.after(preview);
+        });
+        line.append(clean);
+      }).catch(() => {});
+    }
     let pending = null;
     for (const item of S.items) {
       const e = item.endpoint, row = endpoint(e, true);
@@ -422,7 +496,7 @@
   function mount(host, p) {
     unmount();
     S = { p: { repo: p.repo || L.defaultRepo, branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
-          stop: null, data: null, shown: null, refs: null, changesOnly: false };
+          stop: null, data: null, shown: null, refs: null, changesOnly: false, side: false };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository and branch" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });

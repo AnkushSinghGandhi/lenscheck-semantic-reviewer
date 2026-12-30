@@ -12,7 +12,7 @@ from lenscheck.review.diff import diff_graphs
 from lenscheck.server import jobs
 
 KEEP = 30
-# shortcut: no storage-use view or cleanup preview yet; add one with the Library page
+# storage() and cleanup() report and trim the history.
 CATEGORY = {"table": "Data", "dbtable": "Data", "external": "Outgoing call", "async": "Background task",
             "cache": "Cache"}
 SCHEMA = """
@@ -222,6 +222,56 @@ def _locs(ep):
     return out
 
 
+def _ids(ep):
+    """The graph nodes each fact is about: a node with the nodes that point at it, or both ends of a call."""
+    graph = ep.get("graph") or {}
+    edges = graph.get("edges") or []
+    out = {}
+    for node in graph.get("nodes") or []:
+        fact = _node_fact(node)
+        if fact and fact not in out:
+            out[fact] = [node["id"]] + [e.get("from") for e in edges if e.get("to") == node["id"]]
+    for e in edges:
+        out.setdefault(("Call path", "{} → {} ({})".format(e.get("from"), e.get("to"), e.get("kind"))),
+                       [e.get("from"), e.get("to")])
+    return out
+
+
+# automatic versions of a repo's APIs that are not a baseline, not reviewed and not the newest: one query with a
+# single parameter, so a big history never runs into SQLite's limit on bound values
+PRUNABLE = ("SELECT o.id FROM observations o JOIN bookmarks b ON b.id = o.bookmark_id"
+            " WHERE b.repo = ? AND o.source = 'auto'"
+            " AND o.id IS NOT b.baseline_id AND o.id IS NOT b.reviewed_id"
+            " AND o.id != (SELECT MAX(id) FROM observations WHERE bookmark_id = o.bookmark_id)")
+
+
+def storage(conn, repo):
+    page_count = conn.execute("PRAGMA page_count").fetchone()[0]
+    page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+    bookmarks = conn.execute("SELECT COUNT(*) FROM bookmarks WHERE repo=?", (repo,)).fetchone()[0]
+    versions = conn.execute(
+        "SELECT COUNT(*) FROM observations o JOIN bookmarks b ON b.id = o.bookmark_id WHERE b.repo=?",
+        (repo,)).fetchone()[0]
+    prunable = conn.execute("SELECT COUNT(*) FROM (" + PRUNABLE + ")", (repo,)).fetchone()[0]
+    # payloads only prunable versions use: what cleanup would free
+    prunable_bytes = conn.execute(
+        "SELECT COALESCE(SUM(LENGTH(body)), 0) FROM payloads WHERE fingerprint IN"
+        " (SELECT fingerprint FROM observations WHERE id IN (" + PRUNABLE + "))"
+        " AND fingerprint NOT IN (SELECT fingerprint FROM observations WHERE id NOT IN (" + PRUNABLE + "))",
+        (repo, repo)).fetchone()[0]
+    return {"bytes": page_count * page_size, "bookmarks": bookmarks, "versions": versions,
+            "prunable": prunable, "prunable_bytes": prunable_bytes}
+
+
+def cleanup(conn, repo):
+    with conn:
+        removed = conn.execute("DELETE FROM observations WHERE id IN (" + PRUNABLE + ")", (repo,)).rowcount
+        conn.execute("DELETE FROM payloads WHERE fingerprint NOT IN (SELECT fingerprint FROM observations)")
+    if removed:
+        conn.execute("VACUUM")
+    return removed
+
+
 def _version(row):
     return {"id": row["id"], "sha": row["sha"], "computed_at": row["computed_at"], "source": row["source"],
             "engine": row["engine"], "complete": bool(row["complete"]), "checked_out": row["checked_out"],
@@ -264,12 +314,15 @@ def compare(conn, repo, bookmark_id, before=None, after=None):
     fb, fa = facts(b), facts(a)
     changes = []
     locs_a, locs_b = _locs(a), _locs(b)
+    ids_a, ids_b = _ids(a), _ids(b)
     for fact, count in (fa - fb).items():
         for _ in range(count):
-            changes.append({"category": fact[0], "change": "added", "label": fact[1], "loc": locs_a.get(fact, "")})
+            changes.append({"category": fact[0], "change": "added", "label": fact[1], "loc": locs_a.get(fact, ""),
+                            "ids": ids_a.get(fact, [])})
     for fact, count in (fb - fa).items():
         for _ in range(count):
-            changes.append({"category": fact[0], "change": "removed", "label": fact[1], "loc": locs_b.get(fact, "")})
+            changes.append({"category": fact[0], "change": "removed", "label": fact[1], "loc": locs_b.get(fact, ""),
+                            "ids": ids_b.get(fact, [])})
     changes.sort(key=lambda c: (c["category"], c["change"], c["label"]))
     bv = _version(conn.execute("SELECT * FROM observations WHERE id=?", (before,)).fetchone())
     av = _version(conn.execute("SELECT * FROM observations WHERE id=?", (after,)).fetchone())

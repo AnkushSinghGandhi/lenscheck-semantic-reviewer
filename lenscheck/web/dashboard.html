@@ -281,6 +281,14 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .mv-graph{overflow-x:auto}
   .mv-graph svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
   .mv-graph svg .elabel{fill:var(--mut);font-size:10.5px}
+  .mv-side{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .mv-side>div{min-width:0;overflow-x:auto}
+  @media (max-width:700px){.mv-side{grid-template-columns:1fr}}
+  .mv-before [data-diff=added],.mv-after [data-diff=removed]{visibility:hidden}
+  .lc-graph g.lc-hl rect{stroke:var(--link);stroke-width:3.2px}
+  .lc-graph path.lc-hl{stroke:var(--link);stroke-width:3px;opacity:1}
+  .mv-changes .mv-fact button{font:inherit;color:inherit;background:none;border:0;padding:1px 4px;margin:0 -4px;border-radius:4px;cursor:pointer;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .mv-changes .mv-fact button[aria-pressed=true]{outline:2px solid var(--link)}
   .mv-fact{display:block;width:100%;text-align:left;font:12.5px ui-monospace,Menlo,monospace;padding:2px 0;color:var(--fg);background:none;border:0}
   .mv-fact.clk{cursor:pointer}.mv-fact.clk:hover .mv-loc{text-decoration:underline}
   .mv-loc{color:var(--link);margin-right:10px}
