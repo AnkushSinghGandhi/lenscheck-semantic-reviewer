@@ -228,7 +228,21 @@ class RepoIndex:
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
+        self._sources: dict[str, str] = {}          # path -> text, and path -> module tree: every pass reads and
+        self._trees: dict[str, ast.Module] = {}     # parses a file once per run
         self._build()
+
+    def source(self, path):
+        if path not in self._sources:
+            with open(path, encoding="utf-8") as f:
+                self._sources[path] = f.read()
+        return self._sources[path]
+
+    def tree(self, path):
+        """The file's module tree, shared by every pass of this run: read it, never change it."""
+        if path not in self._trees:
+            self._trees[path] = parse_source(self.source(path))
+        return self._trees[path]
 
     def _iter_py(self):
         # sorted traversal (dirs + files) so the index is filesystem-order-independent: on a same-name
@@ -254,12 +268,13 @@ class RepoIndex:
                 self._mod_parts.setdefault(mod[-1], []).append(mod)
             by_stem.setdefault(parts[-1], []).append((parts, path))
             try:
-                src = open(path, encoding="utf-8").read()
+                src = self.source(path)
                 try:
                     tree = ast.parse(src)
                 except SyntaxError:
                     tree = parse_source(src)
                     self.recovered.add(path)
+                self._trees[path] = tree
             except (SyntaxError, UnicodeDecodeError, ValueError):
                 self.skipped.append(_rel(self, path))
                 continue
@@ -828,7 +843,7 @@ def parse_endpoints(index: RepoIndex) -> list:
     trees = {}
     for path in index.url_files:
         try:
-            trees[path] = parse_source(open(path, encoding="utf-8").read())
+            trees[path] = index.tree(path)
         except Exception:
             continue
     url_wraps = _url_level_wrappers(index, trees)
@@ -907,7 +922,7 @@ def full_routes(index: RepoIndex) -> dict:
     leaves, parents = {}, {}
     for path in index.url_files:
         try:
-            tree = parse_source(open(path, encoding="utf-8").read())
+            tree = index.tree(path)
         except Exception:
             continue
         str_consts = {}                                                 # mirrors parse_endpoints → keys match
@@ -2145,7 +2160,7 @@ def _annotated_aliases(index):
         m = {}
         for path in index._iter_py():
             try:
-                src = open(path, encoding="utf-8").read()
+                src = index.source(path)
             except Exception:
                 continue
             if "Annotated" not in src:
@@ -3423,10 +3438,10 @@ def router_registrations(index):
     out = []
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if ".register(" not in src:
                 continue
-            tree = parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
         routers = set()

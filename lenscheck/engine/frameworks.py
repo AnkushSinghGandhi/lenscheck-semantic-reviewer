@@ -43,10 +43,13 @@ def discover(index):
     out = []
     for path in index._iter_py():
         try:
-            tree = A.parse_source(open(path, encoding="utf-8").read())
+            src = index.source(path)
+            if "@" not in src:          # every route here is a decorator
+                continue
+            tree = index.tree(path)
         except Exception:
             continue
-        prefixes = _prefix_map(tree)
+        prefixes = _prefix_map(tree, src)
         consts = index.consts_for(path)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -149,10 +152,10 @@ def _router_auth(index):
     own, parents = {}, {}
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if "include_router(" not in src and "APIRouter(" not in src:
                 continue
-            tree = A.parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
         for n in ast.walk(tree):
@@ -238,10 +241,10 @@ def _resource_endpoints(index):
     out = []
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if "add_resource(" not in src and "add_org_resource(" not in src:
                 continue
-            tree = A.parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
         for n in ast.walk(tree):
@@ -291,10 +294,12 @@ def _resource_auth(index, cls_name, near, _seen=()):
 
 # ---- route prefixes (routers / blueprints) -------------------------------------------
 
-def _prefix_map(tree):
+def _prefix_map(tree, src):
     """var -> route prefix, from `x = APIRouter(prefix='..')` / `x = Blueprint(.., url_prefix='..')`
     and `app.include_router(x, prefix='..')` / `app.register_blueprint(x, url_prefix='..')`."""
     pm = {}
+    if "prefix" not in src:          # both loops need a `prefix=` / `url_prefix=` keyword
+        return pm
     for n in ast.walk(tree):
         if isinstance(n, ast.Assign) and len(n.targets) == 1 \
                 and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Call):
@@ -373,13 +378,13 @@ def _dep_aliases(index):
         m = {}
         for path in index._iter_py():
             try:
-                src = open(path, encoding="utf-8").read()
+                src = index.source(path)
             except Exception:
                 continue
             if "Annotated" not in src:
                 continue
             try:
-                tree = A.parse_source(src)
+                tree = index.tree(path)
             except Exception:           # a file newer than this Python parses: fall back to the plain pattern
                 for a, d in re.findall(r"^(\w+)\s*=\s*Annotated\[[^\n]*?Depends\((\w+)", src, re.M):
                     m.setdefault(a, d)
