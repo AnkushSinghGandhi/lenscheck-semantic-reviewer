@@ -478,8 +478,10 @@ def _gate(slug, sha, fetch):
         if "lenscheck" in (run.get("name") or "").lower():
             if run.get("status") != "completed":
                 return "running", "actions"
-            if run.get("conclusion") in ("success", "neutral", "skipped"):
+            if run.get("conclusion") == "success":
                 return "pass", "actions"
+            if run.get("conclusion") in ("neutral", "skipped"):
+                return "skipped", "actions"
             return "blocked", "actions"
     return None, None
 
