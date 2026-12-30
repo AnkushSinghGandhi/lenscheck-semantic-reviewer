@@ -362,3 +362,17 @@ def test_poll_keeps_the_last_good_policy_when_the_file_breaks(tmp_path):
 
     dashboard.poll([str(shop)], str(tmp_path / "fresh"), policy=src, fail_on="violation", **kw)
     assert reviewed == [1]                                            # no good copy yet → the old --fail-on behaviour
+
+
+def test_skipped_and_neutral_actions_checks_are_not_shown_as_pass():
+    def fetch_for(conclusion):
+        def fetch(url):
+            if url.endswith("/status"):
+                return {"statuses": []}
+            return {"check_runs": [{"name": "lenscheck", "status": "completed", "conclusion": conclusion}]}
+        return fetch
+
+    assert dashboard._gate("acme/shop", "abc", fetch_for("success")) == ("pass", "actions")
+    assert dashboard._gate("acme/shop", "abc", fetch_for("skipped")) == ("skipped", "actions")
+    assert dashboard._gate("acme/shop", "abc", fetch_for("neutral")) == ("skipped", "actions")
+    assert dashboard._gate("acme/shop", "abc", fetch_for("failure")) == ("blocked", "actions")
