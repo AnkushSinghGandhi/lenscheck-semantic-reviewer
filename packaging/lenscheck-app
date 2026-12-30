@@ -1,5 +1,5 @@
 #!/bin/sh
-# The desktop profile owns its local server and maximized app window.
+# The desktop profile owns its local server and app window.
 # Connect to your org: LENSCHECK_POLICY=github:OWNER/REPO/PATH@REF in this file makes a local review rank and accept
 # findings the way the org's CI does. Any other LENSCHECK_* setting works there too.
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/lenscheck/app.env"

@@ -106,7 +106,7 @@ lenscheck serve --demo-dir demos
 ### Using the installed app
 
 Open **Lenscheck** from the applications menu or run `lenscheck serve --desktop`. The app starts a
-local server on the loopback interface and opens a maximized window. If another service occupies port 8765,
+local server on the loopback interface and opens a 1340 × 980 window. If another service occupies port 8765,
 Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
 links open in your default browser.
 
