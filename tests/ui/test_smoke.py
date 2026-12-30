@@ -871,3 +871,108 @@ def test_desktop_relinks_a_moved_route_and_asks_after_a_branch_switch(tmp_path, 
         asyncio.run(run())
     finally:
         httpd.shutdown()
+
+
+def test_desktop_compares_side_by_side_highlights_a_change_and_cleans_up(tmp_path, monkeypatch, chrome):
+    repo = tmp_path / "code" / "shop"
+    _shop(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    monkeypatch.setattr(serve.picker, "command", lambda: ["dialog"])
+    monkeypatch.setattr(serve.picker, "choose", lambda cmd: str(repo))
+    monkeypatch.setattr(jobs_mod, "FORCE_EVERY", 0)
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    pin = "document.querySelector('#mapRoot details.mv-ep[open] [data-pin]')"
+    box = "document.querySelector('#mapRoot .mv-compare')"
+    views = ("from .models import Order, Refund\ndef create(request):\n"
+             "    Order.objects.create(email=request.POST['email'])\n    Refund.objects.create()\n")
+
+    async def scan(b, versions):
+        # a map job straight through the job API (as Scan does), then wait for the saved list to see it
+        await b.js("fetch('api/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Lenscheck':'1'},"
+                   f"body:JSON.stringify({{kind:'map',repo:{json.dumps(str(repo))}}})}}).then(r=>r.status)")
+        for _ in range(240):
+            n = await b.js("fetch('api/bookmarks',{method:'POST',headers:{'Content-Type':'application/json',"
+                           f"'X-Lenscheck':'1'}},body:JSON.stringify({{action:'list',repo:{json.dumps(str(repo))}}})}})"
+                           ".then(r=>r.json()).then(d=>d.items[0].versions.length)")
+            if n == versions:
+                return
+            await asyncio.sleep(0.25)
+        raise AssertionError(f"expected {versions} versions, saw {n}")
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url)
+            await b.wait("document.querySelector('.ws-empty .pri')", 10)
+            await b.js("document.querySelector('.ws-empty .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1", 10)
+            await b.js("document.querySelector('[data-s=map]').click()")
+            await b.wait("[...document.querySelectorAll('#mapRoot details.mv-ep')].some(d=>d._route==='orders/')", 30)
+            await b.js("[...document.querySelectorAll('#mapRoot details.mv-ep')].find(d=>d._route==='orders/').open=true")
+            await b.wait(pin, 5)
+            await b.js(pin + ".click()")
+            await b.wait(pin + ".textContent==='View saved API'", 8)
+            _write(repo, "orders/models.py", "from django.db import models\nclass Order(models.Model):\n"
+                   "    email = models.EmailField()\n    class Meta:\n        db_table = 'orders'\n"
+                   "class Refund(models.Model):\n    class Meta:\n        db_table = 'refunds'\n")
+            _write(repo, "orders/views.py", views)
+            await scan(b, 2)
+            _write(repo, "orders/views.py", "\n" + views)        # a line move: one more version, same facts
+            await scan(b, 3)
+            await b.js(pin + ".click()")
+            await b.wait("document.querySelector('#mapRoot [data-compare]')", 8)
+            # compare the saved version with the newest: the new write is the change
+            await b.js("document.querySelector('#mapRoot [data-compare]').click()")
+            await b.wait(box + "?.querySelector('svg')", 10)
+            await b.js(box + ".querySelector('[data-side]').click()")
+            await b.wait(box + ".querySelectorAll('.mv-side svg').length===2", 5)
+            hidden = "el=>getComputedStyle(el).visibility==='hidden'"
+            assert await b.js(f"({hidden})({box}.querySelector('.mv-before [data-id=\"table:Refund\"]'))")
+            assert not await b.js(f"({hidden})({box}.querySelector('.mv-after [data-id=\"table:Refund\"]'))")
+            assert not await b.js(f"({hidden})({box}.querySelector('.mv-before [data-id=\"handler:create\"]'))")
+            vb = "[...document.querySelectorAll('#mapRoot .mv-side svg')].map(s=>s.getAttribute('viewBox'))"
+            first = await b.js(vb)
+            await b.js(box + ".querySelector('[data-zoom=in]').click()")
+            zoomed = await b.js(vb)
+            assert zoomed[0] == zoomed[1] and zoomed != first, (first, zoomed)
+            await b.js(box + ".querySelector('[data-zoom=reset]').click()")
+            assert await b.js(vb) == first
+            change = (f"[...{box}.querySelectorAll('.mv-changes [data-ids]')]"
+                      ".find(x=>x.textContent.includes('write Refund'))")
+            await b.js(change + ".click()")
+            assert await b.js(change + ".getAttribute('aria-pressed')") == "true"
+            for pane in (".mv-before", ".mv-after"):
+                assert await b.js(f"!!{box}.querySelector('{pane} [data-id=\"handler:create\"].lc-hl')"), pane
+            # one column and no sideways scroll in a narrow window
+            await b.call("Emulation.setDeviceMetricsOverride", width=600, height=900, deviceScaleFactor=1, mobile=False)
+            assert await b.js("document.documentElement.scrollWidth===document.documentElement.clientWidth")
+            await b.call("Emulation.clearDeviceMetricsOverride")
+            # storage: the preview says what Confirm removes, and nothing goes before Confirm
+            await b.wait("document.querySelector('#mapRoot [data-storage]')?.textContent.includes('3 versions')", 8)
+            await b.js("document.querySelector('#mapRoot [data-cleanup]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-cleanup-confirm]')", 5)
+            preview = await b.js("document.querySelector('#mapRoot [data-cleanup-confirm]').closest('.callout').innerText")
+            assert "Removes 1 old automatic version" in preview, preview
+            listed = ("fetch('api/bookmarks',{method:'POST',headers:{'Content-Type':'application/json','X-Lenscheck':'1'},"
+                      f"body:JSON.stringify({{action:'list',repo:{json.dumps(str(repo))}}})}})"
+                      ".then(r=>r.json()).then(d=>d.items[0].versions.length)")
+            assert await b.js(listed) == 3                      # the preview removed nothing
+            await b.js("document.querySelector('#mapRoot [data-cleanup-confirm]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-storage]')?.textContent.includes('2 versions')", 8)
+            saved = await b.js("location.href")
+            await b.go("about:blank")
+            await b.go(saved)
+            await b.wait("document.querySelector('#mapRoot [data-storage]')", 10)
+            resources = await b.js("performance.getEntriesByType('resource').map(e=>e.name.split('?')[0].split('/').pop())")
+            assert "bookmarks" in resources and not {"map", "jobs", "source", "refs"}.intersection(resources), resources
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()

@@ -308,3 +308,78 @@ def test_a_renamed_handler_keeps_its_history_and_a_moved_route_waits_for_a_relin
     view = next(v for v in history.views(conn, store, R) if v["id"] == bookmark)
     assert view["route"] == "orders/new/" and len(view["versions"]) == 3 and view["state"] == "changed"
     conn.close()
+
+
+def test_compare_points_each_change_at_both_ends_of_its_path(tmp_path):
+    store = jobs.Store(str(tmp_path / "results"))
+    conn = history.connect(str(tmp_path))
+    a, b = _ep(), _ep(("Order", "Refund"))
+    b["auth"] = "login"
+    rec_a = _map("s0", "2026-01-01T00:00:00Z", a)
+    _put(store, rec_a)
+    bookmark_id = history.save(conn, R, "", rec_a, a, "")
+    _put(store, _map("s1", "2026-01-02T00:00:00Z", b))
+    history.reconcile(conn, store, R, "")
+    first, second = [r["id"] for r in conn.execute(
+        "SELECT id FROM observations WHERE bookmark_id=? ORDER BY id", (bookmark_id,))]
+    for before, after, change, state in ((first, second, "added", "added"), (second, first, "removed", "removed")):
+        out = history.compare(conn, R, bookmark_id, before, after)
+        by = {(c["category"], c["label"]): c for c in out["changes"]}
+        nodes = {n["id"]: n.get("state") for n in out["graph"]["nodes"]}
+        write = by[("Data", "write Refund")]
+        assert write["change"] == change and set(write["ids"]) == {"table:Refund", "handler:create"}
+        assert nodes["table:Refund"] == state
+        path = by[("Call path", "handler:create → table:Refund (write)")]
+        assert path["change"] == change and set(path["ids"]) == {"handler:create", "table:Refund"}
+        assert all(set(c["ids"]) <= set(nodes) for c in out["changes"])
+        assert by[("Authentication", "login")]["ids"] == [] and by[("Authentication", "none")]["ids"] == []
+    conn.close()
+
+
+def test_storage_previews_exactly_what_cleanup_removes(tmp_path):
+    store = jobs.Store(str(tmp_path / "results"))
+    conn = history.connect(str(tmp_path))
+    other = "acme/other"
+    routes = ("a/", "b/", "c/")
+    rec = _map("s0", "2026-01-01T00:00:00Z", *[_ep(route=r) for r in routes])
+    _put(store, rec)
+    ids = {r: history.save(conn, R, "", rec, _ep(route=r), "") for r in routes}
+    rec_o = _map("s0", "2026-01-01T00:00:00Z", _ep())
+    _put(store, rec_o, repo=other)
+    other_id = history.save(conn, other, "", rec_o, _ep(), "")
+    for i in range(1, 6):
+        _put(store, _map(f"s{i}", f"2026-01-0{i + 1}T00:00:00Z", *[_ep(route=r, line=3 + i) for r in routes]))
+        history.reconcile(conn, store, R, "")
+        if i <= 3:
+            _put(store, _map(f"s{i}", f"2026-01-0{i + 1}T00:00:00Z", _ep(line=3 + i)), repo=other)
+            history.reconcile(conn, store, other, "")
+
+    def versions(bookmark_id):
+        return [(r["id"], r["source"]) for r in conn.execute(
+            "SELECT id, source FROM observations WHERE bookmark_id=? ORDER BY id", (bookmark_id,))]
+
+    autos = [i for i, source in versions(ids["a/"]) if source == "auto"]
+    assert len(autos) == 5
+    history.set_cursor(conn, R, ids["a/"], "baseline_id", autos[1])
+    history.set_cursor(conn, R, ids["a/"], "reviewed_id", autos[2])
+    other_before = versions(other_id)
+    payloads = conn.execute("SELECT COUNT(*) FROM payloads").fetchone()[0]
+    before = history.storage(conn, R)
+    assert before["bookmarks"] == 3 and before["versions"] == 18
+    assert before["prunable"] == 10                      # a/: autos 1 and 4; b/ and c/: all but the latest
+    assert before["bytes"] > 0 and before["prunable_bytes"] > 0
+    assert history.cleanup(conn, R) == before["prunable"]
+    kept = versions(ids["a/"])
+    assert [i for i, source in kept if source == "saved"] and autos[1] in dict(kept) and autos[2] in dict(kept)
+    assert kept[-1][0] == autos[-1] and len(kept) == 4
+    assert all(len(versions(ids[r])) == 2 for r in ("b/", "c/"))
+    assert history.compare(conn, R, ids["a/"], autos[1], autos[-1])["before"]["id"] == autos[1]
+    after = history.storage(conn, R)
+    assert after["prunable"] == 0 and after["prunable_bytes"] == 0 and after["versions"] == 8
+    assert after["bytes"] <= before["bytes"]
+    assert conn.execute("SELECT COUNT(*) FROM payloads").fetchone()[0] == payloads - 10
+    assert versions(other_id) == other_before
+    assert history.cleanup(conn, R) == 0
+    assert history.storage(conn, "acme/none") == {"bytes": after["bytes"], "bookmarks": 0, "versions": 0,
+                                                  "prunable": 0, "prunable_bytes": 0}
+    conn.close()
