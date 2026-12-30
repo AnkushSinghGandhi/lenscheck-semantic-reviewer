@@ -2,6 +2,7 @@
 runner as the hosted dashboard. A working copy is never fetched, reset or checked out."""
 import json
 import os
+import sqlite3
 import subprocess
 
 import pytest
@@ -457,3 +458,99 @@ def test_saved_api_survives_reanalysis_and_cache_loss(tmp_path, repo, stop, monk
     saved = request("list")[1]["items"][0]
     assert saved["status"] == "Snapshot only" and saved["endpoint"] == item["endpoint"]
     assert request("remove", id=item["id"])[1]["items"] == []
+
+
+def test_watched_api_keeps_versions_and_reports_a_new_write_until_reviewed(tmp_path, repo, stop, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    spec = {"kind": "map", "repo": repo, "branch": None}
+
+    def scan():
+        job, _ = runner.submit(spec)
+        assert _settle(runner, job)["state"] == "done"
+        return runner.store.get(*jobs_mod.target(spec))
+
+    def request(target, action, **fields):
+        code, data = _post(target, "/api/bookmarks", dict(repo=repo, action=action, **fields))
+        assert code == 200, data
+        return data
+
+    rec = scan()
+    saved = {}
+    for route in ("orders/", "orders/purge/"):
+        ep = next(e for a in rec["data"]["apps"] for e in a["endpoints"] if e["route"] == route)
+        items = request(server, "save", route=route, handler=ep["handler"], methods=ep["methods"],
+                        sha=rec["sha"], computed_at=rec["computed_at"])["items"]
+        saved[route] = next(i for i in items if i["route"] == route)
+    first = saved["orders/"]
+    assert first["baseline_id"] == first["reviewed_id"] == first["latest_id"] and not first["watch"]
+    assert first["state"] == "no_change" and len(first["versions"]) == 1
+    request(server, "watch", id=first["id"], on=True)
+    _write(repo, "orders/models.py", "from django.db import models\nclass Order(models.Model):\n"
+           "    email = models.EmailField()\n    class Meta:\n        db_table = 'orders'\n"
+           "class Refund(models.Model):\n    class Meta:\n        db_table = 'refunds'\n")
+    _write(repo, "orders/views.py", "from .models import Order, Refund\ndef create(request):\n"
+           "    Order.objects.create(email=request.POST['email'])\n    Refund.objects.create()\n"
+           "def purge(request):\n    Order.objects.all().delete()\n    Refund.objects.all().delete()\n")
+    scan()
+    monkeypatch.setattr(runner, "submit", lambda *a, **k: pytest.fail("must not submit a job"))
+    monkeypatch.setattr(runner, "view", lambda *a, **k: pytest.fail("must not read through the job view"))
+    watched = json.loads(_get(server, "/api/workspace")[1])["watched"]
+    assert watched["count"] == 1 and [c["route"] for c in watched["changes"]] == ["orders/"]
+    assert watched["changes"][0]["categories"] == ["Call path", "Data"]
+    items = {i["route"]: i for i in request(server, "list")["items"]}
+    item, purge = items["orders/"], items["orders/purge/"]
+    assert item["state"] == "changed" and len(item["versions"]) == 2
+    assert purge["state"] == "changed" and not purge["watch"] and len(purge["versions"]) == 2
+    assert item["endpoint"] == first["endpoint"] and item["status"] == "Changed in latest map"
+    assert {i["route"]: i["versions"] for i in request(server, "list")["items"]}["orders/"] == item["versions"]
+    diff = request(server, "compare", id=item["id"])
+    assert diff["before"]["id"] == item["reviewed_id"] and diff["after"]["id"] == item["latest_id"]
+    assert any(c == {"category": "Data", "change": "added", "label": "write Refund", "loc": c["loc"]}
+               for c in diff["changes"])
+    assert not any(c["change"] == "removed" for c in diff["changes"]) and not diff["same"]
+    assert any(n["label"] == "refunds" and n["state"] == "added" for n in diff["graph"]["nodes"])
+    assert {n["state"] for n in diff["graph"]["nodes"] if n["label"] == "Order"} == {"same"}
+    request(server, "review", id=item["id"], obs=item["latest_id"])
+    after = next(i for i in request(server, "list")["items"] if i["route"] == "orders/")
+    assert after["state"] == "no_change" and after["baseline_id"] == first["baseline_id"]
+    assert json.loads(_get(server, "/api/workspace")[1])["watched"]["count"] == 0
+    assert _post(server, "/api/bookmarks", dict(repo=repo, action="review", id=item["id"],
+                                                obs=purge["latest_id"]))[0] == 400
+    # a restart: a new server over the same results and workspace files
+    restarted = _start(tmp_path / "restart", jobs=Jobs(Store(str(tmp_path / "results")), _ctx(tmp_path)), repo="",
+                       local_owner=True, desktop=True)
+    stop(restarted)
+    again = request(restarted, "compare", id=item["id"], before=first["latest_id"], after=item["latest_id"])
+    assert again["changes"] == diff["changes"]
+    assert oct(os.stat(tmp_path / "history.db").st_mode & 0o777) == "0o600"
+
+
+def test_saved_apis_stay_readable_when_history_cannot_load(tmp_path, repo, stop, monkeypatch):
+    from lenscheck.server import history
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    spec = {"kind": "map", "repo": repo, "branch": None}
+    job, _ = runner.submit(spec)
+    assert _settle(runner, job)["state"] == "done"
+    rec = runner.store.get(*jobs_mod.target(spec))
+    ep = rec["data"]["apps"][0]["endpoints"][0]
+    legacy = tmp_path / "saved-apis.json"
+    legacy.write_text(json.dumps({repo: [{"id": "a" * 24, "branch": "", "sha": rec["sha"],
+                                          "computed_at": rec["computed_at"], "endpoint": ep}]}))
+    original = legacy.read_bytes()
+
+    def broken(*a):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(history, "migrate", broken)
+    code, data = _post(server, "/api/bookmarks", {"repo": repo, "action": "list"})
+    assert code == 200 and data["recovery"] and data["items"][0]["endpoint"] == ep
+    assert data["items"][0]["status"] == "Matches latest map"
+    assert _post(server, "/api/bookmarks", {"repo": repo, "action": "watch", "id": "a" * 24, "on": True})[0] == 400
+    code, overview = _get(server, "/api/workspace")
+    assert code == 200 and json.loads(overview)["watched"]["error"]
+    monkeypatch.undo()
+    code, data = _post(server, "/api/bookmarks", {"repo": repo, "action": "list"})
+    assert code == 200 and "recovery" not in data
+    assert [i["id"] for i in data["items"]] == ["a" * 24] and data["items"][0]["endpoint"] == ep
+    assert legacy.read_bytes() == original

@@ -121,17 +121,24 @@ Select a count to open the matching **Findings**. Stale and failed scans keep th
 **Tracked by me** lets you recheck a fix. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
 
-### Save an API map
+### Save and watch an API
 
 In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from the
 **Saved APIs** tab or the **Saved APIs** link on its repository row in **Overview**.
-The desktop app stores the graph, evidence locations and analysis revision locally in
-`saved-apis.json` beside `workspace.json`. The snapshot omits source files and survives cache cleanup.
+The desktop app keeps every version of the graph, evidence locations and analysis revision in
+`history.db` beside `workspace.json`, readable only by you. A version omits source files and survives
+cache cleanup. Bookmarks from an earlier release are imported once from `saved-apis.json`, which stays as it was.
 
-Opening a bookmark runs no analysis. Its status compares the snapshot with the last map for that
-repository and branch, so unscanned edits are invisible. Select **Open latest map** and **Refresh**
-to analyze changes, then **Update saved map** to replace the snapshot. **Remove bookmark** deletes
-the saved copy. Closing a repository keeps its bookmarks for when you add the same path again.
+Opening, comparing or reviewing a bookmark runs no analysis. Each new map of that repository and branch
+adds a version, so unscanned edits are invisible. **Save version** pins the current map as the baseline.
+Choose two versions and select **Compare** to see added and removed reads, writes, calls and tasks on the
+graph and as a list. The 30 newest automatic versions of each API are kept, plus every saved, baseline and
+reviewed one.
+
+Select **Watch changes** to follow an API. **Scan** then maps that repository too, and **Overview** lists
+each watched API that changed since your last review. **Mark reviewed** clears it. A map with unreadable
+files shows **Needs recheck** instead of reporting no change. **Remove bookmark** deletes the API and all
+its versions. Closing a repository keeps its bookmarks for when you add the same path again.
 
 ### Optional AI Assistant
 

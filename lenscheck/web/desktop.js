@@ -210,7 +210,17 @@ window.createDesktop = function (L, config, go) {
     message = "";
     const errors = [];
     try {
+      try { await load(); } catch (_) {}
+      if (data) repos = repos.map(r => data.repos.find(x => x.repo === r.repo) || r);
       for (const r of repos.filter(r => !unavailable(r) && !busy(r))) {
+        if (r.watching) {
+          try {
+            const response = await LCJobs.post({ kind: "map", repo: r.repo, branch: r.branch || "" });
+            const note = response.jobs[0].note;
+            if (note && note !== "running") errors.push(name(r.repo) + " — " +
+              (note === "throttled" ? "Recently scanned. Retry in a minute." : note));
+          } catch (e) { errors.push(name(r.repo) + " — " + e.message); }
+        }
         for (const branch of new Set([r.branch || "", ...(r.base ? [r.base] : [])])) {
           try {
             const response = await LCJobs.post({ kind: "audit", repo: r.repo, branch });
@@ -342,8 +352,38 @@ window.createDesktop = function (L, config, go) {
       el("div", { class: "ws-cols" }, panel("Needs attention", "audit", queue,
         current.length ? "No Critical or High findings in current scans." : "Scan a repository to see Critical and High findings here."),
         panel("Tracked by me", "tracked", tracked, "Select Track on a finding to follow it here.")),
+      watchedPanel(repos),
       el("div", { class: "ws-actions" }, link("Accepted exceptions", "audit", { filter: "accepted" }, ""),
         link("Unknowns", "audit", { filter: "unknown" }, ""), el("span", { class: "ws-flag" }, data.policy_note)));
+  }
+
+  function watchedPanel(repos) {
+    const w = data.watched || { count: 0, changes: [], recheck: [], map_needed: [] };
+    const changes = (w.changes || []).filter(inScope);
+    const recheck = (w.recheck || []).filter(inScope);
+    const mapNeeded = (w.map_needed || []).filter(inScope);
+    const watching = repos.reduce((n, r) => n + (r.watching || 0), 0);
+    const row = (r, note) => link([
+      r.sev_after ? L.sevBadge(severities[r.sev_after]) : el("span", { class: "chip" }, "Removed"),
+      el("span", { class: "detail" }, el("strong", null, r.route),
+        el("span", { class: "rmeta" }, name(r.repo), " · ", r.branch || "Working tree", " · ", note),
+        el("span", { class: "rmeta" }, L.ago(r.observed_at))),
+      "→"
+    ], "map", { repo: r.repo, saved: "1", id: r.id, compare: "1" }, "ws-item");
+    const panel = el("section", { class: "card", "data-watched": "" },
+      el("div", { class: "ch" }, el("h2", null, "Watched changes ",
+        el("span", { class: "chip acc", "data-count": "" }, String(changes.length)))));
+    if (changes.length) panel.append(el("div", { class: "ws-list" },
+      changes.slice(0, 5).map(r => row(r, (r.categories || []).join(", ") || r.reason))));
+    if (recheck.length) panel.append(el("h3", null, "Needs recheck"),
+      el("div", { class: "ws-list" }, recheck.slice(0, 5).map(r => row(r, r.reason))));
+    if (mapNeeded.length) panel.append(el("p", { class: "note" },
+      mapNeeded.length + " watched API(s) need a map. Scan to check them."));
+    if (w.error) panel.append(el("p", { class: "note" }, w.error));
+    else if (!watching) panel.append(el("p", { class: "note" }, "No watched APIs. Open Saved APIs and choose Watch changes."));
+    else if (!changes.length && !recheck.length) panel.append(el("p", { class: "note" },
+      "No changes in watched APIs since your last review."));
+    return panel;
   }
 
   function repoTable(repos) {

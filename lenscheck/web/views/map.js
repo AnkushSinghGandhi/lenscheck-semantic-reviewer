@@ -15,6 +15,8 @@
   const KIND_WORD = { http: "HTTP", task: "tasks", command: "commands", signal: "signals" };
   const KIND_LBL = { http: "HTTP", task: "Tasks", command: "Commands", signal: "Signals" };
   const RISKY = ["open", "write", "pii"];
+  const STATE = { changed: "Changed since review", no_change: "No change since review", needs_recheck: "Needs recheck",
+    not_observed: "No longer observed", map_needed: "Map update needed" };
   let S = null;
 
   const kindOf = e => e.kind || "http";
@@ -174,6 +176,7 @@
         body: JSON.stringify({ action, repo, ...extra }) });
       if (S !== mine || S.seq !== seq) return;
       S.items = result.items;
+      S.recovery = result.recovery || "";
       tabs();
       if (S.saved) drawSaved();
       else S.body.querySelectorAll("[data-pin]").forEach(b => b.update());
@@ -188,8 +191,8 @@
       const old = S.items?.find(i => i.branch === S.p.branch && i.endpoint.route === e.route &&
         i.endpoint.handler === e.handler && JSON.stringify(i.endpoint.methods) === JSON.stringify(e.methods));
       const current = old && old.sha === S.version.sha && old.computed_at === S.version.computed_at;
-      b.title = current ? "Open this snapshot without analyzing again" : old ? "Replace the previous snapshot with this map" : "Keep a local copy of this graph";
-      b.textContent = current ? "View saved API" : old ? "Update saved map" : "Bookmark API";
+      b.title = current ? "Open this snapshot without analyzing again" : old ? "Pin this map as a new version. Earlier versions stay." : "Keep a local copy of this graph";
+      b.textContent = current ? "View saved API" : old ? "Save version" : "Bookmark API";
       b.onclick = () => {
         if (current) location.hash = L.hashOf("map", { repo: S.p.repo, branch: S.p.branch, working: !S.p.branch ? "1" : null, saved: "1", id: old.id });
         else loadBookmarks("save", { ...S.version, branch: S.p.branch, route: e.route,
@@ -200,24 +203,113 @@
     return b;
   }
 
+  async function compare(item, before, after, box) {
+    const mine = S, repo = S.p.repo;
+    try {
+      const result = await LCJobs.request("api/bookmarks", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+        body: JSON.stringify({ action: "compare", repo, id: item.id, before, after }) });
+      if (S !== mine) return;
+      const kids = [el("p", { class: "note" }, "Before: " + L.localTime(result.before.computed_at) + " · " +
+        L.shortSha(result.before.sha) + " → After: " + L.localTime(result.after.computed_at) + " · " +
+        L.shortSha(result.after.sha))];
+      const flags = result.flags || {};
+      [
+        ["analyzer_changed", "Different analyzer versions: some changes may come from the analyzer, not the code."],
+        ["analyzer_unknown", "Analyzer version unknown for one side."],
+        ["branch_changed", "These versions were taken on different branches."],
+        ["incomplete", "One side came from an incomplete map: a missing fact is not proof it was removed."]
+      ].forEach(([key, text]) => { if (flags[key]) kids.push(el("div", { class: "callout" }, text)); });
+      if (result.same) kids.push(el("p", { class: "note" }, "No observed behavior change between these versions."));
+      const g = el("div", { class: "mv-graph" });
+      g.innerHTML = LCGraph.draw(result.graph);
+      g.querySelectorAll("[data-loc]").forEach(n => {
+        n.removeAttribute("onclick");
+        n.style.cursor = "default";
+      });
+      kids.push(g);
+      kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, result.changes.map(c =>
+        el("li", { class: "mv-fact" }, el("b", null, c.change === "added" ? "+ added" : "− removed"), " ",
+          c.category, ": ", el("code", null, c.label),
+          c.loc ? el("span", { class: "mv-loc" }, " " + c.loc) : null))));
+      box.replaceChildren(...kids);
+    } catch (err) {
+      if (S === mine) S.status.textContent = err.message;
+    }
+  }
+
   function drawSaved() {
     S.body.replaceChildren();
-    S.status.textContent = S.items.length ? "Saved snapshots · compared with the last analyzed map for each branch. Opening a snapshot runs no analysis."
+    S.status.textContent = S.items.length ? "Every saved version stays on this computer. Opening, comparing and reviewing run no analysis."
       : "No saved APIs yet. Expand an HTTP endpoint under All endpoints and choose Bookmark API.";
+    if (S.recovery) S.body.append(el("div", { class: "callout" }, S.recovery));
+    let pending = null;
     for (const item of S.items) {
       const e = item.endpoint, row = endpoint(e, true);
-      const remove = el("button", { type: "button", class: "btn ghost", onclick: () => {
-        if (confirm("Remove the saved map for " + e.route + "?")) loadBookmarks("remove", { id: item.id }, remove);
-      } }, "Remove bookmark");
       row.querySelector("summary").append(el("span", { class: "note" }, item.branch || "Working tree",
-        " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status));
-      row.append(el("div", { class: "ws-actions", style: "padding:8px 16px" },
-        el("a", { class: "btn", href: L.hashOf("map", { repo: S.p.repo, branch: item.branch, working: !item.branch ? "1" : null, q: e.route }) },
-          "Open latest map"), remove));
+        " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status),
+        el("span", { class: "chip" + (item.state === "changed" || item.state === "not_observed" ? " acc" : ""),
+          "data-state": item.state }, STATE[item.state]),
+        el("span", { class: "note" }, item.reason ? " · " + item.reason : ""));
+      if (!S.recovery) {
+        const remove = el("button", { type: "button", class: "btn ghost", onclick: () => {
+          if (confirm("Remove the saved API for " + e.route + " and its " + item.versions.length +
+            " saved version(s)? This cannot be undone.")) loadBookmarks("remove", { id: item.id }, remove);
+        } }, "Remove bookmark");
+        const watch = el("button", { type: "button", class: "btn", "data-watch": "",
+          "aria-pressed": String(item.watch),
+          onclick: () => loadBookmarks("watch", { id: item.id, on: !item.watch }, watch) },
+          item.watch ? "Stop watching" : "Watch changes");
+        row.append(el("div", { class: "ws-actions", style: "padding:8px 16px" },
+          el("a", { class: "btn", href: L.hashOf("map", { repo: S.p.repo, branch: item.branch, working: !item.branch ? "1" : null, q: e.route }) },
+            "Open latest map"), watch, remove));
+
+        const history = el("div", { class: "mv-history", style: "padding:0 16px 8px" });
+        const versions = item.versions || [];
+        const option = v => el("option", { value: String(v.id) },
+          L.localTime(v.computed_at) + " · " + L.shortSha(v.sha) +
+          (v.id === item.baseline_id ? " · baseline" : "") +
+          (v.id === item.reviewed_id ? " · reviewed" : "") +
+          (v.id === item.latest_id ? " · latest" : "") +
+          (v.complete ? "" : " · incomplete"));
+        const beforeSel = el("select", { class: "inp" }, versions.map(option));
+        const afterSel = el("select", { class: "inp" }, versions.map(option));
+        if (versions.length) {
+          beforeSel.value = String(item.reviewed_id ?? versions[versions.length - 1].id);
+          afterSel.value = String(item.latest_id ?? versions[0].id);
+        }
+        const one = versions.length === 1;
+        if (one) { beforeSel.disabled = true; afterSel.disabled = true; }
+        const box = el("div", { class: "mv-compare" });
+        const pair = (bId, aId) => {
+          beforeSel.value = String(bId);
+          afterSel.value = String(aId);
+          compare(item, Number(beforeSel.value), Number(afterSel.value), box);
+        };
+        const since = el("button", { type: "button", class: "btn", disabled: one,
+          onclick: () => pair(item.reviewed_id, item.latest_id) }, "Since last review");
+        const against = el("button", { type: "button", class: "btn", disabled: one,
+          onclick: () => pair(item.baseline_id, item.latest_id) }, "Against baseline");
+        const cmp = el("button", { type: "button", class: "btn", "data-compare": "",
+          onclick: () => compare(item, Number(beforeSel.value), Number(afterSel.value), box) }, "Compare");
+        const review = el("button", { type: "button", class: "btn", "data-review": "",
+          onclick: () => loadBookmarks("review", { id: item.id, obs: Number(afterSel.value) }, review) }, "Mark reviewed");
+        const baseline = el("button", { type: "button", class: "btn", "data-baseline": "",
+          onclick: () => loadBookmarks("baseline", { id: item.id, obs: Number(afterSel.value) }, baseline) }, "Set as baseline");
+        history.append(el("div", { class: "ws-actions" }, el("label", null, "Before ", beforeSel),
+          el("label", null, "After ", afterSel)),
+          el("div", { class: "ws-actions", style: "margin-top:8px" }, since, against, cmp, review, baseline), box);
+        if (one) history.append(el("p", { class: "note" },
+          "One version so far. The next map of this branch adds another automatically."));
+        row.append(history);
+        if (S.compare && S.id === item.id)
+          pending = () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box);
+      }
       S.body.append(row);
       if (S.id === item.id || S.items.length === 1) row.open = true;
       if (S.id === item.id) row.scrollIntoView({ block: "nearest" });
     }
+    if (pending) pending();
   }
 
   function endpoint(e, snapshot = false) {
@@ -299,6 +391,7 @@
       S.saved = p.saved === "1";
       S.seq = 0;
       S.id = p.id;
+      S.compare = p.compare === "1";
       S.tabs = el("div", { class: "ws-tabs" });
       host.prepend(S.tabs);
       if (S.saved) {

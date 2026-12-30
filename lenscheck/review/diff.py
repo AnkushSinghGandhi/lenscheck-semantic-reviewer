@@ -836,8 +836,12 @@ def _state_all(g, state):
 
 def build_diff_graph(base_ep, head_ep):
     """Before/after graph: each node/edge tagged added / removed / same."""
-    base = build_graph(base_ep) if base_ep else {"nodes": [], "edges": []}
-    head = build_graph(head_ep) if head_ep else {"nodes": [], "edges": []}
+    return diff_graphs(build_graph(base_ep) if base_ep else {"nodes": [], "edges": []},
+                       build_graph(head_ep) if head_ep else {"nodes": [], "edges": []})
+
+
+def diff_graphs(base, head):
+    """Before/after graph: each node/edge tagged added / removed / same."""
     bn = {n["id"] for n in base["nodes"]}
     hn = {n["id"] for n in head["nodes"]}
 

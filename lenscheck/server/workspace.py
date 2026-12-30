@@ -1,19 +1,21 @@
 """The desktop workspace. Reading it never queues work, fetches a remote or settles a tracked finding."""
 import json
 import os
-import secrets
+import sqlite3
 import subprocess
 import threading
+from contextlib import closing
 from urllib.parse import urlsplit
 
 from lenscheck import gitutil
 from lenscheck.repo import map as repo_map
 from lenscheck.rules import policy
-from lenscheck.server import dashboard, jobs
+from lenscheck.server import dashboard, history, jobs
 
 VIEWS = ("overview", "impact", "audit", "map", "flow", "inv", "crossrepo", "tracked")
 KINDS = ("audit", "review", "map", "flow", "invariants", "blame", "crossrepo")
 LOCK = threading.Lock()
+RECOVERY = "Saved API history could not be loaded. Showing saved snapshots read-only; reload to retry."
 
 
 def path(cfg):
@@ -177,11 +179,60 @@ def summary(cfg, allowed, tracked):
     data["tracked"] = [item for item in tracked if item.get("repo") in ids]
     data["policy_note"] = warning or ("Remote policy applied at scan time" if remote else
                                       "Local policy applied" if pol else "")
+    directory = os.path.dirname(path(cfg))
+    legacy = os.path.join(directory, "saved-apis.json")
+    try:
+        with LOCK, dashboard.repo_lock(legacy), closing(history.connect(directory)) as conn:
+            history.migrate(conn, legacy)
+            all_views = []
+            for entry in data["repos"]:
+                if entry.get("state") == "blocked":
+                    continue
+                repo = entry["repo"]
+                history.reconcile(conn, runner.store, repo, entry.get("current") or "")
+                views = history.views(conn, runner.store, repo)
+                entry["watching"] = sum(v["watch"] for v in views)
+                all_views.extend(views)
+            data["watched"] = history.inbox(all_views)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        data["watched"] = {"count": 0, "changes": [], "recheck": [], "map_needed": [], "error": RECOVERY}
     return data
 
 
-def _api_key(endpoint):
-    return (endpoint.get("route"), endpoint.get("handler"), tuple(endpoint.get("methods") or []))
+def _current(repo):
+    checkout = jobs.local_repo(repo)
+    if not checkout:
+        return ""
+    try:
+        return gitutil.current_branch(checkout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def _legacy_items(filename, repo, store):
+    """The old saved-apis.json list, read-only, used when the history cannot be loaded."""
+    try:
+        with open(filename, encoding="utf-8") as src:
+            data = json.load(src)
+    except FileNotFoundError:
+        data = {}
+    if not isinstance(data, dict) or not isinstance(data.get(repo, []), list):
+        raise ValueError("Invalid saved API file.")
+    maps = {}
+
+    def latest(branch):
+        if branch not in maps:
+            maps[branch] = history.endpoints(store, repo, branch)
+        return maps[branch]
+
+    result = []
+    for item in data.get(repo, []):
+        rec, endpoints = latest(item["branch"])
+        matches = endpoints.get(history.key(item["endpoint"]), [])
+        status = ("Snapshot only" if not rec else "Not in latest map" if not matches else
+                  "Matches latest map" if item["endpoint"] in matches else "Changed in latest map")
+        result.append(dict(item, status=status))
+    return result
 
 
 def bookmarks(cfg, body, allowed):
@@ -191,62 +242,56 @@ def bookmarks(cfg, body, allowed):
     repo, action = body.get("repo"), body.get("action")
     if not isinstance(repo, str) or not allowed(repo):
         raise ValueError("Choose an open repository.")
-    filename = os.path.join(os.path.dirname(path(cfg)), "saved-apis.json")
-    with LOCK, dashboard.repo_lock(filename):
+    directory = os.path.dirname(path(cfg))
+    legacy = os.path.join(directory, "saved-apis.json")
+    with LOCK, dashboard.repo_lock(legacy):
         if not any(r["repo"] == repo for r in read(cfg)["repos"]):
             raise ValueError("Choose an open repository.")
+        store = cfg["jobs"].store
+        current = _current(repo)
+        conn = None
         try:
-            with open(filename, encoding="utf-8") as src:
-                data = json.load(src)
-        except FileNotFoundError:
-            data = {}
-        if not isinstance(data, dict) or not isinstance(data.get(repo, []), list):
-            raise ValueError("Invalid saved API file.")
-        items = data.setdefault(repo, [])
-        maps = {}
-
-        def latest(branch):
-            if branch not in maps:
-                spec = {"kind": "map", "repo": repo, "branch": branch or None}
-                rec = cfg["jobs"].store.get(*jobs.target(spec)) or {}
-                endpoints = {}
-                for app in rec.get("data", {}).get("apps", []):
-                    for ep in app["endpoints"]:
-                        if ep.get("kind", "http") == "http":
-                            endpoints.setdefault(_api_key(ep), []).append(ep)
-                maps[branch] = rec, endpoints
-            return maps[branch]
-
-        if action == "save":
-            branch = jobs._ref(body.get("branch"), "branch") or ""
-            rec, endpoints = latest(branch)
-            if not rec or rec["sha"] != body.get("sha") or rec["computed_at"] != body.get("computed_at"):
-                raise ValueError("The map changed. Reopen the endpoint before saving.")
-            methods = body.get("methods") or []
-            if not isinstance(methods, list) or not all(isinstance(x, str) for x in methods):
-                raise ValueError("Invalid HTTP methods.")
-            matches = [e for values in endpoints.values() for e in values
-                       if e["route"] == body.get("route") and e["handler"] == body.get("handler")
-                       and (e.get("methods") or []) == methods]
-            if len(matches) != 1:
-                raise ValueError("Choose one unambiguous HTTP endpoint.")
-            endpoint = matches[0]
-            old = next((i for i in items if i["branch"] == branch and _api_key(i["endpoint"]) == _api_key(endpoint)), None)
-            if old:
-                items.remove(old)
-            items.insert(0, {"id": old["id"] if old else secrets.token_hex(12), "branch": branch,
-                             "sha": rec["sha"], "computed_at": rec["computed_at"], "endpoint": endpoint})
-        elif action == "remove":
-            items[:] = [i for i in items if i["id"] != body.get("id")]
-        elif action != "list":
-            raise ValueError("Unknown bookmark action.")
-        if action != "list":
-            dashboard._write_json(filename, data)
-        result = []
-        for item in items:
-            rec, endpoints = latest(item["branch"])
-            matches = endpoints.get(_api_key(item["endpoint"]), [])
-            status = ("Snapshot only" if not rec else "Not in latest map" if not matches else
-                      "Matches latest map" if item["endpoint"] in matches else "Changed in latest map")
-            result.append(dict(item, status=status))
-        return {"items": result}
+            conn = history.connect(directory)
+            history.migrate(conn, legacy)
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+            if conn:
+                conn.close()
+            if action != "list":
+                raise ValueError(RECOVERY)
+            return {"items": _legacy_items(legacy, repo, store), "recovery": RECOVERY}
+        with closing(conn):
+            try:
+                if action == "save":
+                    branch = jobs._ref(body.get("branch"), "branch") or ""
+                    rec, endpoints = history.endpoints(store, repo, branch)
+                    if not rec or rec["sha"] != body.get("sha") or rec["computed_at"] != body.get("computed_at"):
+                        raise ValueError("The map changed. Reopen the endpoint before saving.")
+                    methods = body.get("methods") or []
+                    if not isinstance(methods, list) or not all(isinstance(x, str) for x in methods):
+                        raise ValueError("Invalid HTTP methods.")
+                    matches = [e for values in endpoints.values() for e in values
+                               if e["route"] == body.get("route") and e["handler"] == body.get("handler")
+                               and (e.get("methods") or []) == methods]
+                    if len(matches) != 1:
+                        raise ValueError("Choose one unambiguous HTTP endpoint.")
+                    endpoint = matches[0]
+                    history.save(conn, repo, branch, rec, endpoint, current)
+                elif action == "remove":
+                    history.remove(conn, repo, body.get("id"))
+                elif action == "watch":
+                    history.set_watch(conn, repo, body.get("id"), body.get("on"))
+                elif action == "review":
+                    history.set_cursor(conn, repo, body.get("id"), "reviewed_id", body.get("obs"))
+                elif action == "baseline":
+                    history.set_cursor(conn, repo, body.get("id"), "baseline_id", body.get("obs"))
+                elif action == "compare":
+                    return history.compare(conn, repo, body.get("id"), body.get("before"), body.get("after"))
+                elif action != "list":
+                    raise ValueError("Unknown bookmark action.")
+            except sqlite3.Error:
+                raise ValueError(RECOVERY)
+            try:
+                history.reconcile(conn, store, repo, current)
+                return {"items": history.views(conn, store, repo)}
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                raise ValueError(RECOVERY)
