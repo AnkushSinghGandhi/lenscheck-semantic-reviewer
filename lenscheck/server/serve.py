@@ -865,6 +865,14 @@ def make_handler(cfg):
                         audit = {"audit": "pii_view", "user": who["user"], "email": who["email"],
                                  "at": datetime.now(timezone.utc).isoformat()}
                         print(json.dumps(audit), flush=True)
+                    if "finding" in q:
+                        if "risky" not in caps:
+                            return self._json(403, {"error": "no endpoint detail for this role"})
+                        return self._json(*_finding_page(data, g("repo"), g("finding"), g("offset"), g("generated_at")))
+                    for repo in data.get("repos") or []:
+                        for finding in (repo.get("invariants") or {}).get("findings") or []:
+                            if "routes" in finding:
+                                finding["routes"] = finding["routes"][:ROUTE_PAGE_SIZE]
                     return self._json(200, data)
                 if path == "/api/policy":
                     who = self._who()
@@ -1061,6 +1069,27 @@ def make_handler(cfg):
                 traceback.print_exc()
                 return self._json(500, {"error": str(e)})
     return Handler
+
+
+ROUTE_PAGE_SIZE = 200
+
+
+def _finding_page(data, repo, finding, offset, generated_at):
+    """Finding indexes are local to one repo in one saved dashboard snapshot."""
+    try:
+        index, start = int(finding), int(offset)
+    except (TypeError, ValueError):
+        return 400, {"error": "expected a finding index and route offset"}
+    if min(index, start) < 0 or not repo or not generated_at:
+        return 400, {"error": "invalid finding page"}
+    if generated_at != data.get("generated_at"):
+        return 409, {"error": "dashboard refreshed, reload to see the latest routes"}
+    rec = next((r for r in data.get("repos") or [] if r.get("name") == repo), {})
+    findings = (rec.get("invariants") or {}).get("findings") or []
+    if index >= len(findings):
+        return 404, {"error": "finding not found"}
+    routes = findings[index].get("routes") or []
+    return 200, {"routes": routes[start:start + ROUTE_PAGE_SIZE]}
 
 
 def _restrict_pii(data):
