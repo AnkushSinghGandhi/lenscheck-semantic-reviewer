@@ -137,8 +137,14 @@ reviewed one.
 
 Select **Watch changes** to follow an API. **Scan** then maps that repository too, and **Overview** lists
 each watched API that changed since your last review. **Mark reviewed** clears it. A map with unreadable
-files shows **Needs recheck** instead of reporting no change. **Remove bookmark** deletes the API and all
-its versions. Closing a repository keeps its bookmarks for when you add the same path again.
+files shows **Needs recheck** instead of reporting no change, and an edit made after the last map shows
+**Map update needed**. **Remove bookmark** deletes the API and all its versions. Closing a repository keeps
+its bookmarks for when you add the same path again.
+
+A handler renamed on the same route keeps its history. When a route moves, the saved API offers **Relink**
+to the new route and joins the histories only after you confirm. If you checked out another branch since
+your last review, choose **Compare across branches** or **Start a separate baseline**. **Changes only**
+hides the parts of the compared graph that stayed the same.
 
 ### Optional AI Assistant
 

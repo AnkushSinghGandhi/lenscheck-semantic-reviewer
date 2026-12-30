@@ -9,14 +9,14 @@ from lenscheck.server import history, jobs
 R = "acme/orders"
 
 
-def _ep(writes=("Order",), line=3, route="orders/"):
+def _ep(writes=("Order",), line=3, route="orders/", handler="create"):
     nodes = [{"id": "route:" + route, "label": route, "type": "route"},
-             {"id": "handler:create", "label": "create", "type": "handler", "loc": f"orders/views.py:{line}"}]
-    edges = [{"from": "route:" + route, "to": "handler:create", "kind": "POST"}]
+             {"id": "handler:" + handler, "label": handler, "type": "handler", "loc": f"orders/views.py:{line}"}]
+    edges = [{"from": "route:" + route, "to": "handler:" + handler, "kind": "POST"}]
     for w in writes:
         nodes.append({"id": "table:" + w, "label": w, "type": "table", "loc": f"orders/views.py:{line + 1}", "kind": "write"})
-        edges.append({"from": "handler:create", "to": "table:" + w, "kind": "write"})
-    return {"route": route, "handler": "create", "methods": ["POST"], "kind": "http", "auth": "none", "sev": "🟠",
+        edges.append({"from": "handler:" + handler, "to": "table:" + w, "kind": "write"})
+    return {"route": route, "handler": handler, "methods": ["POST"], "kind": "http", "auth": "none", "sev": "🟠",
             "why": "", "tags": ["open", "write"], "loc": f"orders/views.py:{line}", "unknowns": [], "enqueues": [],
             "graph": {"nodes": nodes, "edges": edges}}
 
@@ -186,4 +186,125 @@ def test_ownership_and_validation(tmp_path):
         history.compare(conn, R, bookmark, before=obs, after=other_obs)
     with pytest.raises(ValueError):
         history.set_watch(conn, R, bookmark, on="yes")
+    conn.close()
+
+
+def _variant(ep, graph_add=None, **changes):
+    out = json.loads(json.dumps(ep))
+    out.update(changes)
+    if graph_add:
+        out["graph"]["nodes"] += graph_add["nodes"]
+        out["graph"]["edges"] += graph_add["edges"]
+    return out
+
+
+def test_five_watched_examples_report_once_each_with_new_critical_first(tmp_path):
+    store = jobs.Store(str(tmp_path / "results"))
+    conn = history.connect(str(tmp_path))
+    routes = ["payments/checkout/", "orders/delete/", "customers/profile/", "notifications/send/", "products/"]
+    before = {r: _ep(route=r) for r in routes}
+    before["orders/delete/"].update(auth="login_required", sev="🟡", tags=["write"])
+    rec = _map("b0", "2026-02-01T00:00:00Z", *before.values())
+    _put(store, rec)
+    for r in routes:
+        history.set_watch(conn, R, history.save(conn, R, "", rec, before[r], "main"), True)
+    after = dict(before)
+    after["payments/checkout/"] = _variant(before["payments/checkout/"], graph_add={
+        "nodes": [{"id": "external:api.pay.example", "label": "api.pay.example", "type": "external",
+                   "loc": "orders/views.py:9", "kind": "calls"}],
+        "edges": [{"from": "handler:create", "to": "external:api.pay.example", "kind": "calls"}]})
+    after["orders/delete/"] = _variant(before["orders/delete/"], auth="none", sev="🔴", tags=["open", "write"])
+    after["customers/profile/"] = _variant(before["customers/profile/"], tags=["open", "write", "pii"],
+                                           unknowns=["pii ?: reads Customer.email"])
+    after["notifications/send/"] = _variant(
+        before["notifications/send/"], enqueues=[{"task": "send_email", "writes": ["outbox"]}], graph_add={
+            "nodes": [{"id": "async:send_email", "label": "send_email", "type": "async",
+                       "loc": "orders/views.py:7", "kind": "dispatches"}],
+            "edges": [{"from": "handler:create", "to": "async:send_email", "kind": "dispatches"}]})
+    after["products/"] = _ep(route="products/", line=40)
+    _put(store, _map("b1", "2026-02-02T00:00:00Z", *after.values()))
+    history.reconcile(conn, store, R, "main")
+    views = {v["route"]: v for v in history.views(conn, store, R)}
+    box = history.inbox(list(views.values()))
+    assert box["count"] == 4 and box["changes"][0]["route"] == "orders/delete/"
+    assert {c["route"] for c in box["changes"]} == set(routes) - {"products/"}
+    assert "Outgoing call" in views["payments/checkout/"]["categories"]
+    assert {"Authentication", "Severity", "Tag"} <= set(views["orders/delete/"]["categories"])
+    assert {"Tag", "Unresolved"} <= set(views["customers/profile/"]["categories"])
+    assert "Background task" in views["notifications/send/"]["categories"]
+    assert views["products/"]["state"] == "no_change"
+    assert not any(r["route"] == "products/" for group in (box["changes"], box["recheck"], box["map_needed"])
+                   for r in group)
+    conn.close()
+
+
+def test_a_map_older_than_the_checkout_never_claims_no_change(tmp_path):
+    store = jobs.Store(str(tmp_path / "results"))
+    conn = history.connect(str(tmp_path))
+    rec = _map("s1", "2026-03-01T00:00:00Z", _ep())
+    _put(store, rec)
+    bookmark = history.save(conn, R, "", rec, _ep(), "main")
+    history.set_watch(conn, R, bookmark, True)
+    assert history.views(conn, store, R, lambda branch: "s1")[0]["state"] == "no_change"
+    old = history.views(conn, store, R, lambda branch: "s2")[0]
+    assert old["state"] == "map_needed" and old["stale"] and "changed since the last map" in old["reason"]
+    assert history.inbox([old])["map_needed"][0]["id"] == bookmark
+    assert history.views(conn, store, R, lambda branch: None)[0]["state"] == "no_change"
+    _put(store, _map("s3", "2026-03-02T00:00:00Z", _ep(("Order", "Refund"))))
+    history.reconcile(conn, store, R, "main")
+    changed = history.views(conn, store, R, lambda branch: "s4")[0]
+    assert changed["state"] == "changed" and changed["stale"]
+    conn.close()
+
+
+def test_a_branch_switch_asks_before_comparing_across_branches(tmp_path):
+    store = jobs.Store(str(tmp_path / "results"))
+    conn = history.connect(str(tmp_path))
+    rec = _map("w1", "2026-04-01T00:00:00Z", _ep())
+    _put(store, rec)
+    bookmark = history.save(conn, R, "", rec, _ep(), "main")
+    history.set_watch(conn, R, bookmark, True)
+    _put(store, _map("w2", "2026-04-02T00:00:00Z", _ep(line=7)))
+    history.reconcile(conn, store, R, "feature")
+    view = history.views(conn, store, R)[0]
+    assert view["state"] == "branch_switched" and view["branch_switched"]
+    assert "feature" in view["reason"] and "main" in view["reason"]
+    box = history.inbox([view])
+    assert box["count"] == 0 and [r["state"] for r in box["recheck"]] == ["branch_switched"]
+    _put(store, _map("w3", "2026-04-03T00:00:00Z", _ep(("Order", "Refund"))))
+    history.reconcile(conn, store, R, "feature")
+    view = history.views(conn, store, R)[0]
+    assert view["state"] == "changed" and view["branch_switched"]
+    history.set_cursor(conn, R, bookmark, "baseline_id", view["latest_id"])
+    history.set_cursor(conn, R, bookmark, "reviewed_id", view["latest_id"])
+    view = history.views(conn, store, R)[0]
+    assert view["state"] == "no_change" and not view["branch_switched"]
+    conn.close()
+
+
+def test_a_renamed_handler_keeps_its_history_and_a_moved_route_waits_for_a_relink(tmp_path):
+    store = jobs.Store(str(tmp_path / "results"))
+    conn = history.connect(str(tmp_path))
+    rec = _map("r1", "2026-05-01T00:00:00Z", _ep(), _ep(route="other/", handler="other"))
+    _put(store, rec)
+    bookmark = history.save(conn, R, "", rec, _ep(), "")
+    history.save(conn, R, "", rec, _ep(route="other/", handler="other"), "")
+    _put(store, _map("r2", "2026-05-02T00:00:00Z", _ep(handler="create_order"), _ep(route="other/", handler="other")))
+    history.reconcile(conn, store, R, "")
+    view = next(v for v in history.views(conn, store, R) if v["id"] == bookmark)
+    assert view["handler"] == "create_order" and len(view["versions"]) == 2 and view["state"] == "changed"
+    _put(store, _map("r3", "2026-05-03T00:00:00Z", _ep(route="orders/new/", handler="create_order"),
+                     _ep(route="other/", handler="other")))
+    history.reconcile(conn, store, R, "")
+    view = next(v for v in history.views(conn, store, R) if v["id"] == bookmark)
+    assert view["state"] == "not_observed" and len(view["versions"]) == 2
+    assert view["suggestions"] == [{"route": "orders/new/", "handler": "create_order", "methods": ["POST"]}]
+    with pytest.raises(ValueError):
+        history.relink(conn, store, R, bookmark, "nowhere/", "create_order", ["POST"])
+    with pytest.raises(ValueError, match="already follows"):
+        history.relink(conn, store, R, bookmark, "other/", "other", ["POST"])
+    history.relink(conn, store, R, bookmark, "orders/new/", "create_order", ["POST"])
+    history.reconcile(conn, store, R, "")
+    view = next(v for v in history.views(conn, store, R) if v["id"] == bookmark)
+    assert view["route"] == "orders/new/" and len(view["versions"]) == 3 and view["state"] == "changed"
     conn.close()
