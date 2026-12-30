@@ -334,3 +334,67 @@ def test_the_worker_saves_each_default_branch_audit_once_per_commit_and_skips_a_
     assert warm() == [] and len(fake.calls) == 1                  # same commit: nothing recomputed
     fake.sha = "d" * 40
     assert warm() == ["acme/shop"] and len(fake.calls) == 2
+
+
+def test_late_prewarm_cannot_overwrite_newer_dashboard_result(tmp_path):
+    spec = dict(AUDIT, branch=None)
+    root = str(tmp_path / "results")
+    store = Store(root)
+    entered, release = threading.Event(), threading.Event()
+    old_sha, new_sha = "a" * 40, "b" * 40
+    new_data = {"rows": [_rec("new/", HIGH)]}
+
+    def old_runner(ctx, spec):
+        entered.set()
+        assert release.wait(5)
+        return old_sha, {"rows": [_rec("old/", CRIT)]}
+
+    worker = threading.Thread(target=jobs_mod.prewarm,
+                              args=(Store(root), {}, [spec["repo"]]),
+                              kwargs={"runner": old_runner, "resolver": lambda c, s: old_sha})
+    worker.start()
+    try:
+        assert entered.wait(5)
+        jobs = Jobs(store, {}, runner=lambda c, s: (new_sha, new_data), resolver=lambda c, s: new_sha)
+        job, why = jobs.submit(spec, "ana", force=True)
+        assert not why and _settle(jobs, job)["state"] == "done"
+        assert store.get(*target(spec))["sha"] == new_sha
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    result = jobs.view(spec)
+    assert result["state"] == "fresh" and result["sha"] == new_sha and result["data"] == new_data
+    assert [p["sha"] for p in result["history"]] == [new_sha]
+
+
+def test_late_dashboard_job_finishes_without_replacing_newer_prewarm(tmp_path):
+    spec = dict(AUDIT, branch=None)
+    root = str(tmp_path / "results")
+    store = Store(root)
+    entered, release = threading.Event(), threading.Event()
+    old_sha, new_sha, next_sha = "a" * 40, "b" * 40, "c" * 40
+
+    def old_runner(ctx, spec):
+        entered.set()
+        assert release.wait(5)
+        return old_sha, {"rows": [_rec("old/", CRIT)]}
+
+    jobs = Jobs(store, {}, runner=old_runner, resolver=lambda c, s: new_sha)
+    job, why = jobs.submit(spec, "ana", force=True)
+    assert not why
+    try:
+        assert entered.wait(5)
+        assert jobs_mod.prewarm(Store(root), {}, [spec["repo"]],
+                               runner=lambda c, s: (new_sha, {"rows": [_rec("new/", HIGH)]}),
+                               resolver=lambda c, s: new_sha) == [spec["repo"]]
+    finally:
+        release.set()
+    assert _settle(jobs, job)["state"] == "done"
+    assert jobs.view(spec)["sha"] == new_sha
+    assert jobs_mod.prewarm(Store(root), {}, [spec["repo"]],
+                           runner=lambda c, s: (next_sha, {"rows": []}),
+                           resolver=lambda c, s: next_sha) == [spec["repo"]]
+    result = store.get(*target(spec))
+    assert result["sha"] == next_sha
+    assert [p["sha"] for p in result["history"]] == [new_sha, next_sha]

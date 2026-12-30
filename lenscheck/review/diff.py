@@ -495,7 +495,7 @@ def diff(base_eps, head_eps, mode="balanced"):
                 leaks = any("→" in t and not t.endswith("→ response") for t in new) or _secret_out(new)
                 sub.append((CRIT if leaks else MED, f"new PII signal: {', '.join(sorted(new))}"))
             elif label == "external":
-                money, money_note = _money(h, route, ("payment", "order", "recharge"))
+                money, money_note = _money(h, route)
                 sub.append((HIGH if money else MED, f"new external call: {', '.join(sorted(new))}{money_note}"))
             elif label == "db":
                 writes = sorted(t for t in new if ":write" in t)

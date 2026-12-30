@@ -40,7 +40,10 @@ nothing. It turns a big diff into the few things a reviewer must check:
 - a safety check that got weaker
 - a rule your team has always followed that this PR breaks
 
-![Git says a PR is 14 lines added and looks fine; Lenscheck's comment on the same PR says a new endpoint is open to anyone and personal data leaves the app](docs/images/readme/demo.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/demo-dark.gif">
+  <img alt="Git says a PR changes 3 files with 22 lines added and looks fine; Lenscheck's comment on the same PR says it breaks 2 team rules: personal data is reachable without login and the app calls an outside address that is not approved" src="docs/images/readme/demo.gif">
+</picture>
 
 <sub>Every screenshot here comes from `acme`, a small demo organisation built for these docs.</sub>
 
