@@ -39,6 +39,7 @@ PR_REF = "refs/lenscheck/pr/{}"
 TREND_KEEP = 90         # per-commit points kept in an audit's history, for its trend line
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
+_SAVE_LOCK = threading.Lock()  # also serialize threads on platforms without fcntl
 
 
 def _now():
@@ -426,19 +427,24 @@ def _run_review(ctx, spec, path):
 def _save(store, spec, sha, data, began):
     kind, repo, name = target(spec)
     rec = {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(), "took_s": round(time.time() - began, 1),
-           "data": data}
-    if kind == "audit":                         # one point per commit, so a branch's risk has a trend line
+           "began": began, "data": data}
+    # The worker and server share the result directory. Hold the existing file lock convention across
+    # the comparison, history update and atomic write; the lock lives beside the prunable results tree.
+    with _SAVE_LOCK, dash.repo_lock(store.root):
         prev = store.get(kind, repo, name) or {}
-        counts = {}
-        for r in (data or {}).get("rows") or []:
-            counts[r["sev"]] = counts.get(r["sev"], 0) + 1
-        mode = severity_mode((data or {}).get("mode"))
-        # a strict count is not comparable with a balanced one: the trend restarts when the mode changes
-        hist = [p for p in prev.get("history") or [] if p.get("sha") != sha and severity_mode(p.get("mode")) == mode]
-        hist.append({"sha": sha, "at": rec["computed_at"], "crit": counts.get(CRIT, 0), "high": counts.get(HIGH, 0),
-                     "med": counts.get(MED, 0), "mode": mode})
-        rec["history"] = hist[-TREND_KEEP:]
-    store.put(kind, repo, name, rec)
+        if prev.get("began", 0) > began:       # an older run finishing late must not replace a newer one
+            return
+        if kind == "audit":                     # one point per commit, so a branch's risk has a trend line
+            counts = {}
+            for r in (data or {}).get("rows") or []:
+                counts[r["sev"]] = counts.get(r["sev"], 0) + 1
+            mode = severity_mode((data or {}).get("mode"))
+            # a strict count is not comparable with a balanced one: the trend restarts when the mode changes
+            hist = [p for p in prev.get("history") or [] if p.get("sha") != sha and severity_mode(p.get("mode")) == mode]
+            hist.append({"sha": sha, "at": rec["computed_at"], "crit": counts.get(CRIT, 0), "high": counts.get(HIGH, 0),
+                         "med": counts.get(MED, 0), "mode": mode})
+            rec["history"] = hist[-TREND_KEEP:]
+        store.put(kind, repo, name, rec)
 
 
 def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
