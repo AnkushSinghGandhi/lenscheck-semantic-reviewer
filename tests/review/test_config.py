@@ -83,3 +83,44 @@ def test_the_config_money_words_put_a_route_on_a_money_path(tmp_path):
     assert risk(None)[0] == LOW, risk(None)
     sev, why = risk({"money_words": ["Wallet"]})
     assert sev == HIGH and why.endswith("(wallet: a money word from your config)"), why
+
+def test_new_external_call_on_invoice_route_uses_same_money_words(tmp_path):
+    r = tmp_path / "inv"
+    base_files = {
+        "app/__init__.py": "",
+        "app/models.py": FILES["app/models.py"],
+        "app/views.py": (
+            "from rest_framework.views import APIView\n"
+            "from rest_framework.permissions import IsAuthenticated\n"
+            "class SendInvoiceView(APIView):\n"
+            "    permission_classes = [IsAuthenticated]\n"
+            "    def post(self, request):\n"
+            "        return None\n"
+        ),
+        "app/urls.py": (
+            "from django.urls import path\n"
+            "from . import views\n"
+            "urlpatterns = [path('api/invoices/send', views.SendInvoiceView.as_view())]\n"
+        ),
+    }
+    for rel, src in base_files.items():
+        (r / rel).parent.mkdir(parents=True, exist_ok=True)
+        (r / rel).write_text(src)
+    _git(r, "init", "-q"); _git(r, "add", "-A")
+    _git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+    base = _git(r, "rev-parse", "HEAD")
+
+    (r / "app/views.py").write_text(
+        "import requests\n"
+        "from rest_framework.views import APIView\n"
+        "from rest_framework.permissions import IsAuthenticated\n"
+        "class SendInvoiceView(APIView):\n"
+        "    permission_classes = [IsAuthenticated]\n"
+        "    def post(self, request):\n"
+        "        return requests.post('https://billing.example.com/send')\n"
+    )
+    _git(r, "add", "-A")
+    _git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "head")
+    res = diff_pr.run_review(str(r), base=base, head=_git(r, "rev-parse", "HEAD"))
+    changed = next(c for c in res["changes"] if "api/invoices/send" in c["route"])
+    assert changed["sev"] == HIGH, changed
