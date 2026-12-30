@@ -16,7 +16,7 @@
   const KIND_LBL = { http: "HTTP", task: "Tasks", command: "Commands", signal: "Signals" };
   const RISKY = ["open", "write", "pii"];
   const STATE = { changed: "Changed since review", no_change: "No change since review", needs_recheck: "Needs recheck",
-    not_observed: "No longer observed", map_needed: "Map update needed" };
+    not_observed: "No longer observed", map_needed: "Map update needed", branch_switched: "Branch changed" };
   let S = null;
 
   const kindOf = e => e.kind || "http";
@@ -221,13 +221,28 @@
         ["incomplete", "One side came from an incomplete map: a missing fact is not proof it was removed."]
       ].forEach(([key, text]) => { if (flags[key]) kids.push(el("div", { class: "callout" }, text)); });
       if (result.same) kids.push(el("p", { class: "note" }, "No observed behavior change between these versions."));
+      const only = g => {
+        const edges = g.edges.filter(e => (e.state || "same") !== "same");
+        const keep = new Set(edges.flatMap(e => [e.from, e.to]));
+        const nodes = g.nodes.filter(n => (n.state || "same") !== "same" || keep.has(n.id));
+        return { nodes, edges };
+      };
       const g = el("div", { class: "mv-graph" });
-      g.innerHTML = LCGraph.draw(result.graph);
-      g.querySelectorAll("[data-loc]").forEach(n => {
-        n.removeAttribute("onclick");
-        n.style.cursor = "default";
-      });
-      kids.push(g);
+      const checkbox = el("input", { type: "checkbox", "data-changes-only": "" });
+      checkbox.checked = !!S.changesOnly;
+      const paint = () => {
+        const graph = checkbox.checked ? only(result.graph) : result.graph;
+        g.textContent = "";
+        if (!graph.nodes.length) { g.append(el("p", { class: "note" }, "No changed nodes.")); return; }
+        g.innerHTML = LCGraph.draw(graph);
+        g.querySelectorAll("[data-loc]").forEach(n => {
+          n.removeAttribute("onclick");
+          n.style.cursor = "default";
+        });
+      };
+      checkbox.addEventListener("change", () => { S.changesOnly = checkbox.checked; paint(); });
+      paint();
+      kids.push(g, el("label", { class: "note" }, checkbox, " Changes only"));
       kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, result.changes.map(c =>
         el("li", { class: "mv-fact" }, el("b", null, c.change === "added" ? "+ added" : "− removed"), " ",
           c.category, ": ", el("code", null, c.label),
@@ -250,7 +265,9 @@
         " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status),
         el("span", { class: "chip" + (item.state === "changed" || item.state === "not_observed" ? " acc" : ""),
           "data-state": item.state }, STATE[item.state]),
-        el("span", { class: "note" }, item.reason ? " · " + item.reason : ""));
+        el("span", { class: "note" }, (item.reason ? " · " + item.reason : "") +
+          (item.route && item.route !== e.route ? " · now at " + item.route : "") +
+          (item.stale && item.state !== "map_needed" ? " · the map is older than the code" : "")));
       if (!S.recovery) {
         const remove = el("button", { type: "button", class: "btn ghost", onclick: () => {
           if (confirm("Remove the saved API for " + e.route + " and its " + item.versions.length +
@@ -265,6 +282,31 @@
             "Open latest map"), watch, remove));
 
         const history = el("div", { class: "mv-history", style: "padding:0 16px 8px" });
+        const box = el("div", { class: "mv-compare" });
+        if (item.branch_switched && !S.recovery) {
+          const across = el("button", { type: "button", class: "btn", "data-across": "",
+            onclick: () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box) }, "Compare across branches");
+          const rebase = el("button", { type: "button", class: "btn", "data-rebase": "",
+            onclick: async () => {
+              await loadBookmarks("baseline", { id: item.id, obs: item.latest_id }, rebase);
+              await loadBookmarks("review", { id: item.id, obs: item.latest_id });
+            } }, "Start a separate baseline");
+          history.append(el("div", { class: "callout" },
+            item.reason || "Taken on a different branch than your last review.", el("div", null, across, " ", rebase)));
+        }
+        const suggestions = item.suggestions || [];
+        if (item.state === "not_observed" && suggestions.length && !S.recovery) {
+          const callout = el("div", { class: "callout" }, "Possibly moved. Relink to keep one history:");
+          suggestions.forEach(s => {
+            const link = el("button", { type: "button", class: "btn", "data-relink": "",
+              onclick: () => {
+                if (confirm("Join the saved history of " + item.route + " with " + s.route + "? Earlier versions stay."))
+                  loadBookmarks("relink", { id: item.id, route: s.route, handler: s.handler, methods: s.methods }, link);
+              } }, "Relink");
+            callout.append(el("div", null, el("code", null, s.route), " · " + s.handler, " ", link));
+          });
+          history.append(callout);
+        }
         const versions = item.versions || [];
         const option = v => el("option", { value: String(v.id) },
           L.localTime(v.computed_at) + " · " + L.shortSha(v.sha) +
@@ -280,7 +322,6 @@
         }
         const one = versions.length === 1;
         if (one) { beforeSel.disabled = true; afterSel.disabled = true; }
-        const box = el("div", { class: "mv-compare" });
         const pair = (bId, aId) => {
           beforeSel.value = String(bId);
           afterSel.value = String(aId);
@@ -381,7 +422,7 @@
   function mount(host, p) {
     unmount();
     S = { p: { repo: p.repo || L.defaultRepo, branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
-          stop: null, data: null, shown: null, refs: null };
+          stop: null, data: null, shown: null, refs: null, changesOnly: false };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository and branch" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });

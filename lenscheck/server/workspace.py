@@ -190,7 +190,7 @@ def summary(cfg, allowed, tracked):
                     continue
                 repo = entry["repo"]
                 history.reconcile(conn, runner.store, repo, entry.get("current") or "")
-                views = history.views(conn, runner.store, repo)
+                views = history.views(conn, runner.store, repo, _resolver(cfg, repo))
                 entry["watching"] = sum(v["watch"] for v in views)
                 all_views.extend(views)
             data["watched"] = history.inbox(all_views)
@@ -207,6 +207,22 @@ def _current(repo):
         return gitutil.current_branch(checkout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
+
+
+def _resolver(cfg, repo):
+    """branch -> the checkout's current sha, or None when unknown (a Git URL, or Git could not answer)."""
+    runner, cache = cfg["jobs"], {}
+
+    def sha(branch):
+        if branch not in cache:
+            cache[branch] = None
+            if jobs.local_repo(repo):
+                try:
+                    cache[branch] = runner.resolver(runner.ctx, {"kind": "map", "repo": repo, "branch": branch or None})
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+        return cache[branch]
+    return sha
 
 
 def _legacy_items(filename, repo, store):
@@ -284,6 +300,9 @@ def bookmarks(cfg, body, allowed):
                     history.set_cursor(conn, repo, body.get("id"), "reviewed_id", body.get("obs"))
                 elif action == "baseline":
                     history.set_cursor(conn, repo, body.get("id"), "baseline_id", body.get("obs"))
+                elif action == "relink":
+                    history.relink(conn, store, repo, body.get("id"), body.get("route"), body.get("handler"),
+                                   body.get("methods"))
                 elif action == "compare":
                     return history.compare(conn, repo, body.get("id"), body.get("before"), body.get("after"))
                 elif action != "list":
@@ -292,6 +311,6 @@ def bookmarks(cfg, body, allowed):
                 raise ValueError(RECOVERY)
             try:
                 history.reconcile(conn, store, repo, current)
-                return {"items": history.views(conn, store, repo)}
+                return {"items": history.views(conn, store, repo, _resolver(cfg, repo))}
             except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                 raise ValueError(RECOVERY)

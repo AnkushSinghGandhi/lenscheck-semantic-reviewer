@@ -150,6 +150,18 @@ def reconcile(conn, store, repo, current):
             rec, index = maps[branch]
             key_ = (row["route"], row["handler"], tuple(json.loads(row["methods"]) or []))
             matches = index.get(key_, [])
+            if rec and not matches:
+                # a handler renamed on the same unambiguous route keeps its history; a moved route waits for a relink
+                same = [e for values in index.values() for e in values
+                        if e.get("route") == row["route"] and tuple(e.get("methods") or []) == key_[2]]
+                if len(same) == 1:
+                    target = key(same[0])
+                    other = conn.execute("SELECT route, handler, methods FROM bookmarks"
+                                         " WHERE repo=? AND branch=? AND id!=?", (repo, branch, row["id"])).fetchall()
+                    if not any((r["route"], r["handler"], tuple(json.loads(r["methods"]) or [])) == target
+                               for r in other):
+                        conn.execute("UPDATE bookmarks SET handler=? WHERE id=?", (same[0].get("handler"), row["id"]))
+                        matches = [same[0]]
             if rec and len(matches) == 1:
                 _observe(conn, row["id"], rec, matches[0], "auto", branch or current)
             baseline = row["baseline_id"] if row["baseline_id"] is not None else -1
@@ -306,14 +318,34 @@ def remove(conn, repo, bookmark_id):
         conn.execute("DELETE FROM payloads WHERE fingerprint NOT IN (SELECT fingerprint FROM observations)")
 
 
-def views(conn, store, repo):
+def relink(conn, store, repo, bookmark_id, route, handler, methods):
+    row = _bookmark(conn, repo, bookmark_id)
+    if not isinstance(methods, list) or not all(isinstance(x, str) for x in methods):
+        raise ValueError("Invalid HTTP methods.")
+    if not isinstance(route, str) or not isinstance(handler, str):
+        raise ValueError("Choose one endpoint from the latest map.")
+    rec, index = endpoints(store, repo, row["branch"])
+    if len(index.get((route, handler, tuple(methods)), [])) != 1:
+        raise ValueError("Choose one endpoint from the latest map.")
+    if conn.execute("SELECT id FROM bookmarks WHERE repo=? AND branch=? AND id!=? AND route=? AND handler=?"
+                    " AND methods=?", (repo, row["branch"], bookmark_id, route, handler,
+                                       json.dumps(methods))).fetchone():
+        raise ValueError("Another saved API already follows this endpoint.")
+    with conn:
+        conn.execute("UPDATE bookmarks SET route=?, handler=?, methods=? WHERE id=? AND repo=?",
+                     (route, handler, json.dumps(methods), bookmark_id, repo))
+
+
+def views(conn, store, repo, latest_sha=None):
     rows = conn.execute("SELECT * FROM bookmarks WHERE repo=? ORDER BY baseline_id DESC", (repo,)).fetchall()
     maps = {}
+    shas = {}
     out = []
     for b in rows:
         branch = b["branch"]
         if branch not in maps:
             maps[branch] = endpoints(store, repo, branch)
+            shas[branch] = latest_sha(branch) if latest_sha is not None else None
         rec, index = maps[branch]
         methods = json.loads(b["methods"] or "[]")
         obs_rows = conn.execute("SELECT * FROM observations WHERE bookmark_id=? ORDER BY id DESC",
@@ -328,6 +360,11 @@ def views(conn, store, repo):
                   "Matches latest map" if endpoint in matches else "Changed in latest map")
         reviewed_ep = _payload(conn, reviewed_id) if reviewed_id is not None else {}
         latest_ep = _payload(conn, latest_id) if latest_id is not None else {}
+        stale = bool(rec) and latest_sha is not None and shas[branch] not in (None, rec.get("sha"))
+        rev_row, lat_row = by_id.get(reviewed_id), by_id.get(latest_id)
+        rev_co = (rev_row["checked_out"] if rev_row else "") or ""
+        lat_co = (lat_row["checked_out"] if lat_row else "") or ""
+        switched = bool(rev_co and lat_co and rev_co != lat_co)
         state, reason, categories = "no_change", "", []
         if not rec:
             state, reason = "map_needed", "No map for this branch yet. Scan to check it."
@@ -346,7 +383,6 @@ def views(conn, store, repo):
             fr, fl = facts(reviewed_ep), facts(latest_ep)
             categories = sorted({fact[0] for fact in set(fl - fr) | set(fr - fl)})
         else:
-            rev_row, lat_row = by_id.get(reviewed_id), by_id.get(latest_id)
             incomplete = not (rev_row["complete"] if rev_row else 1) or not (lat_row["complete"] if lat_row else 1)
             engines = (rev_row["engine"] if rev_row else "", lat_row["engine"] if lat_row else "")
             if incomplete or (engines[0] and engines[1] and engines[0] != engines[1]):
@@ -354,6 +390,20 @@ def views(conn, store, repo):
                                  "The last check was incomplete or used a different analyzer version.")
             else:
                 state = "no_change"
+        if state == "no_change" and stale:
+            state, reason = "map_needed", "The code changed since the last map. Scan to check it."
+        elif state == "no_change" and switched:
+            state, reason = ("branch_switched", "Checked out " + lat_co + " since your last review (was " + rev_co +
+                             "). Compare across branches or start a separate baseline.")
+        suggestions = []
+        if state == "not_observed":
+            used = {(r["route"], r["handler"], tuple(json.loads(r["methods"]) or [])) for r in rows
+                    if r["branch"] == branch and r["id"] != b["id"]}
+            seen = [e for values in index.values() for e in values
+                    if e.get("handler") == b["handler"] and tuple(e.get("methods") or []) == tuple(methods)
+                    and key(e) not in used]
+            suggestions = [{"route": e["route"], "handler": e["handler"], "methods": e.get("methods") or []}
+                           for e in sorted(seen, key=lambda e: e["route"])[:5]]
         out.append({
             "id": b["id"], "repo": b["repo"], "branch": branch, "route": b["route"], "handler": b["handler"],
             "methods": methods, "sha": by_id[baseline_id]["sha"] if baseline_id in by_id else None,
@@ -362,6 +412,7 @@ def views(conn, store, repo):
             "reviewed_id": reviewed_id, "latest_id": latest_id, "state": state, "reason": reason,
             "categories": categories, "sev_before": reviewed_ep.get("sev"),
             "sev_after": None if state == "not_observed" else latest_ep.get("sev"), "versions": versions,
+            "stale": stale, "branch_switched": switched, "suggestions": suggestions,
         })
     return out
 
@@ -378,7 +429,7 @@ def inbox(items):
                 "observed_at": latest.get("observed_at")}
 
     changes = [row_of(i) for i in watched if i["state"] in ("changed", "not_observed")]
-    recheck = [row_of(i) for i in watched if i["state"] == "needs_recheck"]
+    recheck = [row_of(i) for i in watched if i["state"] in ("needs_recheck", "branch_switched")]
     map_needed = [row_of(i) for i in watched if i["state"] == "map_needed"]
 
     def is_new(row):

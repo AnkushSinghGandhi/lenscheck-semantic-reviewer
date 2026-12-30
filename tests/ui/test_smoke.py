@@ -796,3 +796,78 @@ def test_desktop_watches_a_saved_api_and_reviews_a_new_write(tmp_path, monkeypat
         asyncio.run(run())
     finally:
         httpd.shutdown()
+
+
+def test_desktop_relinks_a_moved_route_and_asks_after_a_branch_switch(tmp_path, monkeypatch, chrome):
+    repo = tmp_path / "code" / "shop"
+    _shop(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    monkeypatch.setattr(serve.picker, "command", lambda: ["dialog"])
+    monkeypatch.setattr(serve.picker, "choose", lambda cmd: str(repo))
+    monkeypatch.setattr(jobs_mod, "FORCE_EVERY", 0)
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    pin = "document.querySelector('#mapRoot details.mv-ep[open] [data-pin]')"
+    remap = ("(async()=>{const h={'Content-Type':'application/json','X-Lenscheck':'1'};"
+             "const r=await (await fetch('api/jobs',{method:'POST',headers:h,body:JSON.stringify({kind:'map',repo:"
+             + json.dumps(str(repo)) + ",branch:''})})).json();const id=r.jobs[0].job.id;"
+             "for(let i=0;i<240;i++){const j=await (await fetch('api/jobs/'+id)).json();"
+             "if(j.state==='done'||j.state==='failed')return j.state;await new Promise(f=>setTimeout(f,250));}"
+             "return 'timeout';})()")
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url)
+            await b.wait("document.querySelector('.ws-empty .pri')", 10)
+            await b.js("document.querySelector('.ws-empty .pri').click()")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1", 10)
+            await b.js("document.querySelector('[data-s=map]').click()")
+            await b.wait("[...document.querySelectorAll('#mapRoot details.mv-ep')].some(d=>d._route==='orders/')", 30)
+            await b.js("[...document.querySelectorAll('#mapRoot details.mv-ep')].find(d=>d._route==='orders/').open=true")
+            await b.wait(pin, 5)
+            await b.js(pin + ".click()")
+            await b.wait(pin + ".textContent==='View saved API'", 8)
+            await b.js(pin + ".click()")
+            await b.wait("document.querySelector('#mapRoot [data-state]')", 8)
+            saved = await b.js("location.href")
+            _write(repo, "urls.py", "from django.urls import path\nfrom orders import views\n"
+                   "urlpatterns = [path('orders/new/', views.create)]\n")
+            assert await b.js(remap) == "done"
+            await b.go("about:blank")
+            await b.go(saved)
+            await b.wait("document.querySelector('#mapRoot [data-relink]')", 10)
+            assert await b.js("document.querySelector('#mapRoot [data-state]').dataset.state") == "not_observed"
+            assert await b.js("document.querySelector('#mapRoot .callout').innerText.includes('orders/new/')")
+            await b.js("window.confirm=()=>true;document.querySelector('#mapRoot [data-relink]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-state]')?.dataset.state==='changed'", 10)
+            assert await b.js("document.querySelector('#mapRoot summary').innerText.includes('now at orders/new/')")
+            await b.js("document.querySelector('#mapRoot [data-compare]').click()")
+            await b.wait("document.querySelector('#mapRoot .mv-compare svg')", 10)
+            full = await b.js("document.querySelectorAll('#mapRoot .mv-compare svg g[data-g]').length")
+            await b.js("const c=document.querySelector('#mapRoot [data-changes-only]');c.click()")
+            await b.wait("document.querySelectorAll('#mapRoot .mv-compare svg g[data-g]').length<" + str(full), 5)
+            assert await b.js("document.querySelector('#mapRoot [data-changes-only]').checked")
+            await b.js("document.querySelector('#mapRoot [data-review]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-state]')?.dataset.state==='no_change'", 10)
+            _git(repo, "checkout", "-q", "-b", "feature")
+            _write(repo, "settings.py", "INSTALLED_APPS = ['orders', 'reports']\nDEBUG = False\n")
+            assert await b.js(remap) == "done"
+            await b.go("about:blank")
+            await b.go(saved)
+            await b.wait("document.querySelector('#mapRoot [data-rebase]')", 10)
+            assert await b.js("document.querySelector('#mapRoot [data-state]').dataset.state") == "branch_switched"
+            assert await b.js("document.querySelector('#mapRoot .callout').innerText.includes('feature')")
+            await b.js("document.querySelector('#mapRoot [data-rebase]').click()")
+            await b.wait("document.querySelector('#mapRoot [data-state]')?.dataset.state==='no_change' && "
+                         "!document.querySelector('#mapRoot [data-rebase]')", 10)
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()

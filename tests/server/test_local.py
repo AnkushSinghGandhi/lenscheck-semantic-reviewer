@@ -554,3 +554,60 @@ def test_saved_apis_stay_readable_when_history_cannot_load(tmp_path, repo, stop,
     assert code == 200 and "recovery" not in data
     assert [i["id"] for i in data["items"]] == ["a" * 24] and data["items"][0]["endpoint"] == ep
     assert legacy.read_bytes() == original
+
+
+def test_saved_api_follows_a_rename_offers_a_relink_and_asks_on_a_branch_switch(tmp_path, repo, stop):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    spec = {"kind": "map", "repo": repo, "branch": None}
+
+    def scan():
+        job, _ = runner.submit(spec)
+        assert _settle(runner, job)["state"] == "done"
+        return runner.store.get(*jobs_mod.target(spec))
+
+    def request(action, **fields):
+        code, data = _post(server, "/api/bookmarks", dict(repo=repo, action=action, **fields))
+        assert code == 200, data
+        return data
+
+    def edit(route, handler):
+        _write(repo, "orders/views.py", "from .models import Order\ndef %s(request):\n"
+               "    Order.objects.create(email=request.POST['email'])\ndef purge(request):\n"
+               "    Order.objects.all().delete()\n" % handler)
+        _write(repo, "urls.py", "from django.urls import path\nfrom orders import views\n"
+               "urlpatterns = [path(%r, views.%s), path('orders/purge/', views.purge)]\n" % (route, handler))
+
+    rec = scan()
+    ep = next(e for a in rec["data"]["apps"] for e in a["endpoints"] if e["route"] == "orders/")
+    item = request("save", route="orders/", handler=ep["handler"], methods=ep["methods"], sha=rec["sha"],
+                   computed_at=rec["computed_at"])["items"][0]
+    request("watch", id=item["id"], on=True)
+    edit("orders/", "create_order")
+    item = request("list")["items"][0]
+    assert item["state"] == "map_needed" and item["stale"]
+    scan()
+    item = request("list")["items"][0]
+    assert item["handler"] == "create_order" and len(item["versions"]) == 2 and item["state"] == "changed"
+    request("review", id=item["id"], obs=item["latest_id"])
+    edit("orders/new/", "create_order")
+    scan()
+    item = request("list")["items"][0]
+    assert item["state"] == "not_observed"
+    assert item["suggestions"] == [{"route": "orders/new/", "handler": "create_order", "methods": ep["methods"]}]
+    assert _post(server, "/api/bookmarks", dict(repo=repo, action="relink", id=item["id"], route="nowhere/",
+                                                handler="create_order", methods=ep["methods"]))[0] == 400
+    item = request("relink", id=item["id"], route="orders/new/", handler="create_order",
+                   methods=ep["methods"])["items"][0]
+    assert item["route"] == "orders/new/" and len(item["versions"]) == 3 and item["state"] == "changed"
+    request("review", id=item["id"], obs=item["latest_id"])
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, "NOTE.md", "on feature")
+    scan()
+    item = request("list")["items"][0]
+    assert item["state"] == "branch_switched" and item["branch_switched"] and len(item["versions"]) == 4
+    watched = json.loads(_get(server, "/api/workspace")[1])["watched"]
+    assert watched["count"] == 0 and [r["state"] for r in watched["recheck"]] == ["branch_switched"]
+    request("baseline", id=item["id"], obs=item["latest_id"])
+    item = request("review", id=item["id"], obs=item["latest_id"])["items"][0]
+    assert item["state"] == "no_change" and not item["branch_switched"]
