@@ -30,7 +30,7 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 # outbound-call roots we recognise; value = how to label the destination
 EXTERNAL_ROOTS = {"requests", "httpx", "urllib", "urllib2", "aiohttp",
-                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib", "twilio"}
+                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib", "twilio", "slack_sdk"}
 EXTERNAL_VERBS = {"get", "post", "put", "patch", "delete", "request", "send", "post_async"}
 # urllib's string helpers build or parse a URL locally; only urlopen/Request/… go over the network
 _URL_STRING_HELPERS = {"urlencode", "parse_qs", "parse_qsl", "quote", "quote_plus", "unquote", "unquote_plus",
@@ -1467,7 +1467,9 @@ class FactCollector(ast.NodeVisitor):
                     if owner and owner[0] == "twilio":
                         c = owner
                 if not c and isinstance(f.value, ast.Call):
-                    c = self._kafka_client(f.value) or self._repo_client(f.value)
+                    c = _client_of(f.value, self.index,
+                                   os.path.join(self.index.root, self.file) if self.index else None)
+                    c = c or self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
                     sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
@@ -2625,7 +2627,7 @@ _MAIL_CTORS = {"EmailMessage": {"send"}, "EmailMultiAlternatives": {"send"}, "Ma
 
 # what builds an outside client (not what a call returns: `r = requests.post(..)` is a RESPONSE, `r.json()` no egress)
 _CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "ClientSession", "SMTP", "SMTP_SSL",
-                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient"}
+                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient", "WebClient", "AsyncWebClient"}
 
 
 # Kafka producers: library -> (class, the methods that publish; the topic is their first argument)
@@ -2633,7 +2635,7 @@ _KAFKA_PRODUCERS = {"kafka": ("KafkaProducer", {"send"}), "confluent_kafka": ("P
 
 
 _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
-                 "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
+                 "cookies", "auth", "verify", "set_cookie", "get_credentials"}      # configuring or closing a client sends nothing
 
 
 _HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
@@ -2718,6 +2720,8 @@ def _client_of(call, index=None, file=None):
         for module, original, level in index.from_imports.get(file, {}).get(name, ()):
             if not level and module in ('twilio.rest',) and original in ('Client',):
                 return "twilio", None
+            if not level and module in ('slack_sdk', 'slack_sdk.web', 'slack_sdk.web.client', 'slack_sdk.web.async_client') and original in ('WebClient', 'AsyncWebClient'):
+                return "slack_sdk", None
     if name in _MAIL_CTORS and (index is None or index.find_class(name)[0] is None):
         return "mail", _MAIL_CTORS[name]
     return None

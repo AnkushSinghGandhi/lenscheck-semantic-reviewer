@@ -73,6 +73,7 @@ def test_without_a_roles_section_only_a_break_glass_admin_edits():
 
 def test_viewers_dont_get_the_violating_routes(tmp_path, stop):
     data = copy.deepcopy(DATA)
+    data["generated_at"] = "today"
     data["repos"][0]["invariants"] = {"rules": 1, "confirmed": 1, "findings": [
         {"stmt": "s", "kind": "STILL-VIOLATING", "detail": "", "count": 1,
          "routes": [{"route": "orders/", "why": "open", "loc": "views.py:3"}]}]}
@@ -82,6 +83,8 @@ def test_viewers_dont_get_the_violating_routes(tmp_path, stop):
     stop(httpd)
     viewer = json.loads(_get(httpd, "/api/dashboard", _as("acme"))[1])
     assert viewer["repos"][0]["invariants"]["findings"][0]["routes"] == []
+    page = "/api/dashboard?repo=shop&finding=0&generated_at=today&offset=0"
+    assert _get(httpd, page, _as("acme"))[0] == 403
     assert viewer["repos"][0]["invariants"]["findings"][0]["count"] == 1          # the count stays
     eng = json.loads(_get(httpd, "/api/dashboard", _as("acme:backend"))[1])
     assert eng["repos"][0]["invariants"]["findings"][0]["routes"][0]["route"] == "orders/"
