@@ -342,16 +342,20 @@ def _by_config(ep):
 
 MONEY_WORDS = ("payment", "order", "recharge", "invoice", "coupon")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_WORD_SPLIT = re.compile(r"[^a-z0-9]+")
+_WORD_SPLIT = re.compile(r"[^A-Za-z0-9]+")
+_NON_MONEY_WORDS = frozenset({"border", "borders", "recorder", "disorder"})
 
 
 def _money(ep, text, words=MONEY_WORDS):
     """(on a money path?, the why's note): `text` is the route (a job's: route + handler). The note is '' for a
     built-in word and ' (wallet: a money word from your config)' when only the repo config's `money_words` match."""
-    # shortcut: lowercase compounds need to start with a money word; camelCase exposes inner word boundaries.
-    tokens = _WORD_SPLIT.split(_CAMEL_BOUNDARY.sub(" ", text).lower())
-    if any(token.startswith(words) for token in tokens):
-        return True, ""
+    # shortcut: exclude only explicit non-money tokens; ambiguous words (e.g. reorder) stay money.
+    for token in _WORD_SPLIT.split(text):
+        # CamelCase exposes exact exclusions, but keep other parts adjacent so substring matches survive.
+        parts = (part.lower() for part in _CAMEL_BOUNDARY.split(token))
+        candidate = "".join(" " if part in _NON_MONEY_WORDS else part for part in parts)
+        if any(k in candidate for k in words):
+            return True, ""
     w = getattr(ep, "money_word", "")
     return bool(w), f" ({w}: a money word from your config)" if w else ""
 
