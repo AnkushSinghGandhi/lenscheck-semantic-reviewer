@@ -23,7 +23,7 @@ for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-
 done
 # its own profile makes it a process apart from your browser: the --class sticks and it ends when the window closes
 window() {
-    "$browser" --app="$url" --class=Lenscheck --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/lenscheck/window" \
+    "$browser" --start-maximized --app="$url" --class=Lenscheck --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/lenscheck/window" \
         --no-first-run --no-default-browser-check >/dev/null 2>&1
 }
 

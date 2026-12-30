@@ -504,7 +504,9 @@
     host.append(S.pick, S.othersBox, S.status, S.body);
     drawPicker();
     const mine = S;
-    LCJobs.request("api/demos").then(d => {
+    // Only the local server serves example reviews. The hosted dashboard has no demos route.
+    const examples = L.mode === "hosted" ? Promise.resolve({ demos: [] }) : LCJobs.request("api/demos");
+    examples.then(d => {
       if (S !== mine) return;
       S.demos = d.demos || [];
       if (S.demos.length) drawPicker();
