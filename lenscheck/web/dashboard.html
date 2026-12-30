@@ -1663,14 +1663,52 @@ function renderInvDetail(){
     formHolder=form;
   }
 
-  let hasViolRows=false,acceptButtons=0;
-  fs.filter(f=>VIOL_KINDS.includes(f.kind)).forEach(f=>{
+  function showRoutes(f,makeRow){
     const routes=f.routes||[];
     if((f.count||0)>0&&!routes.length){
       box.append(el("p",{class:"note"},"Endpoint detail is for engineers and security."));
       return;
     }
-    routes.forEach(rt=>{
+    routes.forEach(rt=>box.append(makeRow(rt)));
+    if(routes.length>=(f.count||0))return;
+    const snapshot=RAW.generated_at;
+    const status=el("span",{class:"note",role:"status"});
+    const more=el("button",{class:"btn",type:"button"},"Load more");
+    const pager=el("div",{class:"prow"},status,more);
+    const update=()=>{status.textContent=routes.length+" of "+f.count+" routes"};
+    update();
+    box.append(pager);
+    more.addEventListener("click",async()=>{
+      more.disabled=true;
+      const q=new URLSearchParams({repo:repoName,finding:repo.invariants.findings.indexOf(f),
+        offset:routes.length,generated_at:snapshot});
+      if(TOKEN)q.set("token",TOKEN);
+      try{
+        const res=await fetch("api/dashboard?"+q);
+        if(res.status===409){
+          pager.textContent="Dashboard changed. Reload to see the latest routes.";
+          return;
+        }
+        if(!res.ok)throw new Error();
+        const page=await res.json();
+        if(!pager.isConnected)return;
+        if(!page.routes.length){
+          pager.textContent="Refresh the dashboard to include the remaining routes.";
+          return;
+        }
+        routes.push(...page.routes);
+        page.routes.forEach(rt=>pager.before(makeRow(rt)));
+        if(routes.length>=f.count)pager.remove();
+        else update();
+      }catch(e){
+        status.textContent="Could not load routes. Try again.";
+      }finally{more.disabled=false}
+    });
+  }
+
+  let hasViolRows=false,acceptButtons=0;
+  fs.filter(f=>VIOL_KINDS.includes(f.kind)).forEach(f=>{
+    showRoutes(f,rt=>{
       hasViolRows=true;
       const row=el("div",{class:"prow"});
       row.append(el("code",null,rt.route||""),el("span",null,rt.why||""),
@@ -1679,17 +1717,12 @@ function renderInvDetail(){
         acceptButtons++;
         row.append(el("button",{class:"btn",type:"button",onclick:()=>openAcceptForm(row,f,rt)},"Accept"));
       }
-      box.append(row);
+      return row;
     });
   });
 
   fs.filter(f=>f.kind==="ACCEPTED").forEach(f=>{
-    const routes=f.routes||[];
-    if((f.count||0)>0&&!routes.length){
-      box.append(el("p",{class:"note"},"Endpoint detail is for engineers and security."));
-      return;
-    }
-    routes.forEach(rt=>{
+    showRoutes(f,rt=>{
       const row=el("div",{class:"prow"});
       row.append(el("code",null,rt.route||""),el("span",{class:"rmeta"},rt.why||""));
       if(canAcceptHere(repo,f)){
@@ -1701,7 +1734,7 @@ function renderInvDetail(){
         });
         row.append(btn);
       }
-      box.append(row);
+      return row;
     });
   });
 
