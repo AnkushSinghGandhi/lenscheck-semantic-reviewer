@@ -100,6 +100,15 @@ echo '[{"id": "my-pr", "title": "My PR", "file": "my-pr.json"}]' > demos/manifes
 lenscheck serve --demo-dir demos
 ```
 
+### Using the installed app
+
+Open **Lenscheck** from the applications menu. The toolbar and sidebar stay in place while you
+scroll a report. External HTTPS links open in your default browser.
+
+Press **?** outside a text field or choose **Keyboard shortcuts** in the command palette.
+**Ctrl+K** opens the palette, **Ctrl+1** through **Ctrl+9** select the first nine visible views
+and **Ctrl+R** reloads the data. A regular browser tab keeps its usual shortcuts.
+
 ---
 
 ## For the team: `lenscheck dashboard serve`

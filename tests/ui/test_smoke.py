@@ -373,7 +373,43 @@ def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, 
     asyncio.run(run())
 
 
-def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local_site, chrome):
+def test_app_scroll_and_pointer_tooltips(site, chrome):
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Emulation.setDeviceMetricsOverride", width=1280, height=510, mobile=False, deviceScaleFactor=1)
+            await b.go(site["url"] + "/dashboard?app")
+            await b.wait("document.querySelector('#c-bar g rect')", 15)
+            frame = """['nav.top','#sections'].map(s=>document.querySelector(s).getBoundingClientRect().top)"""
+            initial = await b.js(frame)
+            for view, selector in [("overview", "#c-bar g rect"), ("shared", ".mx td[tabindex]")]:
+                if view == "shared":
+                    await b.js("document.querySelector('[data-s=shared]').click()")
+                    await b.wait("!document.querySelector('#s-shared').hidden && !document.querySelector('main').scrollTop", 10)
+                    # Keep the real matrix and its event handlers, even with a very small fixture.
+                    await b.js("document.querySelector('#s-shared').style.paddingTop='500px'")
+                await b.wait(f"document.querySelector('{selector}')", 10)
+                await b.js(f"document.querySelector('{selector}').scrollIntoView({{block:'center'}})")
+                await b.wait("document.querySelector('main').scrollTop>0", 5)
+                await b.js("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))")
+                assert await b.js(frame) == initial and await b.js("scrollY") == 0
+                x, y = await b.js(f"""(()=>{{const r=document.querySelector('{selector}').getBoundingClientRect();
+                     return [Math.floor(r.left+r.width/2),Math.floor(r.top+r.height/2)]}})()""")
+                assert await b.js(f"document.elementFromPoint({x},{y})?.matches('{selector}')"), (view, x, y)
+                await b.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+                await b.wait("document.getElementById('tip').style.opacity==='1'", 5)
+                assert await b.js(f"""(()=>{{const r=document.querySelector('#tip').getBoundingClientRect();
+                    return Math.min(Math.abs(r.left-{x}),Math.abs(r.right-{x}))<18 &&
+                           Math.min(Math.abs(r.top-{y}),Math.abs(r.bottom-{y}))<18}})()""")
+            assert b.errors == [], b.errors
+
+    asyncio.run(run())
+
+
+def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local_site, chrome, monkeypatch):
+    opened = []
+    monkeypatch.setattr(serve.webbrowser, "open", lambda url, new: opened.append(url) or True)
     shown = "getComputedStyle(document.querySelector('%s')).display!=='none'"
     key = "document.dispatchEvent(new KeyboardEvent('keydown',{key:'%s',ctrlKey:true,bubbles:true}))"
 
@@ -389,6 +425,16 @@ def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local
             assert not await b.js("!!document.querySelector('meta[name=theme-color]')")   # the browser's own colours
             await b.js(key % "k")
             assert not await b.js("document.getElementById('palette').open")
+            question = "new KeyboardEvent('keydown',{key:'?',shiftKey:true,bubbles:true})"
+            await b.js(f"document.dispatchEvent({question})")
+            assert not await b.js("document.getElementById('shortcuts').open")
+            assert not await b.js(shown % "#commands")
+            assert await b.js("getComputedStyle(document.querySelector('main')).overflowY==='visible'")
+            # Observe the default action after the dashboard's handlers, then cancel the real navigation.
+            assert await b.js("""new Promise(done=>{
+                window.addEventListener('click',e=>{done(!e.defaultPrevented);e.preventDefault()},{once:true});
+                document.querySelector('.credit a').click();
+            })""")
 
             # the app window: About instead of the footer, a title per view, the palette and Ctrl+1…9
             await b.go(local_site["url"] + "/dashboard?app")
@@ -398,6 +444,29 @@ def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local
             # the title bar takes the top bar's colour, in either theme
             frame = "document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.querySelector('nav.top')).backgroundColor"
             assert await b.js(frame)
+            await b.js("document.querySelector('#aboutBtn').click(); document.querySelector('#about a').click()")
+            for _ in range(40):
+                if opened:
+                    break
+                await asyncio.sleep(0.05)
+            assert opened == ["https://lenscheck.dev/"]
+            assert not await b.js("document.querySelector('#linkError').open")
+            await b.js("document.querySelector('#about').close()")
+            await b.wait("document.querySelector('#impactRoot input')", 5)
+            await b.js(f"document.querySelector('#impactRoot input').dispatchEvent({question})")
+            assert not await b.js("document.querySelector('#shortcuts').open")
+            await b.js(f"document.dispatchEvent({question})")
+            assert await b.js("document.querySelector('#shortcuts').open")
+            keys = await b.js("document.querySelector('#keyList').innerText")
+            assert all(k in keys for k in ["Ctrl+K", "Ctrl+R", "Ctrl+1", "Impact report", "?", "Audit"])
+            assert await b.js("""[...document.querySelectorAll('.nav-item[data-s]:not([hidden])')].slice(0,9)
+                .every((button,i)=>[...document.querySelectorAll('#keyList div')].some(row=>
+                    row.querySelector('dt').textContent===button.querySelector('.lbl').textContent &&
+                    row.querySelector('kbd').textContent==='Ctrl+'+(i+1)))""")
+            await b.js("document.querySelector('#shortcuts').close();document.querySelector('#commands').click()")
+            await b.js("[...document.querySelectorAll('#palList li')].find(x=>x.innerText.includes('Keyboard shortcuts')).click()")
+            assert await b.js("document.querySelector('#shortcuts').open && !document.querySelector('#palette').open")
+            await b.js("document.querySelector('#shortcuts').close()")
             await b.js("document.getElementById('themeBtn').click()")
             assert await b.js(frame)
             await b.js(key % "k")
