@@ -46,7 +46,7 @@ The page and its tools are the same everywhere; what differs is where the repos 
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file the server was started with | opens a pull request on the repo's `.lenscheck/invariants.json` |
 | Settings → **Repo config** | shows the repo's `.lenscheck/config.json`; you edit the file and commit it | shows it, and a lead or admin proposes a change as a pull request |
 | **Tracked** findings | your list, in `~/.cache/lenscheck/tracked.json`; **Recheck** reads the working tree | the team's list, in `<out>/tracked.json`; **Recheck** fetches the newest commits |
-| **Explain with Claude** on a trace | yes | no |
+| **Ask AI** on a trace | yes (optional agent) | no |
 
 Both listen on `127.0.0.1` unless you pass `--host`; a server reachable from the network needs
 `LENSCHECK_TOKEN` or an SSO proxy (`LENSCHECK_TRUST_PROXY=1`), or it refuses to start. A `lenscheck serve
@@ -265,7 +265,7 @@ URL. These sections are shown to engineer, security, lead and admin:
 - **Flow**: **Trace →** in the Flow catalog (or on any finding) traces that entrypoint in place: the overview, story
   lanes, table timeline and every step with its source, the same page `flow --html` exports. The hosted server
   takes the repo as `owner/name` only and traces a clean export of the commit, never a path on the server.
-  Several matching entrypoints come back as choices. **Explain with Claude** is offered by `lenscheck serve` on
+  Several matching entrypoints come back as choices. **Ask AI** is offered by `lenscheck serve` on
   your own machine only.
 
 Every row of the Impact report and the Audit has **Look closer** buttons: **Map →** (the repo map, searched for

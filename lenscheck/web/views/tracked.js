@@ -17,7 +17,7 @@
   const repoName = r => L.mode === "local" ? r.replace(/\/+$/, "").split("/").pop() : r;   // a local path is long
 
   /* ---- loading ---- */
-  function show(d) { if (!S) return; S.items = d.items || []; S.err = ""; draw(); poll(); }
+  function show(d) { if (!S) return; S.items = (d.items || []).filter(it => !L.desktop || L.desktop.inScope(it)); S.err = ""; draw(); poll(); }
   function fail(e) { if (S) { S.err = e.message; draw(); } }
   function load() { LCJobs.request("api/tracked").then(show).catch(fail); }
   function poll() {             // a recheck is an audit job: ask again until every verdict is in
@@ -104,7 +104,7 @@
         el("td", null, actions(it))));
     });
     if (!list.length) tb.append(el("tr", null, el("td", { colspan: "6", class: "note" },
-      S.items.length ? "Nothing here: try another filter." : "Nothing tracked yet. In the Audit, press Track on a finding.")));
+      S.items.length ? "Nothing here: try another filter." : "Nothing tracked yet. Press Track on a finding.")));
     t.append(tb);
     box.append(el("div", { class: "card" }, el("div", { class: "ch" }, el("div", null, el("h2", null, "Tracked findings"),
       el("p", { class: "sub" }, "Verified means a recheck found it gone or below high on the newest code. 🔴 → 🟠 is better, not fixed."))),

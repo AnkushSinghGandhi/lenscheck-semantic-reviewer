@@ -39,6 +39,7 @@ PR_REF = "refs/lenscheck/pr/{}"
 TREND_KEEP = 90         # per-commit points kept in an audit's history, for its trend line
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
+_SAVE_LOCK = threading.Lock()  # also serialize threads on platforms without fcntl
 
 
 def _now():
@@ -95,6 +96,8 @@ def target(spec):
         parts = [str(spec.get(k) or "") for k in ("base", "head", "merge", "commit")]
         if spec.get("pr"):
             parts.append(f"pr{spec['pr']}")
+        if spec.get("worktree"):
+            parts.append("worktree")
         return kind, spec["repo"], _hash(*parts, *sorted(spec.get("others") or []))
     if kind == "sync":
         return kind, spec["repo"], "clone"
@@ -160,7 +163,11 @@ def local_repo(rid):
     if gitutil.is_url(rid):
         return gitutil.cached_clone(rid)
     path = os.path.realpath(os.path.expanduser(rid))
-    return path if os.path.isdir(os.path.join(path, ".git")) else None
+    marker = os.path.join(path, ".git")
+    if os.path.isdir(marker):
+        return path
+    # Linked worktrees and submodules have a .git file pointing to the real Git directory.
+    return path if os.path.isfile(marker) and gitutil.git_toplevel(path) == path else None
 
 
 def canon(rid):
@@ -178,7 +185,7 @@ def worktree_sha(path):
     for rel in _git(path, "ls-files", "--others", "--exclude-standard").splitlines():
         try:
             st = os.stat(os.path.join(path, rel))
-            untracked.append(f"{rel}:{st.st_size}:{int(st.st_mtime)}")
+            untracked.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
         except OSError:
             pass
     return "wt-" + _hash(head, hashlib.sha1(d).hexdigest(), *untracked)
@@ -262,7 +269,10 @@ def local_sha(ctx, spec):
         shas = _review_shas(path, spec, local)
         if shas is None:
             return None
-        return _plus_others(ctx, spec, "..".join(s[:12] for s in shas.values()))
+        sha = "..".join(s[:12] for s in shas.values())
+        if spec.get("worktree"):
+            sha += ".." + worktree_sha(path)
+        return _plus_others(ctx, spec, sha)
     branch = spec.get("branch") or default_branch(path, local)
     sha = rev(path, branch, local)
     if not sha:
@@ -384,15 +394,26 @@ def run_job(ctx, spec):
         return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
-    if kind in ("audit", "map"):
+    remote_policy = kind == "audit" and ctx.get("desktop") and (ctx.get("policy") or "").startswith("github:")
+    if remote_policy:
+        try:
+            pol, _ = policy_mod.load(ctx["policy"])
+            work["mode"] = policy_mod.resolve(pol, spec["repo"], None)["mode"]
+            exceptions = list(policy_mod.accepted_for(pol, spec["repo"]).values())
+        except Exception:
+            exceptions = None
+    elif kind in ("audit", "map"):
         work["mode"] = _mode(ctx, spec["repo"])
     if kind == "flow":
         work.update(sha=local_sha(ctx, dict(spec, others=None)) if spec.get("others") else sha,   # its own commit
                     others=[_at(_clone(ctx, s), local_sha(ctx, {"kind": "audit", "repo": s, "branch": b}))
                             for s, b in map(_repo_branch, spec.get("others") or [])],
-                    explain=bool(spec.get("explain")) and bool(ctx.get("local")),   # Claude never runs on a shared server
+                    explain=bool(spec.get("explain")) and bool(ctx.get("local")) and not ctx.get("desktop"),
                     refresh=bool(spec.get("refresh")))
-    return sha, _analyze(ctx, work)
+    data = _analyze(ctx, work)
+    if remote_policy:
+        data.update(policy_source=ctx["policy"], exceptions=exceptions or [], policy_error=exceptions is None)
+    return sha, data
 
 
 def _at(path, sha):
@@ -404,6 +425,8 @@ def _run_review(ctx, spec, path):
     """The Impact report: the review plus team rules (the repo's own file at head), accepted findings and the
     reach into the other repos, all from one job so every section is about the same commits."""
     local = bool(ctx.get("local"))
+    if spec.get("worktree") and (not local or gitutil.is_url(spec["repo"])):
+        raise RuntimeError("The working tree needs a local checkout.")
     for item in spec.get("others") or []:
         _prepare(ctx, _repo_branch(item)[0])
     work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"]),
@@ -416,6 +439,8 @@ def _run_review(ctx, spec, path):
         work["pr"] = {"number": spec["pr"], "base_from": base_from}
     else:
         work["refs"] = _review_shas(path, spec, local)
+        if spec.get("worktree"):
+            work["worktree"] = worktree_sha(path)
     work["others"] = []
     for item in spec.get("others") or []:
         slug, branch = _repo_branch(item)
@@ -426,19 +451,24 @@ def _run_review(ctx, spec, path):
 def _save(store, spec, sha, data, began):
     kind, repo, name = target(spec)
     rec = {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(), "took_s": round(time.time() - began, 1),
-           "data": data}
-    if kind == "audit":                         # one point per commit, so a branch's risk has a trend line
+           "began": began, "data": data, "engine": diff._lenscheck_version()}
+    # The worker and server share the result directory. Hold the existing file lock convention across
+    # the comparison, history update and atomic write; the lock lives beside the prunable results tree.
+    with _SAVE_LOCK, dash.repo_lock(store.root):
         prev = store.get(kind, repo, name) or {}
-        counts = {}
-        for r in (data or {}).get("rows") or []:
-            counts[r["sev"]] = counts.get(r["sev"], 0) + 1
-        mode = severity_mode((data or {}).get("mode"))
-        # a strict count is not comparable with a balanced one: the trend restarts when the mode changes
-        hist = [p for p in prev.get("history") or [] if p.get("sha") != sha and severity_mode(p.get("mode")) == mode]
-        hist.append({"sha": sha, "at": rec["computed_at"], "crit": counts.get(CRIT, 0), "high": counts.get(HIGH, 0),
-                     "med": counts.get(MED, 0), "mode": mode})
-        rec["history"] = hist[-TREND_KEEP:]
-    store.put(kind, repo, name, rec)
+        if prev.get("began", 0) > began:       # an older run finishing late must not replace a newer one
+            return
+        if kind == "audit":                     # one point per commit, so a branch's risk has a trend line
+            counts = {}
+            for r in (data or {}).get("rows") or []:
+                counts[r["sev"]] = counts.get(r["sev"], 0) + 1
+            mode = severity_mode((data or {}).get("mode"))
+            # a strict count is not comparable with a balanced one: the trend restarts when the mode changes
+            hist = [p for p in prev.get("history") or [] if p.get("sha") != sha and severity_mode(p.get("mode")) == mode]
+            hist.append({"sha": sha, "at": rec["computed_at"], "crit": counts.get(CRIT, 0), "high": counts.get(HIGH, 0),
+                         "med": counts.get(MED, 0), "mode": mode})
+            rec["history"] = hist[-TREND_KEEP:]
+        store.put(kind, repo, name, rec)
 
 
 def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
@@ -756,7 +786,13 @@ def job_specs(kind, params, slug_ok, canon=None):
             if not re.fullmatch(r"[1-9][0-9]{0,8}", str(pr)):
                 raise ValueError("invalid pr")
             spec["pr"] = int(pr)
-        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
+        if params.get("worktree") in (True, "1", "true"):
+            if spec.get("head") or spec.get("merge") or spec.get("commit") or spec.get("pr"):
+                raise ValueError("A working-tree review compares one base with the files on disk.")
+            spec["base"] = spec["base"] or "HEAD"
+            spec["worktree"] = True
+        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])
+                or spec.get("worktree")):
             raise ValueError("review needs a PR number, base and head, a merge, or a commit")
         others = others_of(spec["repo"])
         if others:

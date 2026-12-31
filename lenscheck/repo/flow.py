@@ -113,12 +113,11 @@ def entry_endpoint(repo, cand, index=None):
         from lenscheck.engine import frameworks
         path = os.path.join(index.root, cand.get("loc", "").rsplit(":", 1)[0])
         try:
-            with open(path, encoding="utf-8") as f:
-                tree = parse_source(f.read())
+            src, tree = index.source(path), index.tree(path)
         except (OSError, SyntaxError, ValueError):
             tree = None
         if tree is not None:
-            prefixes, consts = frameworks._prefix_map(tree), index.consts_for(path)
+            prefixes, consts = frameworks._prefix_map(tree, src), index.consts_for(path)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == handler:
                     for methods, r, recv in frameworks._routes_of(node, prefixes, consts):

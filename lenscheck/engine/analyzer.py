@@ -30,7 +30,7 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 # outbound-call roots we recognise; value = how to label the destination
 EXTERNAL_ROOTS = {"requests", "httpx", "urllib", "urllib2", "aiohttp",
-                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib", "twilio"}
+                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib", "twilio", "slack_sdk"}
 EXTERNAL_VERBS = {"get", "post", "put", "patch", "delete", "request", "send", "post_async"}
 # urllib's string helpers build or parse a URL locally; only urlopen/Request/… go over the network
 _URL_STRING_HELPERS = {"urlencode", "parse_qs", "parse_qsl", "quote", "quote_plus", "unquote", "unquote_plus",
@@ -228,7 +228,21 @@ class RepoIndex:
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
+        self._sources: dict[str, str] = {}          # path -> text, and path -> module tree: every pass reads and
+        self._trees: dict[str, ast.Module] = {}     # parses a file once per run
         self._build()
+
+    def source(self, path):
+        if path not in self._sources:
+            with open(path, encoding="utf-8") as f:
+                self._sources[path] = f.read()
+        return self._sources[path]
+
+    def tree(self, path):
+        """The file's module tree, shared by every pass of this run: read it, never change it."""
+        if path not in self._trees:
+            self._trees[path] = parse_source(self.source(path))
+        return self._trees[path]
 
     def _iter_py(self):
         # sorted traversal (dirs + files) so the index is filesystem-order-independent: on a same-name
@@ -254,12 +268,13 @@ class RepoIndex:
                 self._mod_parts.setdefault(mod[-1], []).append(mod)
             by_stem.setdefault(parts[-1], []).append((parts, path))
             try:
-                src = open(path, encoding="utf-8").read()
+                src = self.source(path)
                 try:
                     tree = ast.parse(src)
                 except SyntaxError:
                     tree = parse_source(src)
                     self.recovered.add(path)
+                self._trees[path] = tree
             except (SyntaxError, UnicodeDecodeError, ValueError):
                 self.skipped.append(_rel(self, path))
                 continue
@@ -828,7 +843,7 @@ def parse_endpoints(index: RepoIndex) -> list:
     trees = {}
     for path in index.url_files:
         try:
-            trees[path] = parse_source(open(path, encoding="utf-8").read())
+            trees[path] = index.tree(path)
         except Exception:
             continue
     url_wraps = _url_level_wrappers(index, trees)
@@ -907,7 +922,7 @@ def full_routes(index: RepoIndex) -> dict:
     leaves, parents = {}, {}
     for path in index.url_files:
         try:
-            tree = parse_source(open(path, encoding="utf-8").read())
+            tree = index.tree(path)
         except Exception:
             continue
         str_consts = {}                                                 # mirrors parse_endpoints → keys match
@@ -1450,6 +1465,7 @@ class FactCollector(ast.NodeVisitor):
         # (so `Order.objects.create` — root `Order`, not a lib — never matches). `request`-family verbs
         # still lead the label when present, for readability.
         n_ext = len(self.external)
+        kafka_sink = None
         if isinstance(f, ast.Attribute):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
@@ -1466,7 +1482,9 @@ class FactCollector(ast.NodeVisitor):
                     if owner and owner[0] == "twilio":
                         c = owner
                 if not c and isinstance(f.value, ast.Call):
-                    c = self._repo_client(f.value)
+                    c = _client_of(f.value, self.index,
+                                   os.path.join(self.index.root, self.file) if self.index else None)
+                    c = c or self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
                     sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
@@ -1474,6 +1492,8 @@ class FactCollector(ast.NodeVisitor):
                     c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+                    if c[0] in _KAFKA_PRODUCERS:
+                        kafka_sink = f"{c[0]}.{f.attr}"
             es = self._es_call(node, f) if len(self.external) == n_ext else None
             if es is not None:
                 self.external.append((f"elasticsearch.{f.attr}", es, fl, ln))
@@ -1560,7 +1580,7 @@ class FactCollector(ast.NodeVisitor):
             self.func_calls.append(f.id)
             self._note_args(f.id, node)
         # taint sink: a tainted (sensitive) value passed into an egress call → a traced leak
-        sink = _sink_label(f)
+        sink = _sink_label(f) or kafka_sink
         if sink:
             for arg in list(node.args) + [kw.value for kw in node.keywords]:
                 for label in self._taint_labels(arg) | (self._secret_labels(arg) if sink == "response" else set()):
@@ -1581,6 +1601,26 @@ class FactCollector(ast.NodeVisitor):
         if node.attr == "query" and isinstance(node.value, ast.Name) and node.value.id[:1].isupper():
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
+
+    def _kafka_client(self, call):
+        """(library, sending methods) when `call` builds a Kafka producer: `KafkaProducer(..)`, `Producer(..)` or
+        `confluent_kafka.Producer(..)`. The import decides: kombu and repo code have a `Producer` too.
+        shortcut: a producer built at module level or in another method is not tracked, like the other clients."""
+        if not isinstance(call, ast.Call) or self.index is None:
+            return None
+        f = call.func
+        imps = self.index.from_imports.get(os.path.join(self.index.root, self.file), {})
+        if isinstance(f, ast.Name):
+            refs = [(m.split(".")[0], orig) for (m, orig, level) in imps.get(f.id, ()) if not level]
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in imps:
+            refs = [(f.value.id, f.attr)]
+        else:
+            return None
+        for lib, name in refs:
+            ctor, sends = _KAFKA_PRODUCERS.get(lib, (None, None))
+            if name == ctor:
+                return lib, sends
+        return None
 
     def _repo_client(self, call):
         """(library, verbs) when `call` builds an HTTP client through repo code: a repo subclass of one
@@ -1614,7 +1654,7 @@ class FactCollector(ast.NodeVisitor):
         v = value.value if isinstance(value, ast.Await) else value
         c = _client_of(v, self.index,
                        os.path.join(self.index.root, self.file) if self.index is not None else None) \
-            or self._repo_client(v)
+            or self._kafka_client(v) or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
             self.ext_clients[key] = c
@@ -2120,7 +2160,7 @@ def _annotated_aliases(index):
         m = {}
         for path in index._iter_py():
             try:
-                src = open(path, encoding="utf-8").read()
+                src = index.source(path)
             except Exception:
                 continue
             if "Annotated" not in src:
@@ -2602,11 +2642,15 @@ _MAIL_CTORS = {"EmailMessage": {"send"}, "EmailMultiAlternatives": {"send"}, "Ma
 
 # what builds an outside client (not what a call returns: `r = requests.post(..)` is a RESPONSE, `r.json()` no egress)
 _CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "ClientSession", "SMTP", "SMTP_SSL",
-                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient"}
+                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient", "WebClient", "AsyncWebClient"}
+
+
+# Kafka producers: library -> (class, the methods that publish; the topic is their first argument)
+_KAFKA_PRODUCERS = {"kafka": ("KafkaProducer", {"send"}), "confluent_kafka": ("Producer", {"produce"})}
 
 
 _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
-                 "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
+                 "cookies", "auth", "verify", "set_cookie", "get_credentials"}      # configuring or closing a client sends nothing
 
 
 _HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
@@ -2691,6 +2735,8 @@ def _client_of(call, index=None, file=None):
         for module, original, level in index.from_imports.get(file, {}).get(name, ()):
             if not level and module in ('twilio.rest',) and original in ('Client',):
                 return "twilio", None
+            if not level and module in ('slack_sdk', 'slack_sdk.web', 'slack_sdk.web.client', 'slack_sdk.web.async_client') and original in ('WebClient', 'AsyncWebClient'):
+                return "slack_sdk", None
     if name in _MAIL_CTORS and (index is None or index.find_class(name)[0] is None):
         return "mail", _MAIL_CTORS[name]
     return None
@@ -3018,8 +3064,7 @@ def _raw_dest(node: ast.Call, str_vars: dict = None) -> str:
         folded = _fold_str(a, str_vars or {})     # variable / 'x'+settings.Y / f-string
         if folded:
             return folded
-    url_kw = _kw(node, "url")
-    return url_kw or "?"
+    return _kw(node, "url") or _kw(node, "topic") or "?"
 
 
 def _dotted(node) -> str:
@@ -3393,10 +3438,10 @@ def router_registrations(index):
     out = []
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if ".register(" not in src:
                 continue
-            tree = parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
         routers = set()
@@ -3789,7 +3834,7 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     ep.writes_cols = [{"model": m, "cols": (sorted(c) if c is not None else None), "loc": f"{f}:{ln}"}
                       for (m, f, ln), c in sorted(agg.write_cols.items())]
     # resolve each touched model to its real SQL table (declared db_table/__tablename__, else convention)
-    for model in {m for m, _k, _f, _l in agg.db if m and m != "<instance>"}:
+    for model in sorted({m for m, _k, _f, _l in agg.db if m and m != "<instance>"}):   # a set's order varies per process
         tbl, explicit = index.table_for(model)
         if not tbl and _is_external_model(index, model):
             tbl, explicit = EXTERNAL_MODELS[model], True

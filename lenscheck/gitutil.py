@@ -1,6 +1,7 @@
 """Tiny git helpers shared by the differ and the invariant tools (avoids import cycles)."""
 import hashlib
 import os
+import shutil
 import subprocess
 import tempfile
 
@@ -113,3 +114,27 @@ def export(repo, ref, dest):
             p.stdout.close()
     if p.wait() != 0:
         raise RuntimeError(f"git archive failed for {ref}")
+
+
+CAPTURE_MAX = 1024 * 1024          # an untracked file bigger than this is not copied (it is reported as skipped)
+
+
+def capture(repo, dest):
+    """Copy what `git status` would show of the working tree into `dest`: tracked files as they are on disk,
+    plus untracked files that are not ignored. Reads only; returns the untracked paths (repo-relative)."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")     # not even git's own index refresh may write
+    def ls(*flags):
+        r = subprocess.run(["git", "-C", repo, "ls-files", "-z", *flags], capture_output=True, env=env,
+                           timeout=GIT_TIMEOUT, check=True)
+        return [p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+    untracked = ls("--others", "--exclude-standard")
+    untracked_set = set(untracked)
+    for rel in ls("--cached") + untracked:
+        src, dst = os.path.join(repo, rel), os.path.join(dest, rel)
+        if os.path.islink(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(os.readlink(src), dst)
+        elif os.path.isfile(src) and not (rel in untracked_set and os.path.getsize(src) > CAPTURE_MAX):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+    return untracked

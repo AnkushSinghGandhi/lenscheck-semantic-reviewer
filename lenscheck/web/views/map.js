@@ -15,6 +15,8 @@
   const KIND_WORD = { http: "HTTP", task: "tasks", command: "commands", signal: "signals" };
   const KIND_LBL = { http: "HTTP", task: "Tasks", command: "Commands", signal: "Signals" };
   const RISKY = ["open", "write", "pii"];
+  const STATE = { changed: "Changed since review", no_change: "No change since review", needs_recheck: "Needs recheck",
+    not_observed: "No longer observed", map_needed: "Map update needed", branch_switched: "Branch changed" };
   let S = null;
 
   const kindOf = e => e.kind || "http";
@@ -56,14 +58,14 @@
     };
     repo.addEventListener("change", go);
     branch.addEventListener("change", go);
-    box.append(repo, branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
+    box.append(L.repoField(repo), branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
     if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
       el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
   }
   function loadRefs() {
-    const mine = S;
-    if (!S.p.repo) return;
-    L.refsOf(S.p.repo).then(d => { if (S === mine) { S.refs = Object.assign({ repo: S.p.repo }, d); drawPicker(); } });
+    const mine = S, repo = S.p.repo;
+    if (!repo) return;
+    L.refsOf(repo).then(d => { if (S === mine && S.p.repo === repo) { S.refs = Object.assign({ repo }, d); drawPicker(); } });
   }
 
   /* ---- loading ---- */
@@ -73,6 +75,7 @@
     stop();
     S.data = null; S.shown = null; S.body.textContent = "";
     params();
+    if (L.desktop) loadBookmarks();
     if (!S.p.repo) { S.status.textContent = "Pick a repo (or press Map → on a repo row) to see its map."; return; }
     S.status.textContent = "Loading the saved map…";
     S.stop = LCJobs.show(path(), onView, e => { if (S) S.status.textContent = "Error: " + e.message; });
@@ -89,9 +92,9 @@
     if (!S) return;
     S.status.textContent = LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;
-    if (v.data && key !== S.shown) { S.shown = key; S.data = v.data; draw(); focus(); }
+    if (v.data && key !== S.shown) { S.shown = key; S.version = { sha: v.sha, computed_at: v.computed_at }; S.data = v.data; draw(); focus(); }
   }
-  function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, q: S.q }); }
+  function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, working: L.desktop && !S.p.branch ? "1" : null, q: S.q }); }
   function seed() {
     if (!S.data || !(S.data.seed || []).length) { S.status.textContent = "Map a repo first: this downloads its starter rules."; return; }
     const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(S.data.seed, null, 2)], { type: "application/json" })),
@@ -151,38 +154,312 @@
           el("span", { class: "mv-count" }, a.eps.length + (a.eps.length === 1 ? " endpoint" : " endpoints"),
             SEV.filter(s => a.counts[s]).map(s => el("span", { style: "display:inline-flex;align-items:center;gap:4px;margin-left:10px" },
               L.dot(KEY[s]), String(a.counts[s]))))),
-        a.eps.map(endpoint)));
+        a.eps.map(e => endpoint(e))));
     });
   }
 
-  function endpoint(e) {
+  function tabs() {
+    const { repo, branch } = S.p;
+    S.tabs.replaceChildren(el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null }), "aria-current": !S.saved && "page" }, "All endpoints"),
+      el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null, saved: "1" }), "aria-current": S.saved && "page" },
+        "Saved APIs" + (S.items?.length ? " (" + S.items.length + ")" : "")));
+  }
+
+  async function loadBookmarks(action = "list", extra = {}, button) {
+    const mine = S, repo = S.p.repo, seq = ++S.seq;
+    if (button) button.disabled = true;
+    if (action === "list") S.items = null;
+    tabs();
+    try {
+      const result = await LCJobs.request("api/bookmarks", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+        body: JSON.stringify({ action, repo, ...extra }) });
+      if (S !== mine || S.seq !== seq) return;
+      S.items = result.items;
+      S.recovery = result.recovery || "";
+      tabs();
+      if (S.saved) drawSaved();
+      else S.body.querySelectorAll("[data-pin]").forEach(b => b.update());
+    } catch (err) {
+      if (S === mine && S.seq === seq) S.status.textContent = err.message;
+    } finally { if (button) button.disabled = false; }
+  }
+
+  function pin(e) {
+    const b = el("button", { type: "button", class: "btn", "data-pin": "" });
+    b.update = () => {
+      const old = S.items?.find(i => i.branch === S.p.branch && i.endpoint.route === e.route &&
+        i.endpoint.handler === e.handler && JSON.stringify(i.endpoint.methods) === JSON.stringify(e.methods));
+      const current = old && old.sha === S.version.sha && old.computed_at === S.version.computed_at;
+      b.title = current ? "Open this snapshot without analyzing again" : old ? "Pin this map as a new version. Earlier versions stay." : "Keep a local copy of this graph";
+      b.textContent = current ? "View saved API" : old ? "Save version" : "Bookmark API";
+      b.onclick = () => {
+        if (current) location.hash = L.hashOf("map", { repo: S.p.repo, branch: S.p.branch, working: !S.p.branch ? "1" : null, saved: "1", id: old.id });
+        else loadBookmarks("save", { ...S.version, branch: S.p.branch, route: e.route,
+          handler: e.handler, methods: e.methods }, b);
+      };
+    };
+    b.update();
+    return b;
+  }
+
+  async function compare(item, before, after, box) {
+    const mine = S, repo = S.p.repo;
+    try {
+      const result = await LCJobs.request("api/bookmarks", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+        body: JSON.stringify({ action: "compare", repo, id: item.id, before, after }) });
+      if (S !== mine) return;
+      const kids = [el("p", { class: "note" }, "Before: " + L.localTime(result.before.computed_at) + " · " +
+        L.shortSha(result.before.sha) + " → After: " + L.localTime(result.after.computed_at) + " · " +
+        L.shortSha(result.after.sha))];
+      const flags = result.flags || {};
+      [
+        ["analyzer_changed", "Different analyzer versions: some changes may come from the analyzer, not the code."],
+        ["analyzer_unknown", "Analyzer version unknown for one side."],
+        ["branch_changed", "These versions were taken on different branches."],
+        ["incomplete", "One side came from an incomplete map: a missing fact is not proof it was removed."]
+      ].forEach(([key, text]) => { if (flags[key]) kids.push(el("div", { class: "callout" }, text)); });
+      if (result.same) kids.push(el("p", { class: "note" }, "No observed behavior change between these versions."));
+      const only = g => {
+        const edges = g.edges.filter(e => (e.state || "same") !== "same");
+        const keep = new Set(edges.flatMap(e => [e.from, e.to]));
+        const nodes = g.nodes.filter(n => (n.state || "same") !== "same" || keep.has(n.id));
+        return { nodes, edges };
+      };
+      const g = el("div", { class: "mv-graph" });
+      const checkbox = el("input", { type: "checkbox", "data-changes-only": "" });
+      checkbox.checked = !!S.changesOnly;
+      let zoomer = null, picked = null;
+      const mark = () => {
+        g.querySelectorAll("[data-id],[data-from]").forEach(n => {
+          const on = n.hasAttribute("data-id")
+            ? !!picked && picked.includes(n.getAttribute("data-id"))
+            : !!picked && picked.includes(n.getAttribute("data-from")) && picked.includes(n.getAttribute("data-to"));
+          n.classList.toggle("lc-hl", on);
+        });
+      };
+      const overlay = el("button", { type: "button", "aria-pressed": String(!S.side),
+        onclick: () => { S.side = false; paint(); } }, "Overlay");
+      const side = el("button", { type: "button", "data-side": "", "aria-pressed": String(!!S.side),
+        onclick: () => { S.side = true; paint(); } }, "Side by side");
+      const paint = () => {
+        const graph = checkbox.checked ? only(result.graph) : result.graph;
+        overlay.setAttribute("aria-pressed", String(!S.side));
+        side.setAttribute("aria-pressed", String(!!S.side));
+        g.textContent = "";
+        if (!graph.nodes.length) { g.append(el("p", { class: "note" }, "No changed nodes.")); zoomer = null; mark(); return; }
+        const svg = LCGraph.draw(graph);
+        g.classList.toggle("mv-side", !!S.side);
+        if (S.side) {
+          [["mv-before", "Before · ", result.before.computed_at], ["mv-after", "After · ", result.after.computed_at]]
+            .forEach(([cls, lbl, at]) => {
+              const pane = el("div", { class: cls }, el("p", { class: "note" }, lbl + L.localTime(at)));
+              pane.insertAdjacentHTML("beforeend", svg);
+              g.append(pane);
+            });
+        } else g.innerHTML = svg;
+        g.querySelectorAll("[data-loc]").forEach(n => {
+          n.removeAttribute("onclick");
+          n.style.cursor = "default";
+        });
+        zoomer = LCGraph.zoom([...g.querySelectorAll("svg")]);
+        mark();
+      };
+      checkbox.addEventListener("change", () => { S.changesOnly = checkbox.checked; paint(); });
+      paint();
+      const toggle = el("div", { class: "seg", role: "group", "aria-label": "Graph view" }, overlay, side);
+      const zoomButtons = el("div", { class: "ws-actions" },
+        el("button", { type: "button", class: "btn ghost", "data-zoom": "in", onclick: () => zoomer && zoomer.zoomIn() }, "Zoom in"),
+        el("button", { type: "button", class: "btn ghost", "data-zoom": "out", onclick: () => zoomer && zoomer.zoomOut() }, "Zoom out"),
+        el("button", { type: "button", class: "btn ghost", "data-zoom": "reset", onclick: () => zoomer && zoomer.reset() }, "Reset zoom"));
+      const changeButtons = [];
+      const changes = result.changes.map(c => {
+        const body = [el("b", null, c.change === "added" ? "+ added" : "− removed"), " ",
+          c.category, ": ", el("code", null, c.label),
+          c.loc ? el("span", { class: "mv-loc" }, " " + c.loc) : null];
+        if (!c.ids || !c.ids.length) return el("li", { class: "mv-fact" }, body);
+        const btn = el("button", { type: "button", "data-ids": JSON.stringify(c.ids),
+          "aria-pressed": "false" }, body);
+        btn.addEventListener("click", () => {
+          picked = btn.getAttribute("aria-pressed") === "true" ? null : c.ids;
+          changeButtons.forEach(b => b.setAttribute("aria-pressed", String(b === btn && !!picked)));
+          mark();
+        });
+        changeButtons.push(btn);
+        return el("li", { class: "mv-fact" }, btn);
+      });
+      kids.push(toggle, zoomButtons, g, el("label", { class: "note" }, checkbox, " Changes only"));
+      kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, changes));
+      box.replaceChildren(...kids);
+    } catch (err) {
+      if (S === mine) S.status.textContent = err.message;
+    }
+  }
+
+  function drawSaved() {
+    S.body.replaceChildren();
+    S.status.textContent = S.items.length ? "Every saved version stays on this computer. Opening, comparing and reviewing run no analysis."
+      : "No saved APIs yet. Expand an HTTP endpoint under All endpoints and choose Bookmark API.";
+    if (S.recovery) S.body.append(el("div", { class: "callout" }, S.recovery));
+    const size = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + " KB" : (b / 1048576).toFixed(1) + " MB";
+    if (S.items.length && !S.recovery) {
+      const mine = S, line = el("p", { class: "note", "data-storage": "" });
+      S.body.append(line);
+      LCJobs.request("api/bookmarks", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
+        body: JSON.stringify({ action: "storage", repo: S.p.repo }) }).then(d => {
+        if (S !== mine || !d.storage) return;
+        const st = d.storage, n = st.versions;
+        line.textContent = "History: " + n + (n === 1 ? " version" : " versions") + " · " + size(st.bytes) + " ";
+        const clean = el("button", { type: "button", class: "btn ghost", "data-cleanup": "" }, "Clean up");
+        if (!st.prunable) { clean.disabled = true; clean.title = "Nothing to clean up"; }
+        let shown = false;
+        clean.addEventListener("click", () => {
+          if (shown) return;
+          shown = true;
+          const p = st.prunable;
+          const ok = el("button", { type: "button", class: "btn", "data-cleanup-confirm": "" }, "Confirm");
+          const cancel = el("button", { type: "button", class: "btn ghost" }, "Cancel");
+          const preview = el("div", { class: "callout" },
+            "Removes " + p + " old automatic version" + (p === 1 ? "" : "s") + " (~" + size(st.prunable_bytes) +
+            "). Saved, baseline, reviewed and latest versions stay.",
+            el("div", { class: "ws-actions", style: "margin-top:8px" }, ok, cancel));
+          ok.addEventListener("click", () => loadBookmarks("cleanup", {}, ok));
+          cancel.addEventListener("click", () => { preview.remove(); shown = false; });
+          line.after(preview);
+        });
+        line.append(clean);
+      }).catch(() => {});
+    }
+    let pending = null;
+    for (const item of S.items) {
+      const e = item.endpoint, row = endpoint(e, true);
+      row.querySelector("summary").append(el("span", { class: "note" }, item.branch || "Working tree",
+        " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status),
+        el("span", { class: "chip" + (item.state === "changed" || item.state === "not_observed" ? " acc" : ""),
+          "data-state": item.state }, STATE[item.state]),
+        el("span", { class: "note" }, (item.reason ? " · " + item.reason : "") +
+          (item.route && item.route !== e.route ? " · now at " + item.route : "") +
+          (item.stale && item.state !== "map_needed" ? " · the map is older than the code" : "")));
+      if (!S.recovery) {
+        const remove = el("button", { type: "button", class: "btn ghost", onclick: () => {
+          if (confirm("Remove the saved API for " + e.route + " and its " + item.versions.length +
+            " saved version(s)? This cannot be undone.")) loadBookmarks("remove", { id: item.id }, remove);
+        } }, "Remove bookmark");
+        const watch = el("button", { type: "button", class: "btn", "data-watch": "",
+          "aria-pressed": String(item.watch),
+          onclick: () => loadBookmarks("watch", { id: item.id, on: !item.watch }, watch) },
+          item.watch ? "Stop watching" : "Watch changes");
+        row.append(el("div", { class: "ws-actions", style: "padding:8px 16px" },
+          el("a", { class: "btn", href: L.hashOf("map", { repo: S.p.repo, branch: item.branch, working: !item.branch ? "1" : null, q: e.route }) },
+            "Open latest map"), watch, remove));
+
+        const history = el("div", { class: "mv-history", style: "padding:0 16px 8px" });
+        const box = el("div", { class: "mv-compare" });
+        if (item.branch_switched && !S.recovery) {
+          const across = el("button", { type: "button", class: "btn", "data-across": "",
+            onclick: () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box) }, "Compare across branches");
+          const rebase = el("button", { type: "button", class: "btn", "data-rebase": "",
+            onclick: async () => {
+              await loadBookmarks("baseline", { id: item.id, obs: item.latest_id }, rebase);
+              await loadBookmarks("review", { id: item.id, obs: item.latest_id });
+            } }, "Start a separate baseline");
+          history.append(el("div", { class: "callout" },
+            item.reason || "Taken on a different branch than your last review.", el("div", null, across, " ", rebase)));
+        }
+        const suggestions = item.suggestions || [];
+        if (item.state === "not_observed" && suggestions.length && !S.recovery) {
+          const callout = el("div", { class: "callout" }, "Possibly moved. Relink to keep one history:");
+          suggestions.forEach(s => {
+            const link = el("button", { type: "button", class: "btn", "data-relink": "",
+              onclick: () => {
+                if (confirm("Join the saved history of " + item.route + " with " + s.route + "? Earlier versions stay."))
+                  loadBookmarks("relink", { id: item.id, route: s.route, handler: s.handler, methods: s.methods }, link);
+              } }, "Relink");
+            callout.append(el("div", null, el("code", null, s.route), " · " + s.handler, " ", link));
+          });
+          history.append(callout);
+        }
+        const versions = item.versions || [];
+        const option = v => el("option", { value: String(v.id) },
+          L.localTime(v.computed_at) + " · " + L.shortSha(v.sha) +
+          (v.id === item.baseline_id ? " · baseline" : "") +
+          (v.id === item.reviewed_id ? " · reviewed" : "") +
+          (v.id === item.latest_id ? " · latest" : "") +
+          (v.complete ? "" : " · incomplete"));
+        const beforeSel = el("select", { class: "inp" }, versions.map(option));
+        const afterSel = el("select", { class: "inp" }, versions.map(option));
+        if (versions.length) {
+          beforeSel.value = String(item.reviewed_id ?? versions[versions.length - 1].id);
+          afterSel.value = String(item.latest_id ?? versions[0].id);
+        }
+        const one = versions.length === 1;
+        if (one) { beforeSel.disabled = true; afterSel.disabled = true; }
+        const pair = (bId, aId) => {
+          beforeSel.value = String(bId);
+          afterSel.value = String(aId);
+          compare(item, Number(beforeSel.value), Number(afterSel.value), box);
+        };
+        const since = el("button", { type: "button", class: "btn", disabled: one,
+          onclick: () => pair(item.reviewed_id, item.latest_id) }, "Since last review");
+        const against = el("button", { type: "button", class: "btn", disabled: one,
+          onclick: () => pair(item.baseline_id, item.latest_id) }, "Against baseline");
+        const cmp = el("button", { type: "button", class: "btn", "data-compare": "",
+          onclick: () => compare(item, Number(beforeSel.value), Number(afterSel.value), box) }, "Compare");
+        const review = el("button", { type: "button", class: "btn", "data-review": "",
+          onclick: () => loadBookmarks("review", { id: item.id, obs: Number(afterSel.value) }, review) }, "Mark reviewed");
+        const baseline = el("button", { type: "button", class: "btn", "data-baseline": "",
+          onclick: () => loadBookmarks("baseline", { id: item.id, obs: Number(afterSel.value) }, baseline) }, "Set as baseline");
+        history.append(el("div", { class: "ws-actions" }, el("label", null, "Before ", beforeSel),
+          el("label", null, "After ", afterSel)),
+          el("div", { class: "ws-actions", style: "margin-top:8px" }, since, against, cmp, review, baseline), box);
+        if (one) history.append(el("p", { class: "note" },
+          "One version so far. The next map of this branch adds another automatically."));
+        row.append(history);
+        if (S.compare && S.id === item.id)
+          pending = () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box);
+      }
+      S.body.append(row);
+      if (S.id === item.id || S.items.length === 1) row.open = true;
+      if (S.id === item.id) row.scrollIntoView({ block: "nearest" });
+    }
+    if (pending) pending();
+  }
+
+  function endpoint(e, snapshot = false) {
     const http = kindOf(e) === "http";
     const d = el("details", { class: "mv-ep" },
       el("summary", null, el("span", { title: L.SEV[KEY[e.sev]].l, style: "display:inline-flex" }, L.dot(KEY[e.sev])),
         el("code", null, e.route),
         el("span", { class: "mv-auth" }, http ? e.auth : "↻ " + (e.methods || []).join(", ")),
         el("span", { class: "mv-tags" }, e.tags.map(t => el("span", { class: "mv-tag" + (RISKY.includes(t) ? " risk" : "") }, t)))));
-    d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e)); } });
+    d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e, snapshot)); } });
     d._route = e.route;
     return d;
   }
 
-  function detail(e) {
+  function detail(e, snapshot) {
     const box = el("div", { class: "mv-detail" });
+    if (L.desktop && !snapshot && kindOf(e) === "http") box.append(pin(e));
     if (e.sev === "🔴" || e.sev === "🟠") box.append(el("div", { class: "mv-why" }, L.sevBadge(KEY[e.sev]), " ", e.why || ""));
     if ((e.enqueues || []).length) box.append(el("h4", null, "Enqueues (async)"), el("div", null, e.enqueues.map(x =>
       el("div", { class: "mv-fact" }, el("span", { class: "mv-loc" }, "async"), "enqueues ", el("b", null, x.task),
         x.writes.length ? " → writes " + x.writes.join(", ") : ""))));
     const graph = el("div", { class: "mv-graph" });
     graph.innerHTML = LCGraph.draw(e.graph);               // every label is escaped by graph.js
+    if (snapshot) graph.querySelectorAll("[data-loc]").forEach(n => {
+      n.removeAttribute("onclick");
+      n.style.cursor = "default";
+    });
     box.append(graph);
     const facts = e.graph.nodes.filter(n => n.loc);
     box.append(el("h4", null, "Where to look"), el("div", null,     // el() flattens the lists, append() would not
-      facts.length ? facts.map(n => el("button", { type: "button", class: "mv-fact clk", onclick: ev => source(n.loc, ev.currentTarget) },
+      facts.length ? facts.map(n => el(snapshot ? "div" : "button", snapshot ? { class: "mv-fact" } : { type: "button", class: "mv-fact clk", onclick: ev => source(n.loc, ev.currentTarget) },
         el("span", { class: "mv-loc" }, n.loc), n.label + " ", el("span", { class: "note" }, n.kind || n.type)))
         : el("div", { class: "mv-fact note" }, "—"),
       (e.unknowns || []).map(u => el("div", { class: "mv-fact mv-unk" }, "unresolved: " + u)),
-      L.drillBtns({ repo: S.p.repo, branch: S.p.branch, route: e.route }, ["trace"])));
+      !snapshot && L.drillBtns({ repo: S.p.repo, branch: S.p.branch, route: e.route }, ["trace"])));
     return box;
   }
 
@@ -219,12 +496,27 @@
   function mount(host, p) {
     unmount();
     S = { p: { repo: p.repo || L.defaultRepo, branch: p.branch || "" }, q: p.q || "", filter: "all", kinds: new Set(KINDS),
-          stop: null, data: null, shown: null, refs: null };
+          stop: null, data: null, shown: null, refs: null, changesOnly: false, side: false };
     host.textContent = "";
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository and branch" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.body = el("div");
     host.append(S.pick, S.status, S.body);
+    if (L.desktop) {
+      S.saved = p.saved === "1";
+      S.seq = 0;
+      S.id = p.id;
+      S.compare = p.compare === "1";
+      S.tabs = el("div", { class: "ws-tabs" });
+      host.prepend(S.tabs);
+      if (S.saved) {
+        S.pick.hidden = true;
+        S.status.textContent = "Loading saved APIs…";
+        LCGraph.onNode = null;
+        loadBookmarks();
+        return;
+      }
+    }
     LCGraph.onNode = (loc, node) => source(loc, node);
     const mine = S;
     L.repos().then(() => { if (S === mine && !S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); show(); } });
