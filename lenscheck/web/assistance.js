@@ -96,7 +96,16 @@
       el("option", { value: "verify" }, "What should I verify?"), el("option", { value: "tests" }, "Suggest tests"));
     const snippets = el("input", { type: "checkbox", onchange: preview });
     const settings = el("div"), heading = el("h2", null, "Ask AI");
-    let previous = "";
+    let previous = "", choices = [];
+    const evidence = el("details", { hidden: true });
+    function initChoices(ids) {
+      if (!desktop || choices.length || ids.length < 2) return;
+      choices = ids.map(id => el("input", { type: "checkbox", value: id, checked: true, onchange: preview }));
+      evidence.append(el("summary", null, "Select evidence"), el("div", { class: "lib-fields ai-evidence" },
+        choices.map(box => el("label", null, box, box.value))));
+      evidence.hidden = false;
+      fields.append(evidence);
+    }
     const question = el("textarea", { class: "inp", rows: 2, maxlength: 600, oninput: preview,
       placeholder: "Optional question about this evidence", "aria-label": "Question" });
     const include = el("input", { type: "checkbox", onchange: preview });
@@ -140,11 +149,13 @@
         try {
           const result = await post({ ...selection, action: "preview", task: task.value,
             agent: agent.id, model, snippets: snippets.checked, question: question.value,
+            evidence: choices.length ? choices.filter(box => box.checked).map(box => box.value) : undefined,
             previous: include.checked ? previous : "" });
           if (mine !== version || !panel.open) {
             post({ action: "cancel", ticket: result.ticket }).catch(() => {});
             return;
           }
+          initChoices(result.ids);
           current = result;
           payload.textContent = result.prompt;
           send.disabled = !result.available;
@@ -177,7 +188,8 @@
               payload.scrollTop += range.getBoundingClientRect().top - payload.getBoundingClientRect().top - 12;
             } }, "Evidence " + id))));
         }
-        previous = result.notes.map(n => n.text).join("\n").slice(0, 4000);
+        previous = [question.value.trim(), ...result.notes.map(n => n.text + " [" + n.refs.join(", ") + "]")]
+          .filter(Boolean).join("\n").slice(0, 4000);
         response.append(el("button", { class: "btn", onclick: () => {
           fields.disabled = fields.hidden = send.hidden = false;
           if (manage) manage.hidden = manage.disabled = false;

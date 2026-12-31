@@ -106,7 +106,7 @@ lenscheck serve --demo-dir demos
 ### Using the installed app
 
 Open **Lenscheck** from the applications menu or run `lenscheck serve --desktop`. The app starts a
-local server on the loopback interface and opens a 1340 × 980 window. If another service occupies port 8765,
+local server on the loopback interface and opens a maximized window with system controls. If another service occupies port 8765,
 Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
 links open in your default browser.
 
@@ -164,39 +164,49 @@ baseline, reviewed and latest versions stay) before you confirm.
 Use **Global search** or type a query into **Ctrl+K** and choose **Search workspace**. Search reads
 the last maps and findings for the configured branches, plus saved APIs, traces and personal notes.
 Results include endpoint handlers, models and tables represented in the map. A missing map is listed
-separately. Search never schedules analysis. Open **Repo map** to build or refresh a missing map.
+separately. Filter by checkout, type, HTTP method and severity. **Open evidence** reads the exact
+revision shown in the results. Back restores your query and filters. Searches and saved reads run no
+analysis. Open **Repo map** to build or refresh a missing map.
 
 **Library** brings together saved APIs, watched APIs, saved traces, notes and scan history. Use
 **Save trace** on a single-repository flow to keep its overview, steps and timeline. Reopening a saved
 trace works after the result cache is cleared. Snapshots omit embedded source excerpts and screenshots.
 **Add note** attaches local text to a finding, endpoint, saved API or saved trace. Notes keep the recorded
-revision. A link to the live endpoint or finding can show a newer result. Deleting a saved trace or API
-keeps its notes. Edit or delete notes from the Notes tab.
+revision. Deleting a saved trace or API keeps its notes. A missing reference appears as **Detached**.
+Use **Relink** to choose other evidence in the same checkout. The original reference stays on the
+note. Edit or delete notes from the Notes tab.
 
 The desktop app stores notes, trace snapshots and up to 200 recent scan records per checkout in
 `library.db` beside `workspace.json`. Scan history starts with this version and records the outcome,
-duration and available revision. It does not retain full reports. Removing a checkout from the workspace
-hides its records. Add the same path again to see them.
+duration, scope and available revision. **Open result** shows retained facts from a map, audit, review,
+architecture comparison or complete single-repo trace. The app keeps up to 20 results per checkout
+within a 32 MiB compressed budget, skipping individual results larger than 8 MiB. Explicitly saved
+APIs and traces are independent of these limits. Older entries, including ui12 records, can have only
+metadata. Raw diffs and source excerpts are excluded. Removing a checkout hides its records. Add the
+same path again to see them. Use **Reconnect** if a checkout moves. Existing histories stay separate.
 
 ### Group repositories
 
 Choose **Manage collections** in the repository selector. Name a collection, check the repositories
 and save. A checkout can appear in several collections. Use the same menu to rename, duplicate or
 delete a collection. The selected collection filters Overview, Findings, Library and Global search.
-Review the checkout list before a collection scan. Deleting a collection leaves the repositories intact.
+Review the checkout list before any multi-repo scan. Deleting a collection leaves the repositories intact.
 
 ### Explore relationships and coverage
 
 In **Architecture**, explicitly add two or more repositories to the comparison. Filter the service graph
 by repository or relationship. Expand a row in the evidence table for the matched locations. Partial
-HTTP and task matches need verification. A shared table alone establishes no direct call between services.
+HTTP and task matches need verification. Select a relationship in the graph to expand its evidence.
+Unmatched destinations appear in the table as unresolved. Shared access to a table does not establish
+a direct service call.
 
-In **Repo map**, expand **Test coverage** and choose a coverage.py JSON report. Supply the exact revision
+In **Review changes** or **Repo map**, expand **Test coverage** and choose a coverage.py JSON report. Supply the exact revision
 of the report if the file lacks `meta.revision`. Only use the displayed working-tree fingerprint when the
-report was collected from that same tree. Lenscheck compares the supplied revision string with the map.
+report was collected from that same tree. Lenscheck compares the supplied revision string with the map or the reviewed head revision.
 It cannot independently verify the origin of an imported report. Paths must be repository-relative or
 absolute under the checkout. Measurements describe the handler and graph evidence lines recorded in the
-map. Unmeasured lines are unknown. The report stays in the current view and clears when the map changes.
+graph. A removed location has no current measurement. Execution alone cannot establish what a test
+asserted. Unmeasured lines are unknown. The report stays in this view and clears on a new analysis.
 
 ### Optional AI Assistant
 
@@ -208,10 +218,11 @@ Your provider’s usage terms and charges apply.
 
 When comparing two complete saved API versions with changes, choose **Ask about this change**.
 The prompt includes labels from the saved comparison, which may contain project identifiers.
-Use **Ask a follow-up** to ask about the same evidence. Including the previous answer is optional
-and requires a fresh preview. Personal notes are excluded.
+Use **Select evidence** to narrow a comparison or trace to specific evidence IDs. **Ask a follow-up**
+can include your preceding question and answer. Each send requires a fresh preview and approval.
+Personal notes are excluded.
 
-Open **Ask AI** on a current Critical or High finding or a single-repository trace. Choose an explanation,
+Choose **Ask about this finding** on a current Critical or High finding or **Ask AI** on a single-repository trace. Choose an explanation,
 verification steps or a test suggestion. Switch agents and models for this request without changing your
 default. Check the exact Lenscheck prompt before you select **Send**. If an agent fails, you choose what
 to try next. **Cancel** stops waiting and discards the answer. It cannot recall data already submitted.

@@ -92,7 +92,22 @@
     if (!S) return;
     S.status.textContent = LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;
-    if (v.data && key !== S.shown) { S.shown = key; S.coverage = null; S.version = { sha: v.sha, computed_at: v.computed_at }; S.data = v.data; draw(); focus(); }
+    if (v.data && key !== S.shown) { S.shown = key; S.coverage = null; S.version = { sha: v.sha, computed_at: v.computed_at }; S.data = v.data;
+      const state = S.back;
+      if (state?.sha === v.sha) {
+        S.filter = state.filter;
+        S.kinds = new Set(state.kinds);
+      }
+      draw();
+      if (state?.sha === v.sha) {
+        for (const row of S.apps.querySelectorAll(".mv-ep")) {
+          row.open = state.open.includes(row._key);
+          if (row.open) row.closest(".mv-app").open = true;
+        }
+        L.desktop.restored();
+      } else focus();
+      S.back = null;
+    }
   }
   function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, working: L.desktop && !S.p.branch ? "1" : null, q: S.q }); }
   function seed() {
@@ -102,64 +117,11 @@
     a.click(); URL.revokeObjectURL(a.href);
   }
 
-  // Coverage JSON never leaves the browser. Bind each overlay to this map and its exact revision.
-  function coverageControls() {
-    const mine = S, sha = S.version.sha;
-    const file = el("input", { type: "file", accept: ".json", "aria-label": "Coverage JSON" });
-    const revision = el("input", { class: "inp", placeholder: "Coverage revision", "aria-label": "Coverage revision" });
-    const status = el("p", { class: "note", role: "status" });
-    const details = el("details", { class: "card", open: !!S.coverage },
-      el("summary", null, "Test coverage" + (S.coverage ? " · " + S.coverage.name : "")),
-      el("p", { class: "note" }, "Import coverage.py JSON for map ", el("code", null, sha),
-        ". Supply the revision that produced the report. Line execution cannot prove that behavior was tested."),
-      el("div", { class: "lib-fields" }, file, revision,
-        el("button", { class: "btn", onclick: apply }, "Apply coverage"),
-        S.coverage ? el("button", { class: "btn", onclick: () => { S.coverage = null; draw(); } }, "Clear") : null), status);
-    async function apply() {
-      const selected = file.files[0];
-      if (!selected || selected.size > 25000000) { status.textContent = "Select a JSON file up to 25 MB."; return; }
-      try {
-        const raw = JSON.parse(await selected.text());
-        if (S !== mine || !details.isConnected) return;
-        const ref = raw.meta?.revision || revision.value.trim();
-        const files = new Map();
-        if (!raw.files || Array.isArray(raw.files) || typeof raw.files !== "object") throw new Error();
-        for (const [path, data] of Object.entries(raw.files)) {
-          if (!Array.isArray(data.executed_lines) || !Array.isArray(data.missing_lines)) throw new Error();
-          const rel = path.startsWith(S.p.repo + "/") ? path.slice(S.p.repo.length + 1) : path.replace(/^\.\//, "");
-          files.set(rel, { hit: new Set(data.executed_lines), miss: new Set(data.missing_lines) });
-        }
-        S.coverage = { files, name: selected.name, ref, sha };
-        draw(); focus();
-      } catch (_) { status.textContent = "Invalid coverage.py JSON report."; }
-    }
-    if (S.coverage) status.textContent = !S.coverage.ref ? "Unknown revision. Supply the report revision to see measurements." :
-      S.coverage.ref !== sha ? "Outdated report. Its revision differs from this map." :
-        "Showing measured evidence lines for " + sha + " · " + S.coverage.files.size + " files";
-    return details;
-  }
-
-  function coverageLabel(e) {
-    const { files, ref, sha } = S.coverage;
-    if (!ref) return "Coverage unknown";
-    if (ref !== sha) return "Coverage outdated";
-    let hit = 0, miss = 0, unknown = 0;
-    for (const loc of new Set([e.loc, ...e.graph.nodes.map(n => n.loc)].filter(Boolean))) {
-      const i = loc.lastIndexOf(":"), data = files.get(loc.slice(0, i)), line = Number(loc.slice(i + 1));
-      if (data?.hit.has(line)) hit++;
-      else if (data?.miss.has(line)) miss++;
-      else unknown++;
-    }
-    if (!hit && !miss) return "Coverage unknown";
-    const label = !hit ? "Uncovered" : miss || unknown ? "Partial" : "Covered";
-    return label + " · " + hit + "/" + (hit + miss) + " measured" + (unknown ? " · " + unknown + " unknown" : "");
-  }
-
   /* ---- the map ---- */
   function draw() {
     const D = S.data, b = S.body;
     b.textContent = "";
-    if (L.desktop) b.append(coverageControls());
+    if (L.desktop) b.append(L.desktop.library.coverageControls(S, S.version.sha, () => { draw(); focus(); }));
     const all = D.apps.flatMap(a => a.endpoints);
     const apps = D.apps.map(a => Object.assign({}, a, { eps: a.endpoints.filter(matches) })).filter(a => a.eps.length);
     const shown = apps.reduce((n, a) => n + a.eps.length, 0);
@@ -264,6 +226,8 @@
         headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
         body: JSON.stringify({ action: "compare", repo, id: item.id, before, after }) });
       if (S !== mine) return;
+      box.dataset.before = before;
+      box.dataset.after = after;
       const kids = [el("p", { class: "note" }, "Before: " + L.localTime(result.before.computed_at) + " · " +
         L.shortSha(result.before.sha) + " → After: " + L.localTime(result.after.computed_at) + " · " +
         L.shortSha(result.after.sha))];
@@ -321,7 +285,9 @@
           n.removeAttribute("onclick");
           n.style.cursor = "default";
         });
-        zoomer = LCGraph.zoom([...g.querySelectorAll("svg")]);
+        const state = S.back?.pairs?.[item.id];
+        zoomer = LCGraph.zoom([...g.querySelectorAll("svg")], { viewBox:
+          state?.before === before && state?.after === after ? state.viewBox : null });
         mark();
       };
       checkbox.addEventListener("change", () => { S.changesOnly = checkbox.checked; paint(); });
@@ -350,6 +316,10 @@
       kids.push(toggle, zoomButtons, g, el("label", { class: "note" }, checkbox, " Changes only"));
       kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, changes));
       box.replaceChildren(...kids);
+      if (S.back?.pairs?.[item.id]) {
+        delete S.back.pairs[item.id];
+        L.desktop.restored();
+      }
     } catch (err) {
       if (S === mine) S.status.textContent = err.message;
     }
@@ -390,9 +360,14 @@
         line.append(clean);
       }).catch(() => {});
     }
-    let pending = null;
+    const pending = [];
+    if (S.id && !S.items.some(x => x.id === S.id)) {
+      S.status.textContent = "Saved API missing in this checkout. It may have been removed.";
+      return;
+    }
     for (const item of S.items) {
       const e = item.endpoint, row = endpoint(e, true);
+      row.dataset.bookmark = item.id;
       row.querySelector("summary").append(el("span", { class: "note" }, item.branch || "Working tree",
         " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status),
         el("span", { class: "chip" + (item.state === "changed" || item.state === "not_observed" ? " acc" : ""),
@@ -413,7 +388,7 @@
           el("a", { class: "btn", href: L.hashOf("map", { repo: S.p.repo, branch: item.branch, working: !item.branch ? "1" : null, q: e.route }) },
             "Open latest map"), watch, el("button", { class: "btn", onclick: () =>
               L.desktop.library.editNote({ repo: item.repo, title: item.route, branch: item.branch || "",
-                sha: item.sha, ref: item.id, kind: "snapshot" }) }, "Add note"), remove));
+                sha: item.sha, ref: item.id, evidence: String(item.baseline_id), kind: "snapshot" }) }, "Add note"), remove));
 
         const history = el("div", { class: "mv-history", style: "padding:0 16px 8px" });
         const box = el("div", { class: "mv-compare" });
@@ -477,14 +452,18 @@
         if (one) history.append(el("p", { class: "note" },
           "One version so far. The next map of this branch adds another automatically."));
         row.append(history);
-        if (S.compare && S.id === item.id)
-          pending = () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box);
+        const last = S.back?.pairs?.[item.id];
+        if (last && [last.before, last.after].every(id => versions.some(v => v.id === id)))
+          pending.push(() => pair(last.before, last.after));
+        else if (S.compare && S.id === item.id)
+          pending.push(() => compare(item, Number(item.reviewed_id), Number(item.latest_id), box));
       }
       S.body.append(row);
-      if (S.id === item.id || S.items.length === 1) row.open = true;
+      row.open = S.back ? S.back.open.includes(item.id) : S.id === item.id || S.items.length === 1;
       if (S.id === item.id) row.scrollIntoView({ block: "nearest" });
     }
-    if (pending) pending();
+    pending.forEach(show => show());
+    if (S.back) L.desktop.restored();
   }
 
   function endpoint(e, snapshot = false) {
@@ -494,18 +473,20 @@
         el("code", null, e.route),
         el("span", { class: "mv-auth" }, http ? e.auth : "↻ " + (e.methods || []).join(", ")),
         el("span", { class: "mv-tags" }, e.tags.map(t => el("span", { class: "mv-tag" + (RISKY.includes(t) ? " risk" : "") }, t)))));
-    if (!snapshot && S.coverage) d.querySelector("summary").append(el("span", { class: "chip", "data-coverage": "" }, coverageLabel(e)));
+    if (!snapshot && S.coverage) d.querySelector("summary").append(L.desktop.library.coverage(S.coverage, e));
     d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e, snapshot)); } });
+    d._key = JSON.stringify([e.route, e.handler, e.loc]);
     d._route = e.route;
     return d;
   }
 
   function detail(e, snapshot) {
     const box = el("div", { class: "mv-detail" });
+    if (S.coverage && !snapshot) box.append(L.desktop.library.coverage(S.coverage, e, true));
     if (L.desktop && !snapshot) box.append(el("div", { class: "ws-actions" },
       kindOf(e) === "http" ? pin(e) : null, el("button", { class: "btn", onclick: () =>
         L.desktop.library.editNote({ repo: S.p.repo, title: e.route || e.handler, kind: "endpoint",
-          route: e.route, branch: S.p.branch, sha: S.version.sha }) }, "Add note")));
+          route: e.route || "", handler: e.handler, loc: e.loc, branch: S.p.branch, sha: S.version.sha }) }, "Add note")));
     if (e.sev === "🔴" || e.sev === "🟠") box.append(el("div", { class: "mv-why" }, L.sevBadge(KEY[e.sev]), " ", e.why || ""));
     if ((e.enqueues || []).length) box.append(el("h4", null, "Enqueues (async)"), el("div", null, e.enqueues.map(x =>
       el("div", { class: "mv-fact" }, el("span", { class: "mv-loc" }, "async"), "enqueues ", el("b", null, x.task),
@@ -568,6 +549,12 @@
     host.append(S.pick, S.status, S.body);
     if (L.desktop) {
       S.saved = p.saved === "1";
+      const state = L.desktop.previous();
+      if (state && state.repo === S.p.repo && S.saved === state.saved) {
+        S.back = state;
+        S.side = state.side;
+        S.changesOnly = state.changesOnly;
+      }
       S.seq = 0;
       S.id = p.id;
       S.compare = p.compare === "1";
@@ -589,5 +576,16 @@
   function unmount() { stop(); S = null; }
 
   window.LCViews = window.LCViews || {};
-  window.LCViews.map = { mount: mount, unmount: unmount };
+  function capture() {
+    if (!S || (!S.saved && !S.data)) return null;
+    const open = [...S.body.querySelectorAll(".mv-ep[open]")].map(d => d.dataset.bookmark || d._key);
+    const pairs = {};
+    for (const box of S.body.querySelectorAll(".mv-compare[data-before]")) {
+      pairs[box.closest("[data-bookmark]").dataset.bookmark] = { before: Number(box.dataset.before),
+        after: Number(box.dataset.after), viewBox: box.querySelector("svg")?.getAttribute("viewBox").split(" ").map(Number) };
+    }
+    return { repo: S.p.repo, saved: S.saved, sha: S.version?.sha, kinds: [...S.kinds], filter: S.filter, open,
+      pairs, side: S.side, changesOnly: S.changesOnly };
+  }
+  window.LCViews.map = { mount, unmount, capture };
 })();

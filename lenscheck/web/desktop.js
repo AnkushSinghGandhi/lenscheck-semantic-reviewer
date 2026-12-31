@@ -58,11 +58,11 @@ window.createDesktop = function (L, config, go) {
     option.addEventListener("change", () => {
       enabled = option.checked;
       try { localStorage.setItem("lenscheck.assistance", enabled ? "on" : "off"); } catch (_) {}
-      if (view === "audit" || view === "flow") go(view, params);
+      if (view === "audit" || view === "flow" || (view === "map" && params.saved)) go(view, params);
     });
     const settings = el("div", { class: "ai-settings" });
     d.body.append(el("label", { class: "ai-enable" }, option, "AI Assistant"),
-      el("p", { class: "note" }, "Show Ask AI on current Critical and High findings and single-repository traces."),
+      el("p", { class: "note" }, "Ask about current Critical and High findings, trace steps and changes between saved APIs."),
       settings, el("div", { class: "acts" }, button("Toggle theme", () => $("#themeBtn").click()), button("Done", d.close, "pri")));
     window.agentPreferences(settings);
   }
@@ -76,21 +76,35 @@ window.createDesktop = function (L, config, go) {
     $("#dataStatus").replaceWith(alert);
     const nav = $("#sections"), actions = $("#appActions"), about = $("#aboutBtn");
     const buttons = [];
+    const groupTitle = text => buttons.push(el("div", { class: "grp" }, text));
+    function destination(key, label, symbol, tab) {
+      buttons.push(el("button", { class: "nav-item", type: "button", "data-s": key, "data-tab": tab,
+        onclick: () => navigate(key, tab ? { tab } : {}) }, icon(symbol), el("span", { class: "lbl" }, label)));
+    }
+    groupTitle("Workspace");
     for (const key of config.views) {
-      if (!valid(key)) continue;
+      if (!valid(key) || key === "tracked") continue;
+      if (key === "map") {
+        destination("library", "Watchlist", "track", "watching");
+        groupTitle("Explore");
+      }
       if (key === "library" || key === "search") {
         $("#main").append(el("section", { id: "s-" + key, hidden: true, "aria-label": labels[key] }));
-        buttons.push(el("button", { class: "nav-item", type: "button", "data-s": key, onclick: () => navigate(key) },
-          icon(key === "library" ? "folder" : "search"), el("span", { class: "lbl" }, labels[key])));
+        if (key === "search") destination(key, labels[key], "search");
+        else {
+          groupTitle("Library");
+          destination(key, "Saved APIs", "folder", "saved");
+          destination(key, "Saved traces", "flow", "traces");
+          destination(key, "Notes", "notes", "notes");
+          destination(key, "Scan history", "history", "runs");
+        }
         continue;
       }
       const b = $('.nav-item[data-s="' + key + '"]');
-      if (key === "inv") buttons.push(el("div", { class: "grp" }, "More tools"));
-      if (key !== "tracked") {
-        b.hidden = false;
-        $(".lbl", b).textContent = labels[key];
-        buttons.push(b);
-      }
+      if (key === "inv") groupTitle("More");
+      b.hidden = false;
+      $(".lbl", b).textContent = labels[key];
+      buttons.push(b);
       if (subtitles[key]) {
         $("#h-" + key).textContent = labels[key];
         $("#s-" + key + " .head p").textContent = subtitles[key];
@@ -99,6 +113,14 @@ window.createDesktop = function (L, config, go) {
     actions.prepend(el("button", { class: "nav-item", id: "preferences", type: "button", onclick: preferences },
       icon("settings"), el("span", { class: "lbl" }, "Preferences")));
     nav.replaceChildren(...buttons, actions, about);
+    // Preserve the established Ctrl+1…9 assignments when adding library shortcuts.
+    config.views.slice(0, 9).forEach((key, i) => {
+      const b = key === "library" ? $('[data-tab="saved"]', nav) : $('[data-s="' + key + '"]', nav);
+      if (b) {
+        b.dataset.shortcut = "Ctrl+" + (i + 1);
+        b.setAttribute("aria-keyshortcuts", "Control+" + (i + 1));
+      }
+    });
     $$("#main > section").filter(s => !valid(s.id.slice(2))).forEach(s => s.remove());
     $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(n => n.remove());
     $("#s-overview").replaceChildren();
@@ -194,7 +216,9 @@ window.createDesktop = function (L, config, go) {
   }
   function add(previous) {
     const d = dialog(previous ? "Reconnect " + name(previous) : "Add a repository");
-    d.body.append(el("p", { class: "note" }, "Choose the folder containing .git, or paste a path or Git URL."),
+    d.body.append(el("p", { class: "note" }, previous ?
+      "Choose the new location of this checkout. Saved APIs, notes, traces and scan history will follow it." :
+      "Choose the folder containing .git, or paste a path or Git URL."),
       addForm(d.close, previous), el("div", { class: "acts" }, button("Cancel", d.close)));
     $("input", d.body).focus();
   }
@@ -274,7 +298,27 @@ window.createDesktop = function (L, config, go) {
     setTimeout(() => { if (view === "overview" && generation === id) refresh(); }, 80);
   }
 
+  const positions = new Map();
+  function remember(address) {
+    if (!view || !address || address === location.hash) return;
+    positions.delete(address);
+    positions.set(address, { top: $("#main").scrollTop, scope: groupScope(),
+      search: view === "audit" ? params.search : "", state: window.LCViews[view]?.capture?.() });
+    if (positions.size > 32) positions.delete(positions.keys().next().value);
+  }
+  let back;
+  function restored() {
+    if (!back) return;
+    const current = back;
+    requestAnimationFrame(() => {
+      if (current === back) $("#main").scrollTop = current.top;
+    });
+  }
+
   function enter(section, p) {
+    back = positions.get(location.hash);
+    if (back?.scope !== groupScope()) back = null;
+    if (section === "audit" && back?.search) p = { ...p, search: back.search };
     clearTimeout(timer);
     if (section === "overview" && view && view !== "overview") refreshOnReturn();
     $("#assistPanel")?.close();
@@ -312,7 +356,8 @@ window.createDesktop = function (L, config, go) {
       host.replaceChildren(holder);
       load().then(ok => {
         if (ok && holder.isConnected && view === section)
-          return library.render(holder, data.repos.filter(r => inScope(r) && r.state !== "blocked"), p, section === "search");
+          return library.render(holder, data.repos.filter(r => inScope(r) && r.state !== "blocked"), p, section === "search")
+            .then(() => { if (holder.isConnected && view === section) restored(); });
       }).catch(fail);
       return false;
     }
@@ -341,6 +386,7 @@ window.createDesktop = function (L, config, go) {
         (a.sev === b.sev ? Number(!!b.new) - Number(!!a.new) : a.sev === "🔴" ? -1 : 1));
       if (section === "overview") overview(host, repos, current, problems);
       else findings($("#auditRoot"), repos, rows, problems, p);
+      restored();
       if (repos.some(busy)) timer = setTimeout(refresh, 750);
       return false;
     }
@@ -355,8 +401,8 @@ window.createDesktop = function (L, config, go) {
     const coverage = current.length + " of " + repos.length + (repos.length === 1 ? " repository current" : " repositories current");
     const scanLabel = repos.length === 1 ? "Scan repo" : group() ? "Scan collection" : "Scan all";
     function reviewScan() {
-      if (!group() || repos.length === 1) return scan(repos);
-      const d = dialog("Scan " + group().name);
+      if (repos.length === 1) return scan(repos);
+      const d = dialog("Scan " + (group()?.name || "open repositories"));
       d.body.append(noteList(), el("div", { class: "acts" }, button("Cancel", d.close),
         button("Scan selected", () => { d.close(); scan(available); }, "pri")));
       function noteList() { return el("ul", null, available.map(r => el("li", null, name(r.repo), " · ", ref(r)))); }
@@ -512,17 +558,17 @@ window.createDesktop = function (L, config, go) {
       }));
     if (enabled && priority(f) && !last) {
       const { kind, route, rule, handler, loc } = f;
-      actions.append(button("Ask AI", () => window.previewExplanation({ kind: "audit", repo: f.repo,
+      actions.append(button("Ask about this finding", () => window.previewExplanation({ kind: "audit", repo: f.repo,
         branch: f.branch, sha: f.sha, finding: { kind, route, rule, handler, loc } }), "", { "data-assist": "finding" }));
     }
     actions.append(button("Add note", () => library.editNote({ kind: "finding", repo: f.repo, branch: f.branch || "",
-      sha: f.sha, title: f.route || f.handler || f.rule, route: f.route || "" })));
+      sha: f.sha, title: f.route || f.handler || f.rule, route: f.route || "", rule: f.rule || "", handler: f.handler || "", loc: f.loc || "" })));
     return el("div", { class: "ws-item" }, L.sevBadge(severities[f.sev]), el("div", { class: "detail" },
       el("strong", null, f.route || f.handler || f.rule), f.new ? el("span", { class: "chip acc" }, "New") : null,
-      el("div", { class: "rmeta" }, [name(f.repo), f.branch || "Working tree", f.loc, f.rule].filter(Boolean).join(" · ")),
+      el("div", { class: "rmeta" }, [name(f.repo), f.branch || "Working tree", L.shortSha(f.sha), L.localTime(data.repos.find(r => r.repo === f.repo)?.computed_at), f.loc, f.rule].filter(Boolean).join(" · ")),
       el("p", null, f.why || f.auth), f.accepted ? el("p", { class: "note" }, "Accepted · " + f.accepted.reason) : null,
       f.known ? el("p", { class: "note" }, "Existing rule exception") : null,
       (f.unknowns || []).map(u => el("div", { class: "note" }, u)), actions));
   }
-  return { load, library, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
+  return { load, library, remember, restored, previous: () => back?.state, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
 };

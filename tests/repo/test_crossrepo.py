@@ -382,6 +382,13 @@ def test_celery_dispatch_links_to_the_task_another_repo_defines(tmp_path):
     }, "svcB's own audit_log.delay() must not link out to svcA's same-named task"
     assert data["summary"]["task_links"] == 2
 
+    assert "unresolved" not in data
+    with (a / "app/views.py").open("a") as f:
+        f.write("    current_app.send_task('unknown.export', args=[1])\n")
+    desktop = crossrepo.build([str(a), str(b)], use_cache=False, desktop=True)
+    assert len(desktop["unresolved"]) == 1
+    assert desktop["unresolved"][0]["via"] == "unknown.export"
+    assert all(link["from"]["dispatch_loc"] and link["to"]["loc"] for link in desktop["task_links"])
     only_a = crossrepo._blast_tasks(data, "svcA", {"app/views.py"})
     assert len(only_a) == 2 and crossrepo._blast_tasks(data, "svcA", {"app/other.py"}) == []
 

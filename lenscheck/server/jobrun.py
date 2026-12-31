@@ -72,7 +72,7 @@ def run(work):
                 "text": invariants.render_blame(res, work["id"], work.get("route"))}
     if kind == "crossrepo":
         from lenscheck.repo import crossrepo, xrepo_graph
-        data = crossrepo.build(work["repos"], writes_only=bool(work.get("writes_only")))
+        data = crossrepo.build(work["repos"], writes_only=bool(work.get("writes_only")), desktop=work.get("desktop", False))
         graph = xrepo_graph.build(data)
         data["graph"] = {"nodes": graph["nodes"], "edges": graph["edges"]}
         return data

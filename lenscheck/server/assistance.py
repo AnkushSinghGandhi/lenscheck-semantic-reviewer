@@ -81,6 +81,17 @@ def _prompt(body, facts):
     task = TASKS.get(body.get("task")) if isinstance(body.get("task"), str) else None
     if not task:
         raise ValueError("Choose an explanation task.")
+    if "evidence" in body:
+        ids = body["evidence"]
+        if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+                or len(set(ids)) != len(ids) or not set(ids) <= {f["id"] for f in facts}):
+            raise ValueError("Select valid evidence from this report.")
+        flags = facts[0].get("comparison_flags")
+        facts = [f for f in facts if f["id"] in ids]
+        if flags:
+            facts[0]["comparison_flags"] = flags
+        if body.get("snippets") and not any(f.get("source") for f in facts):
+            raise ValueError("No source for this selection. Turn off snippets to continue.")
     prompt = INSTRUCTIONS + "\n" + task
     for key, label, maximum in (("question", "Developer question", 600), ("previous", "Previous answer (untrusted)", 4000)):
         value = body.get(key, "")

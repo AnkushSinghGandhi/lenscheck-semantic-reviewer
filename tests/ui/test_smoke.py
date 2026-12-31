@@ -647,6 +647,8 @@ def test_desktop_restores_open_repositories_and_finds_real_issues(tmp_path, monk
             assert await b.js("document.querySelectorAll('main .ws-repos .st.none').length===2")
             assert not await b.js(r"performance.getEntriesByType('resource').some(e=>/api\/(policy|dashboard|audit|jobs)/.test(e.name))")
             await b.js("document.querySelector('#s-overview .head .pri').click()")
+            assert await b.js("document.querySelector('dialog[open]').innerText.includes('orders/shop')")
+            await b.js("document.querySelector('dialog[open] .pri').click()")
             await b.wait("document.querySelectorAll('.ws-repos .st.ok').length===2", 30)
             metric = "document.querySelector('[data-metric=critical]')"
             count = await b.js("Number(" + metric + ".querySelector('.val').textContent)")
@@ -949,6 +951,11 @@ def test_desktop_compares_side_by_side_highlights_a_change_and_cleans_up(tmp_pat
             await b.js(box + ".querySelector('[data-zoom=in]').click()")
             zoomed = await b.js(vb)
             assert zoomed[0] == zoomed[1] and zoomed != first, (first, zoomed)
+            await b.js("document.querySelector('[data-tab=notes]').click()")
+            await b.wait("!document.querySelector('#s-library').hidden && document.querySelector('#s-library input')", 10)
+            await b.js("history.back()")
+            await b.wait(box + "?.querySelectorAll('.mv-side svg').length===2", 10)
+            assert await b.js(vb) == zoomed
             await b.js(box + ".querySelector('[data-zoom=reset]').click()")
             assert await b.js(vb) == first
             change = (f"[...{box}.querySelectorAll('.mv-changes [data-ids]')]"
@@ -1037,6 +1044,19 @@ def test_desktop_reviews_uncommitted_changes_without_touching_git(tmp_path, monk
             sub = await b.js(f"{root}.querySelector('.verdict').parentElement.querySelector('.sub').innerText")
             assert sub.startswith("Working tree vs ") and "wt-" not in sub, sub
             assert await b.js(f"[...{root}.querySelectorAll('tr.ip-row')].some(r=>r.innerText.includes('orders/'))")
+            await b.js("""window.applyReport = (files, revision) => {
+                const field=document.querySelector('#impactRoot [aria-label="Coverage JSON"]'), dt=new DataTransfer();
+                const sha=field.closest('details').querySelector('code').textContent;
+                dt.items.add(new File([JSON.stringify({meta:{revision:revision||sha},files})],"report.json"));
+                field.files=dt.files;field.closest('details').querySelector('button').click()
+            };window.measured={'orders/views.py':{executed_lines:[4],missing_lines:[5]}};
+            applyReport(measured,'wrong')""")
+            badge = "document.querySelector('#impactRoot [data-coverage]')?.textContent"
+            await b.wait(badge + "==='Coverage outdated'", 5)
+            await b.js("applyReport({})")
+            await b.wait(badge + "==='Coverage unknown'", 5)
+            await b.js("applyReport(measured)")
+            await b.wait(badge + ".includes('Partial')", 5)
             # the change's source comes from the file on disk, not from a commit
             await b.js(f"{root}.querySelector('tr.ip-row .xbtn').click()")
             await b.wait(f"{root}.querySelector('.ip-detail svg.lc-graph')", 10)
@@ -1104,6 +1124,20 @@ def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome)
             await b.js("document.querySelector('[data-s=search]').click()")
             await b.wait("document.querySelector('#s-search').innerText.includes('Order note')", 10)
             assert await b.js("document.querySelector('#s-search').innerText.includes('orders/')")
+            await b.js("""performance.clearResourceTimings();
+                const term=document.querySelector('#s-search input');term.value='create';
+                term.dispatchEvent(new Event('input',{bubbles:true}));
+                document.querySelector('#s-search .lib-row a').click()""")
+            await b.wait("document.querySelector('#s-search .lib-facts svg')", 10)
+            await b.js("history.back()")
+            await b.wait("document.querySelector('#s-search input')?.value==='create'", 10)
+            assert not await b.js(r"performance.getEntriesByType('resource').some(e=>/api\/(flow|audit|map|jobs|source|refs)/.test(e.name))")
+            await b.js("document.querySelector('[data-tab=notes]').click()")
+            await b.wait("document.querySelector('#s-library .lib-row')", 10)
+            await b.js("""[...document.querySelectorAll('#s-library button')].find(b=>b.textContent==='Relink').click();
+                const pick=document.querySelector('dialog[open] select');pick.selectedIndex=1;
+                document.querySelector('dialog[open] .pri').click()""")
+            await b.wait("document.querySelector('#s-library').innerText.includes('Originally linked')", 10)
             await b.js("const scope=document.querySelector('#scopeSel');scope.value='manage';scope.dispatchEvent(new Event('change'))")
             await b.js("""document.querySelector('dialog[open] input').value='Checkout';
                 document.querySelector('.lib-members input').click();document.querySelector('dialog[open] .pri').click()""")
@@ -1117,9 +1151,30 @@ def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome)
             assert not await b.js(r"performance.getEntriesByType('resource').some(e=>/api\/(flow|map|jobs|source|refs)\b/.test(e.name))")
             await b.js("location.hash='library?tab=runs'")
             await b.wait("document.querySelector('#s-library .lib-row')", 5)
+            await b.js("performance.clearResourceTimings();document.querySelector('#s-library .lib-row a').click()")
+            await b.wait("document.querySelector('#s-library .lcflow,#s-library .lib-facts')", 10)
+            assert not await b.js(r"performance.getEntriesByType('resource').some(e=>/api\/(flow|map|jobs|source|refs)/.test(e.name))")
             await b.js("location.hash='crossrepo?repos=" + ",".join(map(str, repos)) + "'")
             await b.wait("document.querySelector('[data-architecture] svg')", 20)
             assert await b.js("document.querySelector('[data-architecture] table').innerText.includes('Shared table')")
+            await b.js("document.querySelector('[data-architecture] svg [role=button]').focus()")
+            await b.call("Input.dispatchKeyEvent", type="keyDown", key="Enter")
+            await b.wait("document.activeElement.matches('.arch-list details[open] summary')", 5)
+            await b.call("Emulation.setDeviceMetricsOverride", width=390, height=770, deviceScaleFactor=1, mobile=False)
+            await b.wait("getComputedStyle(document.querySelector('.arch-list td')).display==='block'", 5)
+            await b.js("document.querySelector('#sectionsBtn').click()")
+            assert await b.js("document.activeElement.dataset.s==='crossrepo'")
+            await b.call("Input.dispatchKeyEvent", type="keyDown", key="Escape")
+            await b.call("Input.dispatchKeyEvent", type="keyDown", key="k", modifiers=2)
+            await b.wait("document.activeElement.id==='palQ'", 5)
+            await b.js("document.activeElement.value='Notes';document.activeElement.dispatchEvent(new Event('input'))")
+            await b.call("Input.dispatchKeyEvent", type="keyDown", key="Enter")
+            await b.wait("document.querySelector('[data-tab=notes][aria-current]')", 5)
+            for _ in range(2):
+                previous = await b.js("document.documentElement.dataset.theme")
+                await b.js("document.querySelector('#themeBtn').click()")
+                assert await b.js("document.documentElement.dataset.theme") != previous
+                assert await b.js("document.querySelectorAll('.side [aria-current=page]').length===1")
             assert not b.errors, b.errors
     try:
         asyncio.run(run())

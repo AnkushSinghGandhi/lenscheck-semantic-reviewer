@@ -391,7 +391,8 @@ def run_job(ctx, spec):
         for item in spec["repos"]:
             slug, branch = _repo_branch(item)
             repos.append(_at(_clone(ctx, slug), local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})))
-        return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
+        return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only")),
+                                   "desktop": bool(ctx.get("desktop"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
     remote_policy = kind == "audit" and ctx.get("desktop") and (ctx.get("policy") or "").startswith("github:")
@@ -609,18 +610,20 @@ class Jobs:
             try:
                 sha, data = self.runner(self.ctx, spec)
                 _save(self.store, spec, sha, data, began)
-                with self.lock:
-                    job.update(state="done", sha=sha, finished_at=_now())
+                final = dict(state="done", sha=sha, finished_at=_now())
             except Exception as e:                      # a failed analysis must not kill the server
-                with self.lock:
-                    job.update(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now())
-                    job["_at"] = time.time()
+                final = dict(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now(),
+                             _at=time.time())
+                data = None
             if self.on_finished:
                 try:
-                    self.on_finished(spec, self._view(job), began)
-                except (OSError, ValueError):
+                    # Publish the terminal state only after the corresponding history entry is visible.
+                    self.on_finished(spec, self._view(dict(job, **final)), began, data)
+                except Exception:
                     # Optional desktop history cannot change the outcome of an analysis.
                     print("Could not record scan history.", file=sys.stderr)
+            with self.lock:
+                job.update(final)
 
     def submit(self, spec, who="", force=False):
         """Queue a job for this result. Returns (job view, why): why is "" when queued, else "running" (one is

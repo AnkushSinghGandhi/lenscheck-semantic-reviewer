@@ -107,6 +107,8 @@
         }
       }
     }
+    for (const entry of data.unresolved || []) edges.push({ from: entry.from_repo, kind: entry.kind,
+      to: "Unresolved", via: entry.via, match: "Destination unknown", evidence: entry.loc });
     const pick = (label, values) => el("select", { class: "inp", "aria-label": label, onchange: drawLinks },
       el("option", { value: "" }, label), values.map(value => el("option", { value }, short(value))));
     const repo = pick("All services", data.repos), kind = pick("All relationships", ["HTTP", "Task", "Writes", "Reads"]);
@@ -116,6 +118,7 @@
         (!kind.value || e.kind === kind.value));
       const connections = new Map();
       for (const edge of visible) {
+        if (edge.match === "Destination unknown") continue;
         const key = JSON.stringify([edge.from, edge.to, edge.kind, edge.match]);
         if (!connections.has(key)) connections.set(key, { ...edge, count: 0 });
         connections.get(key).count++;
@@ -130,24 +133,47 @@
         }
         return ids.get(key);
       };
+      const expand = new Map();
       for (const e of [...connections.values()].slice(0, 30)) {
         const toType = e.match === "Shared table" ? "table" : "cache";
         const label = e.kind + (e.match.startsWith("Partial") ? " ?" : "") + (e.count > 1 ? " ×" + e.count : "");
         // A middle node gives each relation its own row even when the endpoints coincide.
         const via = "via" + nodes.length;
-        nodes.push({ id: via, type: "handler", label });
+        expand.set(via, e);
+        nodes.push({ id: via, type: "handler", label: label + " →" });
         lines.push({ from: node("route", e.from), to: via }, { from: via, to: node(toType, e.to) });
       }
       graph.innerHTML = nodes.length ? LCGraph.draw({ nodes, edges: lines }) : "";
       graph.querySelectorAll("[data-g]").forEach(n => n.removeAttribute("data-g"));
+      graph.querySelectorAll("[data-id]").forEach(n => {
+        const edge = expand.get(n.dataset.id);
+        if (!edge) return;
+        n.setAttribute("role", "button");
+        n.setAttribute("tabindex", "0");
+        n.setAttribute("aria-label", "Show " + edge.kind + " evidence from " + edge.from + " to " + edge.to);
+        n.style.cursor = "pointer";
+        n.onclick = () => {
+          let first;
+          list.querySelectorAll("tbody details").forEach((details, i) => {
+            const row = visible[i];
+            details.open = ["from", "to", "kind", "match"].every(key => row[key] === edge[key]);
+            if (details.open && !first) first = details;
+          });
+          first?.querySelector("summary").focus();
+        };
+        n.onkeydown = event => {
+          if (["Enter", " "].includes(event.key)) { event.preventDefault(); n.onclick(); }
+        };
+      });
       const labels = ["From", "Relationship", "Target", "Evidence"];
       const table = el("table", { class: "t" }, el("thead", null, el("tr", null,
         labels.map(t => el("th", { scope: "col" }, t)))), el("tbody", null, visible.map(e =>
-        el("tr", null, el("td", null, short(e.from)), el("td", null, e.kind, el("div", { class: "note" }, e.match)),
-          el("td", null, short(e.to)), el("td", null, el("details", null, el("summary", null, e.via), e.evidence))))));
-      list.replaceChildren(el("p", { class: "note", role: "status" }, visible.length + " relationships · read left to right. " +
-        "A question mark means a partial match." + (connections.size > 30 ? " First 30 groups drawn. Filter to narrow the graph." : "")),
-        el("div", { class: "tw" }, table));
+        el("tr", null, el("td", { title: data.checkouts?.[e.from] }, short(e.from)), el("td", null, e.kind, el("div", { class: "note" }, e.match)),
+          el("td", { title: data.checkouts?.[e.to] }, short(e.to)), el("td", null, el("details", null,
+            el("summary", null, e.via), el("div", { class: "lib-body" }, e.evidence)))))));
+      list.replaceChildren(el("p", { class: "note", role: "status" }, visible.length + " relationships · select a relationship for evidence. " +
+        "Partial matches need verification. Unresolved destinations appear only in the table." + (connections.size > 30 ? " First 30 groups drawn. Filter to narrow the graph." : "")),
+        el("div", { class: "tw arch-list" }, table));
     }
     drawLinks();
     return el("section", { class: "card", "data-architecture": "" }, el("h2", null, "Service relationships"),

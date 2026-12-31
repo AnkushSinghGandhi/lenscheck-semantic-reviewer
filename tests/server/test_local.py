@@ -510,6 +510,13 @@ def test_watched_api_keeps_versions_and_reports_a_new_write_until_reviewed(tmp_p
     code, result = _post(server, "/api/assist", request_ai)
     assert code == 200 and "write Refund" in result["prompt"] and "What changed?" in result["prompt"]
     assert repo not in result["prompt"] and "D1" in result["ids"]
+    assert len(result["ids"]) > 1
+    for invalid in [[], ["D1", "D1"], ["D0"], ["D1", None], "D1"]:
+        assert _post(server, "/api/assist", dict(request_ai, evidence=invalid))[0] == 400
+    code, selected = _post(server, "/api/assist", dict(request_ai, evidence=["D2"]))
+    assert code == 200 and selected["ids"] == ["D2"] and "D1" not in selected["prompt"]
+    assert "comparison_flags" in selected["prompt"] and result["ticket"] != selected["ticket"]
+    assert _post(server, "/api/assist", dict(action="send", ticket=result["ticket"], evidence=["D2"]))[0] == 400
     assert _post(server, "/api/assist", dict(request_ai, before=purge["latest_id"]))[0] == 400
     assert _post(server, "/api/assist", dict(request_ai, snippets=True))[0] == 400
     diff = request(server, "compare", id=item["id"])
@@ -724,7 +731,11 @@ def test_desktop_library_uses_retained_evidence_and_checkout_boundaries(tmp_path
     assert library("note", id=note, text="verify permissions")[0] == 200
     path = tmp_path / "library.db"
     assert path.stat().st_mode & 0o777 == 0o600
-    assert any("Order" in row["symbols"] for row in library("index")[1]["map"]["rows"])
+    index = library("index")[1]["map"]
+    row = next(row for row in index["rows"] if "Order" in row["symbols"])
+    evidence = dict(kind="map", sha=index["sha"], evidence=row["evidence"])
+    assert library("evidence", **dict(evidence, sha="wrong"))[0] == 400
+    assert library("evidence", **dict(evidence, branch="other"))[0] == 400
     os.unlink(runner.store._path(*jobs_mod.target(spec)))
     server, runner = _local(tmp_path / "restart", stop, "", local_owner=True, desktop=True,
                             workspace_path=str(tmp_path / "workspace.json"))
@@ -736,7 +747,18 @@ def test_desktop_library_uses_retained_evidence_and_checkout_boundaries(tmp_path
     saved = library("list")[1]
     assert saved["notes"][0]["body"] == "verify permissions"
     assert {r["kind"] for r in saved["runs"]} == {"flow", "map"}
+    assert library("index")[1]["map"]["rows"] == index["rows"]
+    assert library("evidence", **evidence)[1]["row"]["graph"]["nodes"]
+    for run in saved["runs"]:
+        assert run["retained"]
+        artifact = library("open_run", id=run["id"])[1]
+        assert ("rows" if run["kind"] == "map" else "trace") in artifact
+        assert "sources" not in json.dumps(artifact)
     assert library("remove_trace", id=key)[0] == 200
+    assert library("relink", id=note, kind="trace", ref=key, sha=rec["sha"], title="purge")[0] == 400
+    assert library("relink", **dict(evidence, kind="endpoint", id=note, title=row["route"], route=row["route"]))[0] == 200
+    linked = library("list")[1]["notes"][0]
+    assert linked["target"]["original"]["ref"] == key and linked["body"] == "verify permissions"
     assert library("open_trace", id=key)[0] == 400
     assert library("remove_note", id=note)[0] == 200
     assert not library("list")[1]["notes"]
@@ -760,6 +782,69 @@ def test_desktop_collections_share_checkouts(tmp_path, repo, stop):
     assert change("scope", repo=repo)[1]["scope"] == repo
     assert change("select_collection", id=key)[1]["scope"] == ""
     assert json.loads(_get(server, "/api/workspace")[1])["collection"] == key
+    restarted, _ = _local(tmp_path / "restart", stop, "", local_owner=True, desktop=True,
+                          workspace_path=str(tmp_path / "workspace.json"))
+    restored = json.loads(_get(restarted, "/api/workspace")[1])
+    assert restored["collection"] == key and len(restored["repos"]) == 1
+    assert [group["members"] for group in restored["collections"]] == [[repo], [repo]]
     final = change("remove_collection", id=key)[1]
     assert not final["collection"] and len(final["repos"]) == len(final["collections"]) == 1
     assert not runner.by_key
+
+
+def test_desktop_retention_is_bounded_and_isolates_same_named_checkouts(tmp_path, stop):
+    import time
+
+    from lenscheck.server import library
+
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    repos = [tmp_path / parent / "shop" for parent in ("A", "B")]
+    for repo in repos:
+        repo.mkdir(parents=True)
+        _git(repo, "init", "-q", "-b", "main")
+        assert _post(server, "/api/workspace", dict(action="add", repo=str(repo)))[0] == 200
+    for i in range(22):
+        job = dict(id=str(i), state="done", sha=f"rev-{i}", finished_at="2026-12-30T12:00:00Z")
+        library.record({"jobs": runner}, dict(kind="review", repo=str(repos[0]), worktree=True), job,
+                       time.time(), dict(raw_diff="private", changes=[dict(route="a/", source="private")]))
+    def read(repo, action, **fields):
+        return _post(server, "/api/library", dict(repo=str(repo), action=action, **fields))
+    runs = read(repos[0], "list")[1]["runs"]
+    assert len(runs) == 22 and sum(r["retained"] for r in runs) == 20
+    assert read(repos[0], "open_run", id="0")[0] == 400
+    assert read(repos[1], "open_run", id="21")[0] == 400
+    assert read(repos[0], "open_run", id="21")[1]["rows"] == [{"route": "a/"}]
+
+
+def test_desktop_reconnect_preserves_library_and_refuses_to_merge(tmp_path, repo, stop):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+
+    def action(endpoint, operation, **params):
+        return _post(server, "/api/" + endpoint, {"repo": repo, "action": operation, **params})
+
+    assert action("workspace", "add")[0] == 200
+    assert action("workspace", "collection", name="Backend", members=[repo])[0] == 200
+    job, _ = runner.submit({"kind": "map", "repo": repo})
+    assert _settle(runner, job)["state"] == "done"
+    index = action("library", "index")[1]["map"]
+    row = next(r for r in index["rows"] if r["route"] == "orders/")
+    item = action("bookmarks", "save", sha=index["sha"], computed_at=index["at"], route=row["route"],
+                  handler=row["handler"], methods=row["methods"])[1]["items"][0]
+    ref = dict(kind="snapshot", ref=item["id"], sha=item["sha"], evidence=str(item["baseline_id"]))
+    assert action("library", "note", text="keep this", title=row["route"], **ref)[0] == 200
+    moved = str(tmp_path / "moved")
+    os.rename(repo, moved)
+    assert action("library", "evidence", **ref)[1]["row"]["handler"] == row["handler"]
+    assert action("workspace", "reconnect", path=moved)[0] == 200
+    repo = moved
+    assert action("library", "list")[1]["notes"][0]["body"] == "keep this"
+    assert action("library", "open_run", id=job["id"])[1]["rows"]
+    assert action("library", "evidence", **ref)[1]["row"]["handler"] == row["handler"]
+    assert json.loads(_get(server, "/api/workspace")[1])["collections"][0]["members"] == [moved]
+    assert action("workspace", "remove")[0] == 200
+    repo = str(tmp_path / "other")
+    os.mkdir(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    assert action("workspace", "add")[0] == 200
+    assert action("workspace", "reconnect", path=moved)[0] == 400
+    assert action("library", "list")[1]["notes"] == []

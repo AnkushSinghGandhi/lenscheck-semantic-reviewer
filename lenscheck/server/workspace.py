@@ -112,6 +112,9 @@ def change(cfg, body, allowed):
             if data.get("scope") == repo:
                 data["scope"] = ""
         elif action == "reconnect":
+            from lenscheck.server import library
+            if not allowed(repo):
+                raise ValueError("This checkout is outside the allowed paths.")
             replacement = validate(body.get("path"), allowed)
             if any(r != item and r["repo"] == replacement for r in repos):
                 raise ValueError("This repository is already open.")
@@ -120,6 +123,9 @@ def change(cfg, body, allowed):
             item.update(repo=replacement, branch="", base="")
             if data.get("scope") == repo:
                 data["scope"] = replacement
+            with library.reconnect(cfg, repo, replacement):
+                dashboard._write_json(path(cfg), data)
+            return data
         elif action == "refs":
             for field in ("branch", "base"):
                 if field in body:
@@ -225,7 +231,7 @@ def summary(cfg, allowed, tracked):
                 history.reconcile(conn, runner.store, repo, entry.get("current") or "")
                 views = history.views(conn, runner.store, repo, _resolver(cfg, repo))
                 entry["bookmarks"] = [{k: v.get(k) for k in ("id", "route", "handler", "methods", "branch",
-                                      "sha", "watch", "state", "computed_at", "stale")} for v in views]
+                                      "sha", "watch", "state", "computed_at", "stale", "baseline_id")} for v in views]
                 entry["watching"] = sum(v["watch"] for v in views)
                 all_views.extend(views)
             data["watched"] = history.inbox(all_views)

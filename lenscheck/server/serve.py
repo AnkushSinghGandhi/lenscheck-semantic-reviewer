@@ -166,7 +166,7 @@ def make_handler(cfg):
     if developer and (not local_session or not cfg.get("jobs") or cfg.get("app") == "dashboard"):
         raise ValueError("The desktop profile requires a local, loopback-only server.")
     if developer:
-        cfg["jobs"].on_finished = lambda spec, job, began: library.record(cfg, spec, job, began)
+        cfg["jobs"].on_finished = lambda spec, job, began, data: library.record(cfg, spec, job, began, data)
     chooser = picker.command() if local_session else None
     def compare_saved(body, allowed):
         return workspace.bookmarks(cfg, {**body, "action": "compare"}, allowed)

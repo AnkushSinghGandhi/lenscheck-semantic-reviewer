@@ -217,7 +217,7 @@
     const R = v.data;
     S.status.textContent = LCJobs.note(v) + (R && R.pr ? " · base: " + R.pr.base_from : "");
     const key = v.sha + "|" + v.computed_at;          // a Refresh at the same commit is new data too
-    if (R && key !== S.shown) { S.shown = key; draw(R); }
+    if (R && key !== S.shown) { S.shown = key; S.coverage = null; draw(R); }
     else if (!R) S.body.textContent = "";
   }
 
@@ -260,10 +260,23 @@
     b.textContent = "";
     S.R = R;
     S.files = R.raw_diff ? LCDiff.parse(R.raw_diff) : [];
-    S.open = new Set();
+    const prior = L.desktop?.previous();
+    S.back = prior && prior.key === S.shown ? prior : null;
+    if (S.back) S.tab = S.back.tab;
+    S.open = new Set(S.back?.open);
     LCGraph.onNode = (loc, node) => source(loc, node.closest(".ip-detail"));
-    b.append(headline(R), changed(R), rules(R), reach(R), blast(R), egress(R), unseen(R), files(R));
-    if (S.p.f) focus(S.p.f);
+    b.append(headline(R));
+    if (L.desktop && !S.p.demo && R.head && R.changes?.length) {
+      const overlay = () => L.desktop.library.coverageControls(S, R.head, () => {
+        controls.replaceWith(controls = overlay());
+        drawChanges();
+      });
+      let controls = overlay();
+      b.append(controls);
+    }
+    b.append(changed(R), rules(R), reach(R), blast(R), egress(R), unseen(R), files(R));
+    if (S.back) L.desktop.restored();
+    else if (S.p.f) focus(S.p.f);
   }
 
   function headline(R) {
@@ -296,7 +309,7 @@
   /* what changed: filters, and each row opens into its graph, diff and places to read */
   function changed(R) {
     S.cs = (R.changes || []).slice().sort(worst);
-    S.filt = { sev: new Set(Object.keys(ORDER)), kind: new Set(KINDS.map(k => k[0])), q: "" };
+    S.filt = S.back?.filters || { sev: new Set(Object.keys(ORDER)), kind: new Set(KINDS.map(k => k[0])), q: "" };
     S.list = el("div");
     S.filtBox = S.cs.length ? filters() : null;
     const c = card("What changed", "Endpoints and jobs whose behaviour changed, worst first. Open one for its flow " +
@@ -307,7 +320,7 @@
   function filters() {
     const box = el("div", { class: "filters", "data-g": "filters" });
     const n = (pred) => S.cs.filter(pred).length;
-    const q = el("input", { class: "inp", type: "search", placeholder: "Search route or reason", "aria-label": "Search changes",
+    const q = el("input", { class: "inp", type: "search", placeholder: "Search route or reason", "aria-label": "Search changes", value: S.filt.q,
                             style: "min-width:220px", "data-g": "search" });
     q.addEventListener("input", () => { S.filt.q = q.value.trim().toLowerCase(); drawChanges(); });
     const chip = (set, k, label, count, g) => {
@@ -344,7 +357,8 @@
       const row = el("tr", { class: "ip-row", "data-route": c.route },
         el("td", null, x), el("td", null, sev(c.sev)),
         el("td", { "data-g": G_CH[kindKey(c.kind)], style: "white-space:nowrap" }, String(c.kind || "").toLowerCase()),
-        el("td", null, code(c.route)), el("td", { "data-g": "auth" }, c.auth || ""), el("td", { "data-g": "why" }, md(c.why)),
+        el("td", null, code(c.route), S.coverage ? el("div", null, L.desktop.library.coverage(S.coverage, c)) : null),
+        el("td", { "data-g": "auth" }, c.auth || ""), el("td", { "data-g": "why" }, md(c.why)),
         look ? el("td", null, L.drillBtns(rowOf(c.route, c.tables, c.kind === "REMOVED ENDPOINT"), ["map", "trace", "shared"])) : null);
       x.addEventListener("click", () => toggle(c));
       tb.append(row);
@@ -384,6 +398,7 @@
     const tabs = el("div", { class: "seg", role: "group", "aria-label": "Show" }, TABS.map(([k, label, g]) =>
       el("button", { type: "button", "aria-pressed": String(S.tab === k), "data-g": g,
         onclick: () => { S.tab = k; drawChanges(); } }, label)));
+    if (S.coverage) box.append(L.desktop.library.coverage(S.coverage, c, true));
     if (c.detail) box.append(el("p", { class: "note" }, md(c.detail)));
     box.append(tabs, body);
     if (S.tab === "diff") {
@@ -550,5 +565,6 @@
   function unmount() { stop(); S = null; }
 
   window.LCViews = window.LCViews || {};
-  window.LCViews.impact = { mount: mount, unmount: unmount };
+  window.LCViews.impact = { mount, unmount, capture: () => S?.R ? {
+    key: S.shown, filters: S.filt, open: [...S.open], tab: S.tab } : null };
 })();

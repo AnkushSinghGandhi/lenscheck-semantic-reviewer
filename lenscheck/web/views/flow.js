@@ -125,6 +125,7 @@
       return;
     }
     LCFlow.render(S.out, v.data);
+    L.desktop?.restored();
   }
 
   function mount(host, p) {

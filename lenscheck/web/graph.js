@@ -99,6 +99,10 @@
     var full = svgs[0].getAttribute("viewBox").split(" ").map(Number), v = full.slice();
     var min = opts.min || 1, max = opts.max || 4;            // zoom level = full width / visible width
     var apply = function () { svgs.forEach(function (s) { s.setAttribute("viewBox", v.join(" ")); }); };
+    if (opts.viewBox && opts.viewBox.length === 4 && opts.viewBox.every(Number.isFinite)) {
+      v = opts.viewBox.slice();
+      apply();
+    }
     var scale = function (f) {
       var k = Math.min(max, Math.max(min, full[2] / v[2] * f)), cx = v[0] + v[2] / 2, cy = v[1] + v[3] / 2;
       v[2] = full[2] / k; v[3] = full[3] / k; v[0] = cx - v[2] / 2; v[1] = cy - v[3] / 2;
