@@ -28,6 +28,7 @@ import argparse
 import hmac
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -45,7 +46,7 @@ from lenscheck.repo import map as map_repo           # noqa: E402
 from lenscheck.rules import policy as policy_mod                           # noqa: E402
 from lenscheck.server import access as access_mod                           # noqa: E402
 from lenscheck.server import jobs as jobs_mod                               # noqa: E402
-from lenscheck.server import assistance, library, picker, workspace
+from lenscheck.server import assistance, library, picker, tracking, workspace
 from lenscheck.server.dashboard import _write_json as dash_write            # noqa: E402
 from lenscheck.gitutil import is_url, git_toplevel, sh, current_branch   # noqa: E402
 
@@ -63,7 +64,6 @@ OLD_PAGES = {"/": ("impact", _REVIEW_KEYS), "/app": ("impact", _REVIEW_KEYS),
                                 "crossrepo": "others", "explain": "explain"})}
 # the dashboard's views that live in their own file (web/views/<name>.js), served by exact name only
 VIEW_FILES = {f"/views/{name}.js" for name in ("impact", "map", "invariants", "crossrepo", "flow", "audit", "tracked")}
-TRACKED_LOCK = threading.Lock()     # one writer at a time for tracked.json
 
 
 def _external_url(url):
@@ -89,6 +89,15 @@ def source_snippet(repo, ref, rel, line, ctx=6):
     """A few source lines around `line` of `rel`. `ref="WORKTREE"` reads the file straight off disk
     (what the whole-repo map analyzed — works regardless of where the git root sits); any other ref
     reads that exact git snapshot via `git show`. `{found: False}` if missing."""
+    if ref and ref.startswith("wt-"):
+        try:
+            if jobs_mod.worktree_sha(repo) == ref:
+                snippet = source_snippet(repo, "WORKTREE", rel, line, ctx)
+                if jobs_mod.worktree_sha(repo) == ref:
+                    return snippet
+        except ValueError:
+            pass
+        return {"found": False, "path": rel, "line": line}
     if ref in (None, "", "WORKTREE"):
         # `rel` comes from the request: an absolute path makes os.path.join drop `repo` entirely, and
         # `../` (or a symlink) walks out of it — resolve first and refuse anything outside the repo
@@ -101,8 +110,8 @@ def source_snippet(repo, ref, rel, line, ctx=6):
                 return _snippet_from(f.read(), rel, line, ctx)
         except OSError:
             return {"found": False, "path": rel, "line": line}
-    for r in ([ref, "HEAD"] if ref and ref != "HEAD" else ["HEAD"]):     # fall back to HEAD
-        text = sh("git", "-C", repo, "show", f"{r}:{rel}")
+    if not ref.startswith("-"):
+        text = sh("git", "-C", repo, "show", f"{ref}:{rel}")
         if text:
             return _snippet_from(text, rel, line, ctx)
     return {"found": False, "path": rel, "line": line}
@@ -123,26 +132,6 @@ def _confirmed_in(path):
         return []
     return [c["id"] for c in rules if isinstance(c, dict) and c.get("confirmed") and c.get("id")] \
         if isinstance(rules, list) else []
-
-
-def _tracked_path(cfg):
-    """tracked.json beside the saved results, not inside them (prune() deletes old results): hosted <out>/, local
-    ~/.cache/lenscheck/. On a team server it is the team's list; locally it is yours."""
-    return os.path.join(os.path.dirname(cfg["jobs"].store.root), "tracked.json")
-
-
-def _read_tracked(path):
-    """{"items": [...]}; none yet is an empty list. A damaged file raises ValueError, so nothing overwrites it."""
-    if not os.path.exists(path):
-        return {"items": []}
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError) as e:
-        raise ValueError(f"{path} is unreadable ({e}): fix or move it") from None
-    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-        raise ValueError(f"{path} is not a tracked-findings file: fix or move it")
-    return data
 
 
 def _load_demos(demo_dir):
@@ -166,7 +155,20 @@ def make_handler(cfg):
     if developer and (not local_session or not cfg.get("jobs") or cfg.get("app") == "dashboard"):
         raise ValueError("The desktop profile requires a local, loopback-only server.")
     if developer:
-        cfg["jobs"].on_finished = lambda spec, job, began, data: library.record(cfg, spec, job, began, data)
+        def record_scan(spec, job, began, data):
+            try:
+                if spec["kind"] == "map" and job["state"] == "done":
+                    workspace.observe_maps(cfg, spec["repo"])
+                if spec["kind"] == "audit" and job["state"] == "done":
+                    tracking.revisit_verified(cfg, spec, job)
+            finally:
+                library.record(cfg, spec, job, began, data)
+
+        cfg["jobs"].on_finished = record_scan
+        try:
+            workspace.observe_maps(cfg)
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+            print(workspace.RECOVERY, file=sys.stderr)
     chooser = picker.command() if local_session else None
     def compare_saved(body, allowed):
         return workspace.bookmarks(cfg, {**body, "action": "compare"}, allowed)
@@ -303,8 +305,8 @@ def make_handler(cfg):
 
         def _workspace(self):
             try:
-                with TRACKED_LOCK:
-                    items = _read_tracked(_tracked_path(cfg))["items"]
+                with tracking.LOCK:
+                    items = tracking.read(tracking.path(cfg))["items"]
                 snapshot = workspace.summary(cfg, self._repo_ok, items)
             except ValueError as exc:
                 return self._json(409, {"error": str(exc)})
@@ -455,7 +457,7 @@ def make_handler(cfg):
                     if not g("path"):
                         return self._json(400, {"error": "no path given"}) or True
                     ref = g("ref") or "HEAD"
-                    self._json(200, source_snippet(clone, "WORKTREE" if ref.startswith("wt-") else ref, g("path"),
+                    self._json(200, source_snippet(clone, ref, g("path"),
                                                    int(g("line", "1")), int(g("ctx", "6"))))
             else:
                 return False
@@ -682,10 +684,10 @@ def make_handler(cfg):
 
         def _tracked_get(self):
             """Every tracked finding. A recheck whose audit has finished is settled here (its verdict written)."""
-            path = _tracked_path(cfg)
-            with TRACKED_LOCK:
+            path = tracking.path(cfg)
+            with tracking.LOCK:
                 try:
-                    data = _read_tracked(path)
+                    data = tracking.read(path)
                 except ValueError as e:
                     return self._json(500, {"error": str(e)})
                 if any([self._settle_recheck(it) for it in data["items"]]):
@@ -693,8 +695,8 @@ def make_handler(cfg):
             return self._json(200, {"items": data["items"]})
 
         def _settle_recheck(self, item):
-            """Write a pending recheck's verdict once its audit is done. Only a fresh audit counts: the job asked
-            for, or (job forgotten after a restart) a result computed after the recheck was asked."""
+            """Only complete audits can verify a fix. Desktop results must also match the requested
+            job and current checkout, including after a restart."""
             rc = item.get("recheck") or {}
             if rc.get("state") != "pending":
                 return False
@@ -706,6 +708,10 @@ def make_handler(cfg):
             rec = jobs.store.get(*jobs_mod.target(spec))
             if job and job["state"] == "failed":
                 rc.update(state="done", verdict="failed", error=job["error"], at=jobs_mod._now())
+            elif rec and not tracking.can_verify(jobs, spec, rec, rc.get("job"), desktop=developer):
+                rc.update(state="done", verdict="failed", at=jobs_mod._now(),
+                          error="Audit incomplete, stale or superseded. Check unread files and press Recheck again.")
+                item["status"] = "open"
             elif rec and (job or rec.get("computed_at", "") >= rc["asked_at"]):
                 rows = jobs_mod.audit_rows(item["repo"], item.get("branch"), rec["sha"], rec["data"])
                 rc.update(state="done", sha=rec["sha"], at=jobs_mod._now(), **jobs_mod.recheck_verdict(item, rows))
@@ -738,10 +744,10 @@ def make_handler(cfg):
             if not isinstance(body, dict):
                 return self._json(400, {"error": "send a JSON object"})
             action, by, now = body.get("action"), who["email"] or who["user"] or "someone", jobs_mod._now()
-            path = _tracked_path(cfg)
-            with TRACKED_LOCK:
+            path = tracking.path(cfg)
+            with tracking.LOCK:
                 try:
-                    data = _read_tracked(path)
+                    data = tracking.read(path)
                 except ValueError as e:                   # never overwrite a file we could not read
                     return self._json(409, {"error": str(e)})
                 items = data["items"]
@@ -758,7 +764,7 @@ def make_handler(cfg):
                     item.update(repo=repo, branch=branch, sev=row["sev"], sha=str(body.get("sha") or "")[:40],
                                 status="open", by=by, at=now, note="", recheck=None,
                                 history=[{"at": now, "by": by, "event": "tracked", "detail": f"{row['sev']} {item['why']}"}])
-                    item["id"] = jobs_mod._hash(repo, branch, item["kind"], item["route"], item["handler"], item["rule"])
+                    item["id"] = tracking.identity(item)
                     if any(it["id"] == item["id"] for it in items):
                         return self._json(409, {"error": "already tracked"})
                     items.append(item)
@@ -817,7 +823,7 @@ def make_handler(cfg):
             for spec in specs:
                 try:
                     runner = cfg["jobs"]
-                    if developer and spec["kind"] == "audit":
+                    if developer and spec["kind"] in ("audit", "map", "review"):
                         # A new local revision is independent of a recent scan of the previous revision.
                         job, why = runner.submit(spec, name)
                         if why == "fresh":

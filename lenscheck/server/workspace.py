@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from lenscheck import gitutil
 from lenscheck.repo import map as repo_map
 from lenscheck.rules import policy
-from lenscheck.server import dashboard, history, jobs
+from lenscheck.server import dashboard, history, jobs, tracking
 
 VIEWS = ("overview", "impact", "audit", "map", "flow", "crossrepo", "search", "library", "inv", "tracked")
 KINDS = ("audit", "review", "map", "flow", "invariants", "blame", "crossrepo")
@@ -123,8 +123,15 @@ def change(cfg, body, allowed):
             item.update(repo=replacement, branch="", base="")
             if data.get("scope") == repo:
                 data["scope"] = replacement
-            with library.reconnect(cfg, repo, replacement):
-                dashboard._write_json(path(cfg), data)
+            original = read(cfg)
+            with tracking.reconnect(cfg, repo, replacement):
+                try:
+                    with library.reconnect(cfg, repo, replacement):
+                        dashboard._write_json(path(cfg), data)
+                except Exception:
+                    if read(cfg) != original:
+                        dashboard._write_json(path(cfg), original)
+                    raise
             return data
         elif action == "refs":
             for field in ("branch", "base"):
@@ -151,9 +158,12 @@ def _saved(runner, repo, branch, available):
     elif rec:
         try:
             state = "fresh" if runner.resolver(runner.ctx, spec) == rec["sha"] else "stale"
-            if not isinstance(data.get("rows"), list) or data.get("incomplete") or data.get("error"):
+            if not isinstance(data.get("rows"), list) or data.get("incomplete") or data.get("unread") or data.get("error"):
                 state = "incomplete"
-            status.update(state=state, error=data.get("error"))
+            error = data.get("error")
+            if data.get("unread"):
+                error = "Could not read " + ", ".join(data["unread"][:5]) + ". Fix these files and rescan."
+            status.update(state=state, error=error)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             status.update(state="failed", error=str(exc))
     return status, data
@@ -238,6 +248,20 @@ def summary(cfg, allowed, tracked):
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         data["watched"] = {"count": 0, "changes": [], "recheck": [], "map_needed": [], "error": RECOVERY}
     return data
+
+
+def observe_maps(cfg, repo=None):
+    """Record each completed map before another job can replace it. Replay the last
+    durable result on startup if the previous process stopped after saving its cache."""
+    directory = os.path.dirname(path(cfg))
+    legacy = os.path.join(directory, "saved-apis.json")
+    if not (os.path.exists(legacy) or os.path.exists(os.path.join(directory, "history.db"))):
+        return
+    with LOCK, dashboard.repo_lock(legacy), closing(history.connect(directory)) as conn:
+        history.migrate(conn, legacy)
+        repos = [repo] if repo else [r[0] for r in conn.execute("SELECT DISTINCT repo FROM bookmarks")]
+        for rid in repos:
+            history.reconcile(conn, cfg["jobs"].store, rid, "")
 
 
 def _current(repo):

@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 import time
 import zlib
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 
 from lenscheck.server import history, jobs, workspace
 
@@ -112,7 +112,8 @@ def _artifact(kind, data):
 
 def _scope(spec):
     if spec["kind"] == "crossrepo":
-        return " · ".join(spec["repos"])
+        return " · ".join(repo + ("@" + branch if branch else "")
+                          for repo, branch in map(jobs._repo_branch, spec["repos"]))
     if spec["kind"] == "review":
         label = (spec.get("commit") or spec.get("merge") or
                  ("PR #" + str(spec["pr"]) if spec.get("pr") else
@@ -233,9 +234,36 @@ def _target(body):
     return target
 
 
+def _note_evidence(db, cfg, repo, branch, sha, target, cache, methods=None):
+    """Resolve direct map/finding notes and older notes against their original artifact."""
+    kind = {"endpoint": "map", "finding": "audit"}.get(target["kind"])
+    if not kind:
+        return
+    key = (branch, kind, sha)
+    if key not in cache:
+        _, _, payload = _read(db, repo, branch, kind, cfg["jobs"], sha)
+        cache[key] = {_identity(r): r for r in (payload or {}).get("rows", [])}
+    rows = cache[key]
+    if target.get("evidence"):
+        return target["evidence"] in rows
+    matches = [k for k, r in rows.items()
+               if all(not target.get(field) or r.get(field) == target[field]
+                      for field in ("route", "loc", "rule", "handler"))
+               and (methods is None or r.get("methods") == methods)]
+    if len(matches) == 1 and (target.get("route") or target.get("handler")):
+        target["evidence"] = matches[0]
+        return True
+    return False
+
+
 def _notes(db, cfg, repo):
     notes = [dict(r, target=json.loads(r["target"])) for r in db.execute(
         "SELECT * FROM notes WHERE repo=? ORDER BY at DESC", (repo,))]
+    cache = {}
+    for note in notes:
+        available = _note_evidence(db, cfg, repo, note["branch"], note["sha"], note["target"], cache)
+        if available is not None:
+            note["detached"] = not available
     snapshots = [n for n in notes if n["target"]["kind"] == "snapshot" and n["target"].get("evidence")]
     if snapshots:
         with closing(history.connect(os.path.dirname(workspace.path(cfg)))) as conn:
@@ -257,7 +285,8 @@ def handle(cfg, body, allowed):
         raise ValueError("Choose an open repository.")
     action = body.get("action")
     key = _text(body, "id", 64)
-    with database(cfg) as db:
+    lock = workspace.LOCK if action in ("note", "remove_note", "relink") else nullcontext()
+    with lock, database(cfg) as db:
         if action == "index":
             return _index(db, cfg, entry)
         if action == "evidence":
@@ -308,6 +337,8 @@ def handle(cfg, body, allowed):
                     return {"id": key}
             else:
                 target = _target(body)
+                _note_evidence(db, cfg, repo, _text(body, "branch", 512), _text(body, "sha", 128, True),
+                               target, {}, body.get("methods"))
                 key = secrets.token_hex(12)
                 db.execute("INSERT INTO notes VALUES(?,?,?,?,?,?,?,?)",
                            (key, repo, _text(body, "title", 512, True), _text(body, "branch", 512),

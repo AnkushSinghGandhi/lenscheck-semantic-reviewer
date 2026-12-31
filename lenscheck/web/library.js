@@ -348,11 +348,10 @@ window.createLibrary = function (L, tools) {
         if (matches.length === 1 && ref.kind === "snapshot" && ref.evidence) {
           actions.append(target({ ...r, ...ref, type: "Snapshot" }));
         } else if (matches.length === 1 && matches[0].sha === r.sha) actions.append(target(matches[0]));
-        else {
-          actions.append(el("span", { class: "chip" }, "Detached"));
-          if (ref.evidence && ["finding", "endpoint"].includes(ref.kind))
-            actions.append(target({ ...r, ...ref, type: ref.kind === "finding" ? "Finding" : "Endpoint" }));
-        }
+        else if (!r.detached && ref.evidence && ["finding", "endpoint"].includes(ref.kind)) {
+          actions.append(el("span", { class: "chip" }, "Historical"),
+            target({ ...r, ...ref, type: ref.kind === "finding" ? "Finding" : "Endpoint" }));
+        } else actions.append(el("span", { class: "chip" }, "Detached"));
         actions.append(button("Relink", () => relink(r, candidates)), button("Edit", () => editNote(r)));
       }
       if (["Note", "Trace"].includes(r.type)) actions.append(button("Delete", async () => {

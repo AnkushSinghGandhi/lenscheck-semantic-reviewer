@@ -3254,7 +3254,7 @@ function hashOf(s,p){const q=new URLSearchParams();for(const k in p||{})if(p[k]!
 let ROUTED=null;   // the address go() last showed
 function setParams(s,p){   // no re-route; and while a navigation is pending, a late view must not pull the address back
   if(location.hash!==ROUTED)return;
-  history.replaceState(null,"",location.pathname+location.search+hashOf(s,p));ROUTED=location.hash}
+  history.replaceState(history.state,"",location.pathname+location.search+hashOf(s,p));ROUTED=location.hash}
 function invRule(id){   // a rule id → the statement the Invariants table is keyed by
   for(const r of OK_REPOS)for(const f of (r.invariants&&r.invariants.findings)||[])if(f.id===id&&f.stmt)return f.stmt;
   return id;

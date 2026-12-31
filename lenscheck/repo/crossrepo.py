@@ -27,7 +27,7 @@ def _resolve(spec):
     For a branch, check it out into a throwaway git worktree so the caller's
     working tree is never touched (non-destructive, parallel-safe)."""
     repo, sep, branch = spec.rpartition("@")
-    if not sep or not os.path.isdir(repo):      # no '@', or left side isn't a dir -> plain path
+    if not sep or os.path.isdir(spec) or not os.path.isdir(repo):      # no '@', or left side isn't a dir -> plain path
         repo, branch = spec, None
     base = os.path.basename(os.path.abspath(repo)) or repo
     if not branch:

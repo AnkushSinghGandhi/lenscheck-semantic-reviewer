@@ -656,6 +656,27 @@ def test_desktop_restores_open_repositories_and_finds_real_issues(tmp_path, monk
             await b.js(metric + ".click()")
             await b.wait("document.querySelector('#auditRoot .ws-item')", 10)
             assert await b.js("document.querySelectorAll('#auditRoot .ws-item').length") == count
+            # Back returns to the same filtered entry. A new metric click always shows its count.
+            for symbol in ("high", "critical"):
+                await b.js("document.querySelector('[data-s=overview]').click()")
+                selector = f"document.querySelector('[data-metric={symbol}]')"
+                await b.wait("!document.querySelector('#s-overview').hidden", 5)
+                await b.js(selector + ".click()")
+                await b.wait("!document.querySelector('#s-audit').hidden", 5)
+                await b.js("""{const term=document.querySelector('#auditRoot input[type=search]');
+                    term.value='absent';term.dispatchEvent(new Event('input',{bubbles:true}));
+                    document.querySelector('[data-s=overview]').click()}""")
+                await b.wait("!document.querySelector('#s-overview').hidden", 5)
+                await b.js("history.back()")
+                await b.wait("!document.querySelector('#s-audit').hidden", 5)
+                assert await b.js("document.querySelector('#auditRoot input[type=search]').value") == "absent"
+                await b.js("history.forward()")
+                await b.wait("!document.querySelector('#s-overview').hidden", 5)
+                expected = await b.js("Number(" + selector + ".querySelector('.val').textContent)")
+                await b.js(selector + ".click()")
+                await b.wait("!document.querySelector('#s-audit').hidden", 5)
+                assert await b.js("document.querySelector('#auditRoot input[type=search]').value") == ""
+                assert await b.js("document.querySelectorAll('#auditRoot .ws-item').length") == expected
             assert not await b.js("!!document.querySelector('#auditRoot [data-assist]')")
             await b.js("document.querySelector('#preferences').click();document.querySelector('dialog[open] input').click()")
             await b.wait("document.querySelector('.ai-settings select')", 10)
@@ -773,6 +794,8 @@ def test_desktop_watches_a_saved_api_and_reviews_a_new_write(tmp_path, monkeypat
             await b.go(url + "#overview")
             await b.wait("document.querySelector('#s-overview .head .pri:not([disabled])')", 10)
             assert await b.js("document.querySelector('[data-watched] [data-count]').textContent") == "0"
+            await b.wait("document.querySelector('[data-watched]').innerText.includes('need a map')", 5)
+            assert not await b.js("document.querySelector('[data-watched]').innerText.includes('No changes')")
             await b.js("document.querySelector('#s-overview .head .pri').click()")
             for _ in range(240):
                 count = await b.js("fetch('api/workspace',{cache:'no-store'}).then(r=>r.json()).then(d=>d.watched.count)")
@@ -1088,7 +1111,7 @@ def test_desktop_reviews_uncommitted_changes_without_touching_git(tmp_path, monk
 
 def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome):
     from test_jobs import _post
-    repos = [tmp_path / "store", tmp_path / "backoffice"]
+    repos = [tmp_path / "store@v2", tmp_path / "backoffice"]
     httpd = _serve_local(tmp_path, "", desktop=True)
     url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
     for repo in repos:
@@ -1157,6 +1180,12 @@ def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome)
             await b.js("location.hash='crossrepo?repos=" + ",".join(map(str, repos)) + "'")
             await b.wait("document.querySelector('[data-architecture] svg')", 20)
             assert await b.js("document.querySelector('[data-architecture] table').innerText.includes('Shared table')")
+            assert await b.js("document.querySelector('.xr-pick .mono').textContent.endsWith('store@v2')")
+            saved_architecture = await b.js("location.href")
+            await b.go("about:blank")
+            await b.go(saved_architecture)
+            await b.wait("document.querySelector('[data-architecture] svg')", 20)
+            assert await b.js("document.querySelector('.xr-pick .mono').textContent.endsWith('store@v2')")
             await b.js("document.querySelector('[data-architecture] svg [role=button]').focus()")
             await b.call("Input.dispatchKeyEvent", type="keyDown", key="Enter")
             await b.wait("document.activeElement.matches('.arch-list details[open] summary')", 5)

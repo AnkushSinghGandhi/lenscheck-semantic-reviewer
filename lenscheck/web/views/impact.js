@@ -267,7 +267,7 @@
     LCGraph.onNode = (loc, node) => source(loc, node.closest(".ip-detail"));
     b.append(headline(R));
     if (L.desktop && !S.p.demo && R.head && R.changes?.length) {
-      const overlay = () => L.desktop.library.coverageControls(S, R.head, () => {
+      const overlay = () => L.desktop.library.coverageControls(S, R.head_revision || R.head, () => {
         controls.replaceWith(controls = overlay());
         drawChanges();
       });
@@ -393,7 +393,8 @@
   }
 
   function detail(c) {
-    const R = S.R || {}, box = el("div", { class: "ip-detail", "data-ref": (c.kind === "REMOVED ENDPOINT" ? R.base : R.head) || "" });
+    const R = S.R || {}, box = el("div", { class: "ip-detail", "data-ref":
+      (c.kind === "REMOVED ENDPOINT" ? R.base_revision || R.base : R.head_revision || R.head) || "" });
     const body = el("div");
     const tabs = el("div", { class: "seg", role: "group", "aria-label": "Show" }, TABS.map(([k, label, g]) =>
       el("button", { type: "button", "aria-pressed": String(S.tab === k), "data-g": g,
@@ -434,7 +435,7 @@
     LCJobs.request("api/source?repo=" + encodeURIComponent(S.p.repo) + "&ref=" + encodeURIComponent(ref) +
       "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
       box.textContent = "";
-      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — not found at " + ref)); return; }
+      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — Source unavailable for this revision")); return; }
       box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + ref),
         el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
           el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));

@@ -14,6 +14,22 @@ BLAME_SNAPSHOTS = 8
 
 def run(work):
     kind = work["kind"]
+    if kind in ("map", "audit") and _worktree(work):
+        from lenscheck.gitutil import worktree_snapshot
+        with tempfile.TemporaryDirectory(prefix="lc_tree_") as tree:
+            snapshot = worktree_snapshot(work["path"], tree)
+            if snapshot.sha != work["sha"]:
+                raise ValueError("Working tree changed during capture. Scan again.")
+            data = _scan(dict(work, path=tree))
+        data.update(checked_out=snapshot.branch, commit=snapshot.head)
+        data["unread"] = sorted(set(data["unread"]) | {p for p in snapshot.skipped if p.endswith(".py")})
+        data["incomplete"] = bool(data["unread"])
+        return data
+    return _scan(work)
+
+
+def _scan(work):
+    kind = work["kind"]
     if kind == "audit":
         return _audit(work)
     if kind == "map":
@@ -42,7 +58,9 @@ def run(work):
                                      crossrepo=work.get("others") or None,
                                      accepted=policy.accepted_for({"accepted": work.get("accepted") or []},
                                                                   work["repo"]), mode=work.get("mode"),
-                                     worktree=work.get("worktree"))["review"]
+                                     worktree=work.get("worktree"), verify_worktree=True)["review"]
+        review["head_revision"] = review["head"] if work.get("worktree") else head
+        review["base_revision"] = base
         review["rules_file"] = inv is not None
         review["rules_changed"] = rules != new_rules
         if work.get("pr"):
@@ -90,7 +108,8 @@ def _audit(work):
     from lenscheck.rules import enforce
     with tempfile.TemporaryDirectory(prefix="lc_audit_") as snap:
         tree = _snapshot(work, snap)
-        eps = analyze_repo(tree)
+        index = map_repo.RepoIndex(tree)
+        eps = analyze_repo(tree, index=index)
         m = map_repo.build_map(tree, eps=eps, mode=work.get("mode") or "balanced")
     rows, app_of = [], {}
     for a in m["apps"]:
@@ -114,7 +133,8 @@ def _audit(work):
             rows.append({"kind": "rule", "rule": rid, "app": app_of.get(route, ""), "route": route, "sev":
                          enforce.SEV.get(inv.get("severity"), enforce.MED), "why": f"{title}: {why}" if why else title,
                          "loc": loc, "known": route in known, "tables": [], "tags": []})
-    return {"rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus),
+    return {"unread": index.skipped, "incomplete": bool(index.skipped),
+            "rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus),
             "mode": work.get("mode") or "balanced"}
 
 

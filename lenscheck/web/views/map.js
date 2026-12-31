@@ -351,7 +351,7 @@
           const cancel = el("button", { type: "button", class: "btn ghost" }, "Cancel");
           const preview = el("div", { class: "callout" },
             "Removes " + p + " old automatic version" + (p === 1 ? "" : "s") + " (~" + size(st.prunable_bytes) +
-            "). Saved, baseline, reviewed and latest versions stay.",
+            "). Saved, baseline, reviewed, latest and note-linked versions stay.",
             el("div", { class: "ws-actions", style: "margin-top:8px" }, ok, cancel));
           ok.addEventListener("click", () => loadBookmarks("cleanup", {}, ok));
           cancel.addEventListener("click", () => { preview.remove(); shown = false; });
@@ -392,7 +392,7 @@
 
         const history = el("div", { class: "mv-history", style: "padding:0 16px 8px" });
         const box = el("div", { class: "mv-compare" });
-        if (item.branch_switched && !S.recovery) {
+        if (item.state === "branch_switched" && !S.recovery) {
           const across = el("button", { type: "button", class: "btn", "data-across": "",
             onclick: () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box) }, "Compare across branches");
           const rebase = el("button", { type: "button", class: "btn", "data-rebase": "",
@@ -418,7 +418,8 @@
         }
         const versions = item.versions || [];
         const option = v => el("option", { value: String(v.id) },
-          L.localTime(v.computed_at) + " · " + L.shortSha(v.sha) +
+          L.localTime(v.computed_at) + (v.checked_out ? " · " + v.checked_out : "") +
+          (v.commit ? " · " + L.shortSha(v.commit) : "") + " · " + L.shortSha(v.sha) +
           (v.id === item.baseline_id ? " · baseline" : "") +
           (v.id === item.reviewed_id ? " · reviewed" : "") +
           (v.id === item.latest_id ? " · latest" : "") +
@@ -434,6 +435,7 @@
         const pair = (bId, aId) => {
           beforeSel.value = String(bId);
           afterSel.value = String(aId);
+          checkVersion();
           compare(item, Number(beforeSel.value), Number(afterSel.value), box);
         };
         const since = el("button", { type: "button", class: "btn", disabled: one,
@@ -446,6 +448,12 @@
           onclick: () => loadBookmarks("review", { id: item.id, obs: Number(afterSel.value) }, review) }, "Mark reviewed");
         const baseline = el("button", { type: "button", class: "btn", "data-baseline": "",
           onclick: () => loadBookmarks("baseline", { id: item.id, obs: Number(afterSel.value) }, baseline) }, "Set as baseline");
+        function checkVersion() {
+          const selected = versions.find(v => v.id === Number(afterSel.value));
+          review.disabled = baseline.disabled = !selected?.complete;
+        }
+        afterSel.addEventListener("change", checkVersion);
+        checkVersion();
         history.append(el("div", { class: "ws-actions" }, el("label", null, "Before ", beforeSel),
           el("label", null, "After ", afterSel)),
           el("div", { class: "ws-actions", style: "margin-top:8px" }, since, against, cmp, review, baseline), box);
@@ -455,7 +463,7 @@
         const last = S.back?.pairs?.[item.id];
         if (last && [last.before, last.after].every(id => versions.some(v => v.id === id)))
           pending.push(() => pair(last.before, last.after));
-        else if (S.compare && S.id === item.id)
+        else if (S.compare && S.id === item.id && ["changed", "no_change"].includes(item.state))
           pending.push(() => compare(item, Number(item.reviewed_id), Number(item.latest_id), box));
       }
       S.body.append(row);
@@ -486,7 +494,7 @@
     if (L.desktop && !snapshot) box.append(el("div", { class: "ws-actions" },
       kindOf(e) === "http" ? pin(e) : null, el("button", { class: "btn", onclick: () =>
         L.desktop.library.editNote({ repo: S.p.repo, title: e.route || e.handler, kind: "endpoint",
-          route: e.route || "", handler: e.handler, loc: e.loc, branch: S.p.branch, sha: S.version.sha }) }, "Add note")));
+          route: e.route || "", handler: e.handler, loc: e.loc, methods: e.methods, branch: S.p.branch, sha: S.version.sha }) }, "Add note")));
     if (e.sev === "🔴" || e.sev === "🟠") box.append(el("div", { class: "mv-why" }, L.sevBadge(KEY[e.sev]), " ", e.why || ""));
     if ((e.enqueues || []).length) box.append(el("h4", null, "Enqueues (async)"), el("div", null, e.enqueues.map(x =>
       el("div", { class: "mv-fact" }, el("span", { class: "mv-loc" }, "async"), "enqueues ", el("b", null, x.task),
@@ -520,7 +528,7 @@
     LCJobs.request("api/source?repo=" + encodeURIComponent(S.p.repo) + "&ref=" + encodeURIComponent(S.data.sha || "HEAD") +
       "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
       box.textContent = "";
-      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — not found at " + L.shortSha(S.data.sha))); return; }
+      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — Source unavailable for this revision")); return; }
       box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + L.shortSha(S.data.sha)),
         el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
           el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));

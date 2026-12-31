@@ -568,7 +568,7 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
     return items, alerts
 
 
-def verdict(items, alerts):
+def verdict(items, alerts, unread=None):
     """The one-glance answer: `{"sev", "headline", "counts"}`, counts per severity of the items to check.
     One rule for the PR comment and the dashboard: a broken team rule is 🔴, else the worst item to check."""
     check_items = [i for i in items if i["check"]]
@@ -592,6 +592,11 @@ def verdict(items, alerts):
         sev, headline = LOW, f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
     else:
         sev, headline = LOW, "🟢 No behavior change"
+    if unread:
+        sev = MED if sev == LOW else sev
+        headline = f"{sev} Incomplete review · {_plural(len(unread), 'changed file')} unread"
+        if alerts:
+            headline += f" · {_plural(len(alerts), 'broken team rule')}"
     return {"sev": sev, "headline": headline, "counts": counts}
 
 
@@ -620,7 +625,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         items = [i for i in items if i not in lower and i not in folded]
     check_items = [i for i in items if i["check"]]
     other_items = [i for i in items if not i["check"]]
-    headline = verdict(items + folded, alerts)["headline"]
+    headline = verdict(items + folded, alerts, meta.get("unread"))["headline"]
     show = None if mode == "strict" else SHOW_ITEMS
 
     L = [f"### Lenscheck · {headline}"]
@@ -715,6 +720,10 @@ def render(changes, meta):
     contradictions = meta.get("contradictions") or []
     guards = meta.get("guards") or []
     emoji, headline, reason = _verdict(changes, findings, contradictions, guards)
+    if meta.get("unread"):
+        if emoji == LOW:
+            emoji, reason = MED, ""
+        headline = "Incomplete review"
     L = [f"# Lenscheck review — {meta['title']}",
          f"\n`{meta['base']}` → `{meta['head']}` · {meta['shortstat']}\n",
          f"### {emoji} {headline}"]

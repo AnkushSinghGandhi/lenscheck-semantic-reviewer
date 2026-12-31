@@ -118,7 +118,9 @@ lets you compare a branch with a base or remove a checkout from the workspace. T
 **Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes. A URL may need
 a clone or fetch during a scan. Only current results contribute to Critical and High counts.
 Select a count to open the matching **Findings**. Stale and failed scans keep their last report available.
-**Tracked by me** lets you recheck a fix. A stored team dashboard never enables team administration
+**Tracked by me** verifies a fix only after a complete audit of the current revision. If a file fails
+to parse or the checkout changes during a recheck, fix the problem and recheck. A later complete scan
+reopens a verified finding if it appears again. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
 
 ### Review your uncommitted changes
@@ -127,7 +129,8 @@ In **Review changes**, choose **Working tree**. It compares `HEAD` (or a branch 
 staged, unstaged and untracked files, read from a copy, so Git (branch, index, stash) is never changed. An edit
 after the report marks it out of date (press Refresh). Untracked files the analyzer does not read are listed as
 **Not analyzed** and ignored files are not read. An edit that changes no endpoint's behaviour shows under
-**Files changed** but not as a changed endpoint.
+**Files changed** but not as a changed endpoint. Source links require the exact revision.
+If a working tree changes, refresh the report before opening source again.
 
 ### Save and watch an API
 
@@ -138,7 +141,7 @@ The desktop app keeps every version of the graph, evidence locations and analysi
 cache cleanup. Bookmarks from an earlier release are imported once from `saved-apis.json`, which stays as it was.
 
 Opening, comparing or reviewing a bookmark runs no analysis. Each new map of that repository and branch
-adds a version, so unscanned edits are invisible. **Save version** pins the current map as the baseline.
+adds a version when the scan finishes, even while the library is closed. **Save version** pins the current map as the baseline.
 Choose two versions and select **Compare** to see added and removed reads, writes, calls and tasks on the
 graph and as a list. The 30 newest automatic versions of each API are kept, plus every saved, baseline and
 reviewed one.
@@ -157,7 +160,7 @@ hides the parts of the compared graph that stayed the same.
 **Side by side** shows the two versions next to each other with one zoom (Zoom in, Zoom out, Reset zoom;
 Ctrl + wheel, drag to pan); selecting a change highlights both ends of its path; the Saved APIs tab shows
 how much history is stored, and **Clean up** previews which old automatic versions it would remove (saved,
-baseline, reviewed and latest versions stay) before you confirm.
+baseline, reviewed, latest and note-linked versions stay) before you confirm.
 
 ### Find and keep local evidence
 
@@ -172,7 +175,8 @@ analysis. Open **Repo map** to build or refresh a missing map.
 **Save trace** on a single-repository flow to keep its overview, steps and timeline. Reopening a saved
 trace works after the result cache is cleared. Snapshots omit embedded source excerpts and screenshots.
 **Add note** attaches local text to a finding, endpoint, saved API or saved trace. Notes keep the recorded
-revision. Deleting a saved trace or API keeps its notes. A missing reference appears as **Detached**.
+revision. A note shows **Historical** when the original analysis remains available after a newer scan.
+Deleting a saved trace or API keeps its notes. A missing reference appears as **Detached**.
 Use **Relink** to choose other evidence in the same checkout. The original reference stays on the
 note. Edit or delete notes from the Notes tab.
 
@@ -183,7 +187,8 @@ architecture comparison or complete single-repo trace. The app keeps up to 20 re
 within a 32 MiB compressed budget, skipping individual results larger than 8 MiB. Explicitly saved
 APIs and traces are independent of these limits. Older entries, including ui12 records, can have only
 metadata. Raw diffs and source excerpts are excluded. Removing a checkout hides its records. Add the
-same path again to see them. Use **Reconnect** if a checkout moves. Existing histories stay separate.
+same path again to see them. Use **Reconnect** if a checkout moves. Tracked findings move with its library and history.
+Existing histories stay separate.
 
 ### Group repositories
 

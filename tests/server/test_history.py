@@ -249,11 +249,12 @@ def test_a_map_older_than_the_checkout_never_claims_no_change(tmp_path):
     old = history.views(conn, store, R, lambda branch: "s2")[0]
     assert old["state"] == "map_needed" and old["stale"] and "changed since the last map" in old["reason"]
     assert history.inbox([old])["map_needed"][0]["id"] == bookmark
-    assert history.views(conn, store, R, lambda branch: None)[0]["state"] == "no_change"
+    assert history.views(conn, store, R, lambda branch: None)[0]["state"] == "map_needed"
     _put(store, _map("s3", "2026-03-02T00:00:00Z", _ep(("Order", "Refund"))))
     history.reconcile(conn, store, R, "main")
     changed = history.views(conn, store, R, lambda branch: "s4")[0]
-    assert changed["state"] == "changed" and changed["stale"]
+    assert changed["state"] == "map_needed" and changed["stale"]
+    assert history.inbox([changed])["count"] == 0
     conn.close()
 
 
@@ -274,7 +275,8 @@ def test_a_branch_switch_asks_before_comparing_across_branches(tmp_path):
     _put(store, _map("w3", "2026-04-03T00:00:00Z", _ep(("Order", "Refund"))))
     history.reconcile(conn, store, R, "feature")
     view = history.views(conn, store, R)[0]
-    assert view["state"] == "changed" and view["branch_switched"]
+    assert view["state"] == "branch_switched" and view["branch_switched"]
+    assert history.inbox([view])["count"] == 0
     history.set_cursor(conn, R, bookmark, "baseline_id", view["latest_id"])
     history.set_cursor(conn, R, bookmark, "reviewed_id", view["latest_id"])
     view = history.views(conn, store, R)[0]

@@ -217,7 +217,7 @@ window.createDesktop = function (L, config, go) {
   function add(previous) {
     const d = dialog(previous ? "Reconnect " + name(previous) : "Add a repository");
     d.body.append(el("p", { class: "note" }, previous ?
-      "Choose the new location of this checkout. Saved APIs, notes, traces and scan history will follow it." :
+      "Choose the new location of this checkout. Saved APIs, notes, traces, tracked findings and scan history will follow it." :
       "Choose the folder containing .git, or paste a path or Git URL."),
       addForm(d.close, previous), el("div", { class: "acts" }, button("Cancel", d.close)));
     $("input", d.body).focus();
@@ -298,11 +298,14 @@ window.createDesktop = function (L, config, go) {
     setTimeout(() => { if (view === "overview" && generation === id) refresh(); }, 80);
   }
 
+  // Each browser history entry gets its own view state. A new metric click can have
+  // exactly the same URL as an earlier filtered list without inheriting its search.
   const positions = new Map();
+  let entryId = null, nextId = 0;
   function remember(address) {
     if (!view || !address || address === location.hash) return;
-    positions.delete(address);
-    positions.set(address, { top: $("#main").scrollTop, scope: groupScope(),
+    positions.delete(entryId);
+    positions.set(entryId, { top: $("#main").scrollTop, scope: groupScope(),
       search: view === "audit" ? params.search : "", state: window.LCViews[view]?.capture?.() });
     if (positions.size > 32) positions.delete(positions.keys().next().value);
   }
@@ -316,7 +319,12 @@ window.createDesktop = function (L, config, go) {
   }
 
   function enter(section, p) {
-    back = positions.get(location.hash);
+    entryId = history.state?.lenscheckView;
+    back = positions.get(entryId);
+    if (!back) {
+      entryId = ++nextId;
+      history.replaceState({ ...history.state, lenscheckView: entryId }, "");
+    }
     if (back?.scope !== groupScope()) back = null;
     if (section === "audit" && back?.search) p = { ...p, search: back.search };
     clearTimeout(timer);
@@ -466,7 +474,7 @@ window.createDesktop = function (L, config, go) {
       mapNeeded.length + " watched API(s) need a map. Scan to check them."));
     if (w.error) panel.append(el("p", { class: "note" }, w.error));
     else if (!watching) panel.append(el("p", { class: "note" }, "No watched APIs. Open Saved APIs and choose Watch changes."));
-    else if (!changes.length && !recheck.length) panel.append(el("p", { class: "note" },
+    else if (!changes.length && !recheck.length && !mapNeeded.length) panel.append(el("p", { class: "note" },
       "No changes in watched APIs since your last review."));
     return panel;
   }

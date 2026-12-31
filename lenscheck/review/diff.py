@@ -24,7 +24,7 @@ from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
 from lenscheck.engine.analyzer import allows_anyone, enqueued_task, SECRET_KEYS   # noqa: E402
 from lenscheck.engine.analyzer import CONFIG_LOGIN, RepoIndex, load_config   # noqa: E402
 from lenscheck.engine.analyzer import SKIP_DIRS   # noqa: E402
-from lenscheck.gitutil import (sh, export, capture, ensure_local, git_toplevel,   # noqa: E402
+from lenscheck.gitutil import (sh, export, worktree_snapshot, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
 from lenscheck.rules import enforce as enforce_mod                  # noqa: E402
 from lenscheck.review import deps as deps_mod                        # noqa: E402
@@ -197,12 +197,12 @@ def parse_changed_lines(diff_text):
 
 def changed_lines(repo, base, head):
     """{file: [head-side line numbers touched]} for `base..head` (see parse_changed_lines)."""
-    return parse_changed_lines(sh("git", "-C", repo, "diff", "--no-color", base, head))
+    return parse_changed_lines(sh("git", "-C", repo, "-c", "core.quotePath=false", "diff", "--no-color", base, head))
 
 
 def _dir_diff(root, *flags):
     """`git diff` of `<root>/a` (the base) against `<root>/b` (the working tree), paths shown as in the repo."""
-    out = sh("git", "-C", root, "diff", "--no-index", "--no-color", "--no-renames", "--src-prefix=",
+    out = sh("git", "-C", root, "-c", "core.quotePath=false", "diff", "--no-index", "--no-color", "--no-renames", "--src-prefix=",
              "--dst-prefix=", *flags, "a", "b")
     lines = []
     for line in out.splitlines():
@@ -1282,7 +1282,8 @@ def gate_counts(res):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None, worktree=None):
+               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None, worktree=None,
+               verify_worktree=False):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
@@ -1329,7 +1330,10 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         os.makedirs(th)
         try:
             export(repo, b, tb)
-            untracked = capture(repo, th)
+            captured = worktree_snapshot(repo, th)
+            untracked = captured.untracked
+            if verify_worktree:
+                h = captured.sha
             raw = _dir_diff(root)
             shortstat = _dir_diff(root, "--shortstat")
             changed = parse_changed_lines(raw)
@@ -1423,11 +1427,14 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     review = build_review(changes, findings, meta, changed)
     if worktree:
         review["worktree"] = True
+        if verify_worktree:
+            review["outdated"] = captured.sha != worktree
+            review.update(checked_out=captured.branch, commit_sha=captured.head)
         review["skipped"] = skipped
     review["guards"] = guard_findings
     review["mode"] = mode
     review["config_changed"] = config_changed
-    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
+    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob), unread=unread)   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:

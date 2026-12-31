@@ -14,7 +14,25 @@
 
   const entOf = route => { const m = /^(task|command|signal):/.exec(route || ""); return m ? m[1] : "http"; };
   const short = name => String(name || "").replace(/@([0-9a-f]{7})[0-9a-f]{5,}$/, "@$1");
-  const split = item => { const i = item.indexOf("@"); return i < 0 ? [item, ""] : [item.slice(0, i), item.slice(i + 1)]; };
+  const selection = (repo, branch = "") => L.desktop ? { repo, branch } : repo + (branch ? "@" + branch : "");
+  const split = item => {
+    if (typeof item === "object") return [item.repo, item.branch];
+    if (L.desktop?.openRepos().includes(item) || /^(git@|https?:|ssh:)/.test(item)) return [item, ""];
+    const i = item.lastIndexOf("@");
+    return i < 0 ? [item, ""] : [item.slice(0, i), item.slice(i + 1)];
+  };
+  function selections(value) {
+    if (L.desktop && value.startsWith("[")) {
+      try {
+        const items = JSON.parse(value);
+        if (Array.isArray(items) && items.every(x => typeof x?.repo === "string" && typeof x.branch === "string"))
+          return items;
+      } catch (_) { /* invalid link */ }
+      return [];
+    }
+    return value.split(",").map(s => s.trim()).filter(Boolean).map(s => selection(...split(s)));
+  }
+  const encoded = () => L.desktop ? JSON.stringify(S.repos) : S.repos.join(",");
 
   /* ---- picker: several repos, a branch each ---- */
   function drawPicker() {
@@ -23,7 +41,7 @@
     S.repos.forEach((item, i) => {
       const [slug, branch] = split(item);
       const b = el("input", { class: "inp", placeholder: L.branchHint, "aria-label": "Branch of " + slug, value: branch });
-      b.addEventListener("change", () => { S.repos[i] = slug + (b.value.trim() ? "@" + b.value.trim() : ""); show(); });
+      b.addEventListener("change", () => { S.repos[i] = selection(slug, b.value.trim()); show(); });
       box.append(el("span", { class: "xr-pick" }, el("span", { class: "mono" }, slug), b,
         el("button", { class: "iconbtn", type: "button", "aria-label": "Remove " + slug,
                        onclick: () => { S.repos.splice(i, 1); show(); } }, "×")));
@@ -33,7 +51,7 @@
     const doAdd = () => {
       const v = add.value.trim();
       if (!L.repoOk(v)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
-      if (!S.repos.some(r => split(r)[0] === v)) S.repos.push(v);
+      if (!S.repos.some(r => split(r)[0] === v)) S.repos.push(selection(v));
       show();
     };
     add.addEventListener("change", doAdd);
@@ -45,10 +63,10 @@
   }
 
   /* ---- loading ---- */
-  const path = () => "api/crossrepo?repos=" + encodeURIComponent(S.repos.join(",")) + "&writes_only=" + (S.writes ? "1" : "0");
+  const path = () => "api/crossrepo?repos=" + encodeURIComponent(encoded()) + "&writes_only=" + (S.writes ? "1" : "0");
   function stop() { if (S && S.stop) { S.stop(); S.stop = null; } }
   function params() {
-    L.setParams("crossrepo", { repos: S.repos.join(","), route: S.route, table: S.table, writes: S.writes ? "1" : "" });
+    L.setParams("crossrepo", { repos: encoded(), route: S.route, table: S.table, writes: S.writes ? "1" : "" });
   }
   function show() {
     stop();
@@ -276,7 +294,7 @@
   /* ---- mount / unmount ---- */
   function mount(host, p) {
     unmount();
-    S = { repos: (p.repos || "").split(",").map(s => s.trim()).filter(Boolean), route: p.route || "", table: p.table || "",
+    S = { repos: selections(p.repos || ""), route: p.route || "", table: p.table || "",
           writes: p.writes === "1", focus: !!(p.route || p.table), q: "", kinds: new Set(Object.keys(BADGE)),
           ents: new Set(ENT.map(e => e[0])), ukOnly: false, writer: "", stop: null, data: null, shown: null };
     host.textContent = "";
