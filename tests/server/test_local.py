@@ -505,6 +505,20 @@ def test_watched_api_keeps_versions_and_reports_a_new_write_until_reviewed(tmp_p
     assert purge["state"] == "changed" and not purge["watch"] and len(purge["versions"]) == 2
     assert item["endpoint"] == first["endpoint"] and item["status"] == "Changed in latest map"
     assert {i["route"]: i["versions"] for i in request(server, "list")["items"]}["orders/"] == item["versions"]
+    request_ai = dict(action="preview", kind="comparison", id=item["id"], before=item["reviewed_id"],
+                      after=item["latest_id"], repo=repo, task="verify", question="What changed?")
+    code, result = _post(server, "/api/assist", request_ai)
+    assert code == 200 and "write Refund" in result["prompt"] and "What changed?" in result["prompt"]
+    assert repo not in result["prompt"] and "D1" in result["ids"]
+    assert len(result["ids"]) > 1
+    for invalid in [[], ["D1", "D1"], ["D0"], ["D1", None], "D1"]:
+        assert _post(server, "/api/assist", dict(request_ai, evidence=invalid))[0] == 400
+    code, selected = _post(server, "/api/assist", dict(request_ai, evidence=["D2"]))
+    assert code == 200 and selected["ids"] == ["D2"] and "D1" not in selected["prompt"]
+    assert "comparison_flags" in selected["prompt"] and result["ticket"] != selected["ticket"]
+    assert _post(server, "/api/assist", dict(action="send", ticket=result["ticket"], evidence=["D2"]))[0] == 400
+    assert _post(server, "/api/assist", dict(request_ai, before=purge["latest_id"]))[0] == 400
+    assert _post(server, "/api/assist", dict(request_ai, snippets=True))[0] == 400
     diff = request(server, "compare", id=item["id"])
     assert diff["before"]["id"] == item["reviewed_id"] and diff["after"]["id"] == item["latest_id"]
     assert any((c["category"], c["change"], c["label"]) == ("Data", "added", "write Refund")
@@ -692,3 +706,220 @@ def test_a_working_tree_review_needs_a_local_checkout_and_takes_no_head(tmp_path
     with pytest.raises(RuntimeError, match="The working tree needs a local checkout."):
         jobs_mod._run_review(_ctx(tmp_path), {"kind": "review", "repo": "https://github.com/acme/shop",
                                               "base": "HEAD", "worktree": True}, repo)
+
+
+def test_desktop_library_uses_retained_evidence_and_checkout_boundaries(tmp_path, repo, stop, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+
+    def library(action, **params):
+        return _post(server, "/api/library", {"repo": repo, "action": action, **params})
+
+    assert library("list")[0] == 400
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    assert _post(server, "/api/library", {"action": "list", "repo": repo}, {"Origin": "https://example.org"})[0] == 403
+    assert library("index")[1] == {"map": None}
+    for spec in (dict(kind="map", repo=repo), dict(kind="flow", repo=repo, q="purge")):
+        job, _ = runner.submit(spec)
+        assert _settle(runner, job)["state"] == "done"
+    rec = runner.store.get(*jobs_mod.target(spec))
+    fields = dict(spec, sha=rec["sha"], computed_at=rec["computed_at"])
+    assert library("save_trace", **dict(fields, sha="old"))[0] == 400
+    assert library("save_trace", **dict(fields, explain=True))[0] == 400
+    key = library("save_trace", **fields)[1]["id"]
+    assert library("note", kind="trace", title="purge", text=" ", ref=key, sha=rec["sha"])[0] == 400
+    note = library("note", kind="trace", title="purge", text="check access", ref=key, sha=rec["sha"])[1]["id"]
+    assert library("note", id=note, text="verify permissions")[0] == 200
+    path = tmp_path / "library.db"
+    assert path.stat().st_mode & 0o777 == 0o600
+    index = library("index")[1]["map"]
+    row = next(row for row in index["rows"] if "Order" in row["symbols"])
+    evidence = dict(kind="map", sha=index["sha"], evidence=row["evidence"])
+    assert library("evidence", **dict(evidence, sha="wrong"))[0] == 400
+    assert library("evidence", **dict(evidence, branch="other"))[0] == 400
+    os.unlink(runner.store._path(*jobs_mod.target(spec)))
+    server, runner = _local(tmp_path / "restart", stop, "", local_owner=True, desktop=True,
+                            workspace_path=str(tmp_path / "workspace.json"))
+    monkeypatch.setattr(runner, "view", lambda *args: pytest.fail("unexpected job view"))
+    monkeypatch.setattr(runner, "submit", lambda *args: pytest.fail("unexpected job"))
+    data = library("open_trace", id=key)[1]["data"]
+    assert data["flow"]["steps"] and "sources" not in data
+    assert not any("screens" in p for p in data["story"])
+    saved = library("list")[1]
+    assert saved["notes"][0]["body"] == "verify permissions"
+    assert {r["kind"] for r in saved["runs"]} == {"flow", "map"}
+    assert library("index")[1]["map"]["rows"] == index["rows"]
+    assert library("evidence", **evidence)[1]["row"]["graph"]["nodes"]
+    for run in saved["runs"]:
+        assert run["retained"]
+        artifact = library("open_run", id=run["id"])[1]
+        assert ("rows" if run["kind"] == "map" else "trace") in artifact
+        assert "sources" not in json.dumps(artifact)
+    assert library("remove_trace", id=key)[0] == 200
+    assert library("relink", id=note, kind="trace", ref=key, sha=rec["sha"], title="purge")[0] == 400
+    assert library("relink", **dict(evidence, kind="endpoint", id=note, title=row["route"], route=row["route"]))[0] == 200
+    linked = library("list")[1]["notes"][0]
+    assert linked["target"]["original"]["ref"] == key and linked["body"] == "verify permissions"
+    assert library("open_trace", id=key)[0] == 400
+    assert library("remove_note", id=note)[0] == 200
+    assert not library("list")[1]["notes"]
+
+
+def test_desktop_collections_share_checkouts(tmp_path, repo, stop):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+
+    def change(action, **fields):
+        return _post(server, "/api/workspace", dict(action=action, **fields))
+
+    assert change("add", repo=repo)[0] == 200
+    assert change("collection", name="Unknown", members=["missing"])[0] == 400
+    first = change("collection", name="Checkout", members=[repo, repo])[1]
+    key = first["collection"]
+    assert first["collections"][0]["members"] == [repo]
+    assert change("collection", name="checkout", members=[repo])[0] == 400
+    second = change("collection", name="Payments", members=[repo])[1]
+    assert len(second["collections"]) == 2
+    assert change("collection", id=key, name="Store", members=[repo])[0] == 200
+    assert change("scope", repo=repo)[1]["scope"] == repo
+    assert change("select_collection", id=key)[1]["scope"] == ""
+    assert json.loads(_get(server, "/api/workspace")[1])["collection"] == key
+    restarted, _ = _local(tmp_path / "restart", stop, "", local_owner=True, desktop=True,
+                          workspace_path=str(tmp_path / "workspace.json"))
+    restored = json.loads(_get(restarted, "/api/workspace")[1])
+    assert restored["collection"] == key and len(restored["repos"]) == 1
+    assert [group["members"] for group in restored["collections"]] == [[repo], [repo]]
+    final = change("remove_collection", id=key)[1]
+    assert not final["collection"] and len(final["repos"]) == len(final["collections"]) == 1
+    assert not runner.by_key
+
+
+def test_desktop_retention_is_bounded_and_isolates_same_named_checkouts(tmp_path, stop):
+    import time
+
+    from lenscheck.server import library
+
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+    repos = [tmp_path / parent / "shop" for parent in ("A", "B")]
+    for repo in repos:
+        repo.mkdir(parents=True)
+        _git(repo, "init", "-q", "-b", "main")
+        assert _post(server, "/api/workspace", dict(action="add", repo=str(repo)))[0] == 200
+    for i in range(22):
+        job = dict(id=str(i), state="done", sha=f"rev-{i}", finished_at="2026-12-30T12:00:00Z")
+        library.record({"jobs": runner}, dict(kind="review", repo=str(repos[0]), worktree=True), job,
+                       time.time(), dict(raw_diff="private", changes=[dict(route="a/", source="private")]))
+    def read(repo, action, **fields):
+        return _post(server, "/api/library", dict(repo=str(repo), action=action, **fields))
+    runs = read(repos[0], "list")[1]["runs"]
+    assert len(runs) == 22 and sum(r["retained"] for r in runs) == 20
+    assert read(repos[0], "open_run", id="0")[0] == 400
+    assert read(repos[1], "open_run", id="21")[0] == 400
+    assert read(repos[0], "open_run", id="21")[1]["rows"] == [{"route": "a/"}]
+
+
+def test_desktop_reconnect_preserves_library_and_refuses_to_merge(tmp_path, repo, stop):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+
+    def action(endpoint, operation, **params):
+        return _post(server, "/api/" + endpoint, {"repo": repo, "action": operation, **params})
+
+    assert action("workspace", "add")[0] == 200
+    assert action("workspace", "collection", name="Backend", members=[repo])[0] == 200
+    job, _ = runner.submit({"kind": "map", "repo": repo})
+    assert _settle(runner, job)["state"] == "done"
+    index = action("library", "index")[1]["map"]
+    row = next(r for r in index["rows"] if r["route"] == "orders/")
+    item = action("bookmarks", "save", sha=index["sha"], computed_at=index["at"], route=row["route"],
+                  handler=row["handler"], methods=row["methods"])[1]["items"][0]
+    ref = dict(kind="snapshot", ref=item["id"], sha=item["sha"], evidence=str(item["baseline_id"]))
+    assert action("library", "note", text="keep this", title=row["route"], **ref)[0] == 200
+    moved = str(tmp_path / "moved")
+    os.rename(repo, moved)
+    assert action("library", "evidence", **ref)[1]["row"]["handler"] == row["handler"]
+    assert action("workspace", "reconnect", path=moved)[0] == 200
+    repo = moved
+    assert action("library", "list")[1]["notes"][0]["body"] == "keep this"
+    assert action("library", "open_run", id=job["id"])[1]["rows"]
+    assert action("library", "evidence", **ref)[1]["row"]["handler"] == row["handler"]
+    assert json.loads(_get(server, "/api/workspace")[1])["collections"][0]["members"] == [moved]
+    assert action("workspace", "remove")[0] == 200
+    repo = str(tmp_path / "other")
+    os.mkdir(repo)
+    _git(repo, "init", "-q", "-b", "main")
+    assert action("workspace", "add")[0] == 200
+    assert action("workspace", "reconnect", path=moved)[0] == 400
+    assert action("library", "list")[1]["notes"] == []
+
+
+def test_a_repeat_scan_reuses_the_last_one_only_when_the_switch_is_on(repo, tmp_path, monkeypatch):
+    spec = {"kind": "map", "repo": repo, "branch": None}
+    _sha, plain = jobs_mod.run_job(_ctx(tmp_path), spec)
+    assert "run" not in plain                                        # off by default: today's full scan
+    monkeypatch.setenv("LENSCHECK_REUSE", "1")
+    _sha, first = jobs_mod.run_job(_ctx(tmp_path), spec)
+    assert first["run"]["type"] == "full" and first["run"]["why"] == "no snapshot"
+    _write(repo, "NOTE.md", "a new working-tree state with no code change")
+    _sha, second = jobs_mod.run_job(_ctx(tmp_path), spec)           # analyzed in a fresh temporary copy again
+    assert second["run"]["type"] == "incremental" and second["run"]["reused"] == second["total"] > 0
+    strip = lambda d: {k: v for k, v in d.items() if k not in ("run", "sha")}   # noqa: E731
+    assert strip(second) == strip(first) == strip(plain)
+
+
+def test_desktop_incremental_preference_controls_only_local_working_tree_maps(tmp_path, stop, repo, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", desktop=True, local_owner=True)
+    workspace = "/api/workspace"
+    url = "/api/map?" + urlencode({"repo": repo})
+
+    def change(enabled):
+        return _post(server, workspace, {"action": "incremental_analysis", "enabled": enabled})
+
+    def refresh(kind="map", branch=None):
+        # The user's saved preference wins over any flag in an individual job request.
+        status, response = _post(server, "/api/jobs", {"kind": kind, "repo": repo, "branch": branch, "reuse": True})
+        assert status == 202, response
+        queued = response["jobs"][0]
+        assert not queued["note"], queued
+        assert _settle(runner, queued["job"])["state"] == "done"
+        spec = {"kind": kind, "repo": repo, "branch": branch}
+        return runner.store.get(*jobs_mod.target(spec))["data"]
+
+    assert _post(server, workspace, {"action": "add", "repo": repo})[0] == 200
+    assert json.loads(_get(server, workspace)[1])["incremental_analysis"] is False
+    for invalid in (None, "false", 1, []):
+        assert change(invalid)[0] == 400
+    monkeypatch.setenv("LENSCHECK_REUSE", "1")
+    assert "run" not in refresh()
+    monkeypatch.delenv("LENSCHECK_REUSE")
+    assert change(True)[1]["incremental_analysis"] is True
+    assert refresh()["run"]["why"] == "no snapshot"
+    assert "run" not in refresh(branch="main")
+    assert "run" not in refresh(kind="audit")
+
+    # Start another desktop session at the same workspace with a fresh result store.
+    server, runner = _local(tmp_path / "restart", stop, "", desktop=True, local_owner=True,
+                            workspace_path=str(tmp_path / "workspace.json"))
+    state = json.loads(_get(server, workspace)[1])
+    assert state["incremental_analysis"] is True and state["repos"][0]["repo"] == repo
+    assert not runner.by_id
+    first = json.loads(_get(server, url)[1])
+    assert _settle(runner, first["job"])["state"] == "done"
+    warm = json.loads(_get(server, url)[1])["data"]
+    assert warm["run"]["reused"] == warm["total"] > 0
+    assert refresh()["run"]["type"] == "incremental"
+    assert change(False)[1]["incremental_analysis"] is False
+    # Same revision, within the force-refresh cooldown. Turning off must still allow a full scan.
+    full = refresh()
+    assert "run" not in full and full["apps"] == warm["apps"]
+
+
+def test_desktop_returning_to_map_does_not_start_a_job_on_cache_miss(tmp_path, stop, repo):
+    server, runner = _local(tmp_path, stop, "", desktop=True, local_owner=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    url = "/api/map?" + urlencode({"repo": repo})
+    missing = json.loads(_get(server, url + "&cached=1")[1])
+    assert missing["state"] == "missing" and missing["data"] is None and not runner.by_id
+
+    first = json.loads(_get(server, url)[1])
+    assert _settle(runner, first["job"])["state"] == "done"
+    saved = json.loads(_get(server, url + "&cached=1")[1])
+    assert saved["state"] == "fresh" and saved["data"]["total"] > 0
+    assert len(runner.by_id) == 1

@@ -1,6 +1,7 @@
 """The desktop workspace. Reading it never queues work, fetches a remote or settles a tracked finding."""
 import json
 import os
+import secrets
 import sqlite3
 import subprocess
 import threading
@@ -9,10 +10,11 @@ from urllib.parse import urlsplit
 
 from lenscheck import gitutil
 from lenscheck.repo import map as repo_map
+from lenscheck.review.diff import MODES
 from lenscheck.rules import policy
-from lenscheck.server import dashboard, history, jobs
+from lenscheck.server import dashboard, history, jobs, tracking
 
-VIEWS = ("overview", "impact", "audit", "map", "flow", "inv", "crossrepo", "tracked")
+VIEWS = ("overview", "impact", "audit", "map", "flow", "crossrepo", "search", "library", "inv", "tracked")
 KINDS = ("audit", "review", "map", "flow", "invariants", "blame", "crossrepo")
 LOCK = threading.Lock()
 RECOVERY = "Saved API history could not be loaded. Showing saved snapshots read-only; reload to retry."
@@ -67,26 +69,84 @@ def change(cfg, body, allowed):
         data = read(cfg)
         repos = data["repos"]
         item = next((r for r in repos if r["repo"] == repo), None)
-        if action == "add":
+        if action == "review_mode":
+            if body.get("mode") not in MODES:
+                raise ValueError("Choose strict, balanced or quiet.")
+            data["review_mode"] = body["mode"]
+        elif action == "incremental_analysis":
+            if not isinstance(body.get("enabled"), bool):
+                raise ValueError("Choose whether to enable incremental analysis.")
+            data["incremental_analysis"] = body["enabled"]
+        elif action in ("collection", "remove_collection", "select_collection"):
+            groups = data.setdefault("collections", [])
+            key = body.get("id")
+            group = next((g for g in groups if g["id"] == key), None)
+            if not group and (key or action != "collection"):
+                raise ValueError("This collection is no longer available.")
+            if action == "remove_collection":
+                groups.remove(group)
+                if data.get("collection") == key:
+                    data["collection"] = ""
+            else:
+                if action == "collection":
+                    name, members = body.get("name"), body.get("members")
+                    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or any(
+                            g is not group and g["name"].casefold() == name.strip().casefold() for g in groups):
+                        raise ValueError("Choose a unique name up to 60 characters.")
+                    valid = {r["repo"] for r in repos if allowed(r["repo"])}
+                    if not isinstance(members, list) or not members or not all(
+                            isinstance(m, str) and m in valid for m in members):
+                        raise ValueError("Select at least one open repository.")
+                    if not group:
+                        group = {"id": secrets.token_hex(10)}
+                        groups.append(group)
+                    group.update(name=name.strip(), members=list(dict.fromkeys(members)))
+                data.update(collection=group["id"], scope="")
+        elif action == "add":
             repo = validate(repo, allowed)
             if not any(r["repo"] == repo for r in repos):
                 repos.append({"repo": repo, "branch": "", "base": ""})
+            data.pop("collection", None)
             data["scope"] = repo if len(repos) == 1 else ""
         elif action == "scope" and (item or repo == ""):
+            data.pop("collection", None)
             data["scope"] = repo
         elif not item:
             raise ValueError("This repository is no longer open.")
         elif action == "remove":
             repos.remove(item)
+            for group in data.get("collections", []):
+                if repo in group["members"]:
+                    group["members"].remove(repo)
             if data.get("scope") == repo:
                 data["scope"] = ""
         elif action == "reconnect":
+            from lenscheck.server import library
+            if not allowed(repo):
+                raise ValueError("This checkout is outside the allowed paths.")
             replacement = validate(body.get("path"), allowed)
             if any(r != item and r["repo"] == replacement for r in repos):
                 raise ValueError("This repository is already open.")
+            for group in data.get("collections", []):
+                group["members"] = [replacement if m == repo else m for m in group["members"]]
             item.update(repo=replacement, branch="", base="")
             if data.get("scope") == repo:
                 data["scope"] = replacement
+            original = read(cfg)
+            with tracking.reconnect(cfg, repo, replacement):
+                try:
+                    with library.reconnect(cfg, repo, replacement):
+                        dashboard._write_json(path(cfg), data)
+                except Exception:
+                    if read(cfg) != original:
+                        dashboard._write_json(path(cfg), original)
+                    raise
+            return data
+        elif action == "ignore":
+            if not allowed(repo):
+                raise ValueError("This checkout is outside the allowed paths.")
+            ignore(jobs.local_repo(repo) or repo, body.get("add") or [], body.get("remove") or [])
+            return data
         elif action == "refs":
             for field in ("branch", "base"):
                 if field in body:
@@ -95,6 +155,53 @@ def change(cfg, body, allowed):
             raise ValueError("Unknown workspace action.")
         dashboard._write_json(path(cfg), data)
     return data
+
+
+def review_mode(cfg):
+    """The mode chosen in Preferences for scans and reviews the team policy names none for, else None."""
+    mode = read(cfg).get("review_mode")
+    return mode if mode in MODES else None
+
+
+def ignore(checkout, add, remove):
+    """Add or remove `ignore_paths` entries in the checkout's own .lenscheck/config.json, keeping every other key.
+    Only exact .py files of this checkout are added (the ones a scan could not read), never a pattern: a glob that
+    hides a folder is a choice to write by hand. A config the engine would ignore is left for the person to fix."""
+    from lenscheck.engine.analyzer import CONFIG_PATH, check_config
+    if not (isinstance(add, list) and isinstance(remove, list) and all(isinstance(p, str) for p in add + remove)):
+        raise ValueError("Choose files to skip.")
+    root = os.path.realpath(checkout)
+    for rel in add:
+        full = os.path.realpath(os.path.join(root, rel))
+        if (not rel.endswith(".py") or any(c in rel for c in "*?[") or os.path.isabs(rel)
+                or not full.startswith(root + os.sep) or not os.path.isfile(full)):
+            raise ValueError(f"Not a Python file in this checkout: {rel}")
+    path = os.path.join(root, CONFIG_PATH)
+    config = {}
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                config = json.load(f)
+            check_config(config)
+        except (OSError, ValueError) as e:
+            raise ValueError(f"Fix {CONFIG_PATH} first: {e}") from None
+    paths = [p for p in config.get("ignore_paths", []) if p not in remove]
+    paths += [p for p in dict.fromkeys(add) if p not in paths]
+    if paths:
+        config["ignore_paths"] = paths
+    else:
+        config.pop("ignore_paths", None)
+    dashboard._write_json(path, config)
+
+
+def ignored_paths(checkout):
+    """The checkout's own `ignore_paths`, for the repo menu; [] when there is no valid config."""
+    from lenscheck.engine.analyzer import CONFIG_PATH, check_config
+    try:
+        with open(os.path.join(checkout, CONFIG_PATH), encoding="utf-8") as f:
+            return check_config(json.load(f))["ignore_paths"]
+    except (OSError, ValueError):
+        return []
 
 
 def _saved(runner, repo, branch, available):
@@ -112,9 +219,13 @@ def _saved(runner, repo, branch, available):
     elif rec:
         try:
             state = "fresh" if runner.resolver(runner.ctx, spec) == rec["sha"] else "stale"
-            if not isinstance(data.get("rows"), list) or data.get("incomplete") or data.get("error"):
+            if not isinstance(data.get("rows"), list) or data.get("incomplete") or data.get("unread") or data.get("error"):
                 state = "incomplete"
-            status.update(state=state, error=data.get("error"))
+            error = data.get("error")
+            if data.get("unread"):
+                error = "Could not read " + ", ".join(data["unread"][:5]) + ". Fix these files and rescan."
+            status.update(state=state, error=error, ignored=len(data.get("ignored") or []),
+                          unread=list(data.get("unread") or [])[:20])
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             status.update(state="failed", error=str(exc))
     return status, data
@@ -130,6 +241,9 @@ def summary(cfg, allowed, tracked):
         except Exception:
             warning = "Could not read the local policy. No exceptions were applied."
     data = read(cfg)
+    data["incremental_analysis"] = data.get("incremental_analysis") is True
+    data["review_mode"] = review_mode(cfg) or ""
+    data["policy_connected"] = remote or pol is not None       # a default path with no file is no policy
     runner = cfg["jobs"]
     for entry in data["repos"]:
         repo = entry["repo"]
@@ -140,6 +254,7 @@ def summary(cfg, allowed, tracked):
         checkout = jobs.local_repo(repo)
         status, audit = _saved(runner, repo, branch, checkout)
         entry.update(status)
+        entry["ignore_paths"] = ignored_paths(checkout) if checkout else []
         try:
             entry["current"] = gitutil.current_branch(checkout) if checkout else ""
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -191,12 +306,28 @@ def summary(cfg, allowed, tracked):
                 repo = entry["repo"]
                 history.reconcile(conn, runner.store, repo, entry.get("current") or "")
                 views = history.views(conn, runner.store, repo, _resolver(cfg, repo))
+                entry["bookmarks"] = [{k: v.get(k) for k in ("id", "route", "handler", "methods", "branch",
+                                      "sha", "watch", "state", "computed_at", "stale", "baseline_id")} for v in views]
                 entry["watching"] = sum(v["watch"] for v in views)
                 all_views.extend(views)
             data["watched"] = history.inbox(all_views)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         data["watched"] = {"count": 0, "changes": [], "recheck": [], "map_needed": [], "error": RECOVERY}
     return data
+
+
+def observe_maps(cfg, repo=None):
+    """Record each completed map before another job can replace it. Replay the last
+    durable result on startup if the previous process stopped after saving its cache."""
+    directory = os.path.dirname(path(cfg))
+    legacy = os.path.join(directory, "saved-apis.json")
+    if not (os.path.exists(legacy) or os.path.exists(os.path.join(directory, "history.db"))):
+        return
+    with LOCK, dashboard.repo_lock(legacy), closing(history.connect(directory)) as conn:
+        history.migrate(conn, legacy)
+        repos = [repo] if repo else [r[0] for r in conn.execute("SELECT DISTINCT repo FROM bookmarks")]
+        for rid in repos:
+            history.reconcile(conn, cfg["jobs"].store, rid, "")
 
 
 def _current(repo):

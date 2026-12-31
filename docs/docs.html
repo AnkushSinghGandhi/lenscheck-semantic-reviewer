@@ -128,12 +128,14 @@
   <p>Tell Lenscheck what your own code means. A PR is always reviewed with its <b>base</b> branch's config, so a PR can't change the rules it's checked by; a PR that changes the file is called out. An invalid file is ignored with a warning.</p>
   <pre><code>{"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"},
  "pii_fields": ["roll_number", "guardian_mobile"],
- "money_words": ["wallet", "payout"]}</code></pre>
+ "money_words": ["wallet", "payout"],
+ "ignore_paths": ["legacy/*", "* copy.py"]}</code></pre>
   <table>
     <tr><th>Key</th><th>What it does</th></tr>
     <tr><td><code>auth</code></td><td>Your own permission classes, decorators and FastAPI dependencies: <code>"login"</code> (checks the user) or <code>"app-key"</code> (only a key the client carries, so the endpoint stays "verify"). A finding that is lower only because of a <code>login</code> entry says so in the PR comment.</td></tr>
     <tr><td><code>pii_fields</code></td><td>Your own personal-data field names, counted like <code>email</code> or <code>phone</code>: read, sent out, returned, in raw SQL or <code>values_list</code>.</td></tr>
     <tr><td><code>money_words</code></td><td>Route words that mean money in your app, ranked 🟠 like <code>payment</code>. Both lists only add findings, never remove one.</td></tr>
+    <tr><td><code>ignore_paths</code></td><td>Files not to read, as globs from the repo root (<code>*</code> also crosses folders; a folder name covers everything under it), for code Python can't parse. It can hide a finding, so it is never silent: scans list the skipped files, an endpoint whose code is in one says so, and a PR that changes one gets a "Partial review" verdict.</td></tr>
   </table>
 
   <h4 class="cmd" id="r-post">lenscheck post</h4>

@@ -23,7 +23,8 @@ def test_launcher_avoids_unrelated_servers_and_reuses_its_own(tmp_path, stop, mo
     monkeypatch.setattr(desktop.shutil, "which", lambda exe: "/fake/chrome")
     windows = []
     def launch(args, check):
-        assert "--window-size=1340,980" in args and "--start-maximized" not in args
+        assert "--window-size=1340,980" in args
+        assert not {"--start-maximized", "--start-fullscreen", "--kiosk"}.intersection(args)
         target = next(a for a in args if a.startswith("--app="))
         windows.append(target)
         local = desktop._running(str(directory))

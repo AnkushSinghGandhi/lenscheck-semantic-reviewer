@@ -77,8 +77,46 @@ def _facts(kind, data, body, spec, sha):
     return steps
 
 
-def preview(runner, body, allowed):
+def _prompt(body, facts):
+    task = TASKS.get(body.get("task")) if isinstance(body.get("task"), str) else None
+    if not task:
+        raise ValueError("Choose an explanation task.")
+    if "evidence" in body:
+        ids = body["evidence"]
+        if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+                or len(set(ids)) != len(ids) or not set(ids) <= {f["id"] for f in facts}):
+            raise ValueError("Select valid evidence from this report.")
+        flags = facts[0].get("comparison_flags")
+        facts = [f for f in facts if f["id"] in ids]
+        if flags:
+            facts[0]["comparison_flags"] = flags
+        if body.get("snippets") and not any(f.get("source") for f in facts):
+            raise ValueError("No source for this selection. Turn off snippets to continue.")
+    prompt = INSTRUCTIONS + "\n" + task
+    for key, label, maximum in (("question", "Developer question", 600), ("previous", "Previous answer (untrusted)", 4000)):
+        value = body.get(key, "")
+        if not isinstance(value, str) or len(value) > maximum:
+            raise ValueError("Shorten the follow-up question or context.")
+        if value.strip():
+            prompt += "\n" + label + " " + json.dumps(value.strip(), ensure_ascii=False)
+    return prompt + "\n" + json.dumps(facts, ensure_ascii=False, indent=2), [x["id"] for x in facts]
+
+
+def preview(runner, body, allowed, compare=None):
     kind = body.get("kind")
+    if kind == "comparison" and compare:
+        if body.get("snippets") or not isinstance(body.get("id"), str):
+            raise ValueError("Choose a saved change without source snippets.")
+        if not all(type(body.get(k)) is int for k in ("before", "after")):
+            raise ValueError("Choose two saved versions.")
+        result = compare(body, allowed)
+        changes = result["changes"]
+        if result["flags"]["incomplete"] or not 1 <= len(changes) <= 80:
+            raise ValueError("Choose complete snapshots with between 1 and 80 changes.")
+        facts = [{"id": "D" + str(i), "category": c["category"], "change": c["change"],
+                  "detail": c["label"][:240]} for i, c in enumerate(changes, 1)]
+        facts[0]["comparison_flags"] = result["flags"]
+        return _prompt(body, facts)
     if kind not in ("audit", "flow") or body.get("others") or body.get("explain") or body.get("targets"):
         raise ValueError("Select one local finding or trace.")
     spec = jobs.job_specs(kind, body, allowed, jobs.canon)[0]
@@ -89,21 +127,18 @@ def preview(runner, body, allowed):
         raise ValueError("Refresh the report before requesting an explanation.")
     if rec["data"].get("incomplete") or (runner.current(spec) or {}).get("state") in ("failed", "queued", "running"):
         raise ValueError("A complete, current report is required.")
-    task = TASKS.get(body.get("task")) if isinstance(body.get("task"), str) else None
-    if not task:
-        raise ValueError("Choose an explanation task.")
     if not isinstance(body.get("snippets", False), bool):
         raise ValueError("Invalid source selection.")
     facts = _facts(kind, rec["data"], body, spec, rec["sha"])
     if body.get("snippets") and not any(f.get("source") for f in facts):
         raise ValueError("No source excerpt is available. Turn off snippets to continue.")
-    prompt = INSTRUCTIONS + "\n" + task + "\n" + json.dumps(facts, ensure_ascii=False, indent=2)
-    return prompt, [x["id"] for x in facts]
+    return _prompt(body, facts)
 
 
 class Assistance:
     """A short-lived single-use preview. Keep neither prompts nor answers in the result store."""
-    def __init__(self):
+    def __init__(self, compare=None):
+        self.compare = compare
         self.lock = threading.Lock()
         self.pending = {}
         self.running = {}
@@ -119,7 +154,7 @@ class Assistance:
         if action == "preview":
             agent, model = agents.selection(body)
             exe = agents.executable(agent)
-            prompt, ids = preview(runner, body, allowed)
+            prompt, ids = preview(runner, body, allowed, self.compare)
             ticket = secrets.token_urlsafe(24)
             with self.lock:
                 now = time.monotonic()
@@ -142,7 +177,7 @@ class Assistance:
             _, original, prompt, ids, agent, model, exe = request
             if set(body) != {"action", "ticket"}:
                 raise ValueError("Preview changes before sending.")
-            if preview(runner, original, allowed) != (prompt, ids):
+            if preview(runner, original, allowed, self.compare) != (prompt, ids):
                 raise ValueError("The report changed. Preview again.")
             if not exe or exe != agents.executable(agent):
                 raise ValueError("The selected agent is unavailable or changed. Check Preferences and preview again.")
@@ -156,7 +191,7 @@ class Assistance:
                     raise TypeError
             except (TypeError, KeyError, json.JSONDecodeError, UnicodeError, OSError, RecursionError):
                 raise ValueError("Could not verify the agent response. Review the original evidence.") from None
-            if cancel.is_set() or preview(runner, original, allowed) != (prompt, ids):
+            if cancel.is_set() or preview(runner, original, allowed, self.compare) != (prompt, ids):
                 raise ValueError("The report changed or the request was cancelled. The answer was discarded.")
             return {"notes": [{"text": n["text"], "refs": n["refs"]} for n in notes]}
         finally:

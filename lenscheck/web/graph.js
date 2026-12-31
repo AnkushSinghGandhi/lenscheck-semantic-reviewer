@@ -69,14 +69,17 @@
         '<text x="' + (x + 9) + '" y="' + (y + 4) + '">' + esc(clip(n.label, 34)) + '</text>' + pii + '</g>';
     }
 
+    var pairs = {};     // edges between the same two blocks (a read and a write) stack their labels, not overlap
     function edgeSvg(e) {
       var s = pos[e.from], t = pos[e.to];
       if (!s || !t) return "";
+      var nth = pairs[e.from + ">" + e.to] = (pairs[e.from + ">" + e.to] || 0) + 1;
       var from = g.nodes.find(function (n) { return n.id === e.from; });
       var x1 = s[0] + w(from.label), y1 = s[1], x2 = t[0], y2 = t[1], mx = (x1 + x2) / 2, k = e.kind || "";
       var col = k.indexOf("write") >= 0 ? "var(--high)" : k === "calls" ? "var(--crit)" :
         k === "dispatches" ? "var(--purple)" : k.indexOf("table") === 0 ? "#57ab5a" : "#6e7681";
-      var horiz = Math.abs(y1 - y2) < 8, lx = horiz ? (x1 + x2) / 2 : x2 - 8, ly = horiz ? y1 - 9 : y2 - 6, anchor = horiz ? "middle" : "end";
+      var horiz = Math.abs(y1 - y2) < 8, lx = horiz ? (x1 + x2) / 2 : x2 - 8, anchor = horiz ? "middle" : "end";
+      var ly = (horiz ? y1 - 9 : y2 - 6) - (nth - 1) * 12;
       var st = diff ? (e.state || "same") : "";
       var lineOp = !st ? 0.55 : st === "same" ? 0.3 : st === "removed" ? 0.55 : 0.95;
       var labelOp = !st ? 0.85 : st === "same" ? 0.7 : st === "removed" ? 0.75 : 1;
@@ -99,6 +102,10 @@
     var full = svgs[0].getAttribute("viewBox").split(" ").map(Number), v = full.slice();
     var min = opts.min || 1, max = opts.max || 4;            // zoom level = full width / visible width
     var apply = function () { svgs.forEach(function (s) { s.setAttribute("viewBox", v.join(" ")); }); };
+    if (opts.viewBox && opts.viewBox.length === 4 && opts.viewBox.every(Number.isFinite)) {
+      v = opts.viewBox.slice();
+      apply();
+    }
     var scale = function (f) {
       var k = Math.min(max, Math.max(min, full[2] / v[2] * f)), cx = v[0] + v[2] / 2, cy = v[1] + v[3] / 2;
       v[2] = full[2] / k; v[3] = full[3] / k; v[0] = cx - v[2] / 2; v[1] = cy - v[3] / 2;

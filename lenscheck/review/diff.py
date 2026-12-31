@@ -22,9 +22,9 @@ import urllib.request
 
 from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
 from lenscheck.engine.analyzer import allows_anyone, enqueued_task, SECRET_KEYS   # noqa: E402
-from lenscheck.engine.analyzer import CONFIG_LOGIN, RepoIndex, load_config   # noqa: E402
+from lenscheck.engine.analyzer import CONFIG_LOGIN, CONFIG_SKIPPED, RepoIndex, load_config   # noqa: E402
 from lenscheck.engine.analyzer import SKIP_DIRS   # noqa: E402
-from lenscheck.gitutil import (sh, export, capture, ensure_local, git_toplevel,   # noqa: E402
+from lenscheck.gitutil import (sh, export, worktree_snapshot, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
 from lenscheck.rules import enforce as enforce_mod                  # noqa: E402
 from lenscheck.review import deps as deps_mod                        # noqa: E402
@@ -197,12 +197,12 @@ def parse_changed_lines(diff_text):
 
 def changed_lines(repo, base, head):
     """{file: [head-side line numbers touched]} for `base..head` (see parse_changed_lines)."""
-    return parse_changed_lines(sh("git", "-C", repo, "diff", "--no-color", base, head))
+    return parse_changed_lines(sh("git", "-C", repo, "-c", "core.quotePath=false", "diff", "--no-color", base, head))
 
 
 def _dir_diff(root, *flags):
     """`git diff` of `<root>/a` (the base) against `<root>/b` (the working tree), paths shown as in the repo."""
-    out = sh("git", "-C", root, "diff", "--no-index", "--no-color", "--no-renames", "--src-prefix=",
+    out = sh("git", "-C", root, "-c", "core.quotePath=false", "diff", "--no-index", "--no-color", "--no-renames", "--src-prefix=",
              "--dst-prefix=", *flags, "a", "b")
     lines = []
     for line in out.splitlines():
@@ -399,6 +399,9 @@ def endpoint_risk(ep, mode="balanced"):
     unread = ep.e2_auth.status == "?"
     open_ = is_open(ep) and not unread
     if not resolved:
+        note = ep.e1_route_handler.note or ""
+        if note.startswith(CONFIG_SKIPPED):          # unknown because the team chose not to read it: say whose choice
+            return MED, f"new endpoint — its code is in {note[len(CONFIG_SKIPPED):]}, which ignore_paths from your config skips"
         return MED, "new endpoint — handler not resolved in repo (library/external view)"
     secret = _secret_out(items(ep, "e6_pii"))
     if secret:                                       # whoever asks gets the code: a login does not help
@@ -949,6 +952,7 @@ def build_review(changes, findings, meta, changed=None):
                 "investigate": investigate, "unknowns": unknowns(ep), "graph": graph}
     return {"title": meta["title"], "base": meta["base"], "head": meta["head"],
             "shortstat": meta["shortstat"], "summary": meta.get("summary", ""), "unread": meta.get("unread", []),
+            "ignored": meta.get("ignored", []),
             "invariants": findings or [], "contradictions": meta.get("contradictions", []),
             "dependencies": meta.get("dependencies", []), "egress": meta.get("egress", []),
             "blast_graph": build_blast_graph(changes),
@@ -1282,7 +1286,8 @@ def gate_counts(res):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None, worktree=None):
+               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None, worktree=None,
+               verify_worktree=False):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
@@ -1329,7 +1334,10 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
         os.makedirs(th)
         try:
             export(repo, b, tb)
-            untracked = capture(repo, th)
+            captured = worktree_snapshot(repo, th)
+            untracked = captured.untracked
+            if verify_worktree:
+                h = captured.sha
             raw = _dir_diff(root)
             shortstat = _dir_diff(root, "--shortstat")
             changed = parse_changed_lines(raw)
@@ -1340,11 +1348,12 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                 unread = sorted(set(head_index.skipped) & set(changed))
                 base_eps = analyze_repo(tb, index=base_index)
                 head_eps = analyze_repo(th, index=head_index)
+                ignored = sorted((base_index.ignored | head_index.ignored) & set(changed))
                 guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
             else:
                 base_eps = head_eps = []
                 guard_findings = []
-                unread = []
+                unread = ignored = []
                 config_changed = False
             names = sorted({line[6:] for line in raw.splitlines()
                             if line.startswith(("--- a/", "+++ b/"))})
@@ -1371,6 +1380,8 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
             unread = sorted(set(head_index.skipped) & set(changed))      # changed files this Python can't parse
             base_eps = analyze_repo(tb, index=base_index)
             head_eps = analyze_repo(th, index=head_index)
+            # changed files the base config's ignore_paths kept out: their changes are not reviewed, and the review says so
+            ignored = sorted((base_index.ignored | head_index.ignored) & set(changed))
             guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
         finally:
             shutil.rmtree(tb, ignore_errors=True)
@@ -1408,7 +1419,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
-                findings=findings, guards=guard_findings, unread=unread,
+                findings=findings, guards=guard_findings, unread=unread, ignored=ignored,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
@@ -1423,11 +1434,14 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     review = build_review(changes, findings, meta, changed)
     if worktree:
         review["worktree"] = True
+        if verify_worktree:
+            review["outdated"] = captured.sha != worktree
+            review.update(checked_out=captured.branch, commit_sha=captured.head)
         review["skipped"] = skipped
     review["guards"] = guard_findings
     review["mode"] = mode
     review["config_changed"] = config_changed
-    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
+    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob), unread=unread, ignored=ignored)   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:
