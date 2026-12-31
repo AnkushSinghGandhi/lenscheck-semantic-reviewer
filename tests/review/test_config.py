@@ -189,3 +189,17 @@ def test_a_pr_cannot_skip_its_own_files(tmp_path):
     res = _ignore_review(tmp_path, None, json.dumps({"ignore_paths": ["app/views.py"]}))
     assert [c for c in res["changes"] if c["kind"] == "NEW ENDPOINT"], res["changes"]
     assert "Skipped by" not in res["comment"] and "This PR changes `.lenscheck/config.json`" in res["comment"]
+
+
+def test_a_config_symlinked_out_of_the_repo_is_not_read(tmp_path, capsys):
+    # a hosted server analyses other people's repos: their config must be a file of that repo, not a link to one outside
+    from lenscheck.engine.analyzer import load_config
+    outside, repo = tmp_path / "outside.json", tmp_path / "svc"
+    outside.write_text(json.dumps({"money_words": ["wallet"]}))
+    (repo / ".lenscheck").mkdir(parents=True)
+    (repo / ".lenscheck/config.json").symlink_to(outside)
+    assert load_config(str(repo)) == {} and "points outside the repository" in capsys.readouterr().err
+    (repo / "shared.json").write_text(json.dumps({"money_words": ["wallet"]}))      # a link inside the repo is fine
+    (repo / ".lenscheck/config.json").unlink()
+    (repo / ".lenscheck/config.json").symlink_to(repo / "shared.json")
+    assert load_config(str(repo))["money_words"] == ["wallet"]
