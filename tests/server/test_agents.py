@@ -69,6 +69,12 @@ def test_no_arbitrary_flags_or_unknown_agents(body):
         agents.selection(body)
 
 
+def test_the_agent_name_on_a_command_line_is_the_allow_lists_own():
+    sent = "".join(["cl", "aude"])                  # equal to a known name, but the request's own object
+    assert agents.agent_id(sent) == "claude" and agents.agent_id(sent) is not sent
+    assert agents.selection({"agent": sent})[0] is not sent
+
+
 def test_ollama_checks_local_models_before_sending(monkeypatch):
     seen = []
     def local(endpoint, body=None, cancel=None):
