@@ -276,3 +276,71 @@ def test_immediate_rescan_after_a_visible_map_preserves_both_edits(tmp_path, sto
         later = second.result(timeout=5)
     assert later["id"] != first["id"] and _settle(app.jobs, later)["state"] == "done"
     assert len(app.post("bookmarks", "list")["items"][0]["versions"]) == 3
+
+
+def test_skipping_unread_files_writes_the_checkout_config_and_completes_the_scan(tmp_path, stop, shop):
+    # a committed file Python cannot parse leaves every scan incomplete; "Skip these files" writes exactly those
+    # files to the checkout's own config, keeps its other keys, and works even when git ignores that config
+    (shop / "orders/old copy.py").write_text("def broken(:\n")
+    _git(shop, "add", "."); _git(shop, "commit", "-qm", "stray copy")
+    (shop / ".lenscheck").mkdir()
+    (shop / ".lenscheck/config.json").write_text(json.dumps({"money_words": ["wallet"]}))
+    with open(shop / ".git/info/exclude", "a") as f:
+        f.write(".lenscheck/\n")
+    app = Desktop(tmp_path, stop, shop)
+    app.scan(kind="audit", branch="")
+    entry = app.get("workspace")["repos"][0]
+    assert entry["state"] == "incomplete" and entry["unread"] == ["orders/old copy.py"], entry
+    for bad in (["orders/*.py"], ["../x.py"], ["orders/missing.py"], ["settings"]):
+        assert _post(app.server, "/api/workspace", dict(action="ignore", repo=app.repo, add=bad))[0] == 400, bad
+    app.post("workspace", "ignore", add=entry["unread"])
+    assert json.loads((shop / ".lenscheck/config.json").read_text()) == {"money_words": ["wallet"],
+                                                                         "ignore_paths": ["orders/old copy.py"]}
+    app.scan(kind="audit", branch="")
+    entry = app.get("workspace")["repos"][0]
+    assert entry["state"] == "fresh" and entry["ignored"] == 1 and entry["ignore_paths"] == ["orders/old copy.py"], entry
+    app.post("workspace", "ignore", remove=["orders/old copy.py"])
+    assert json.loads((shop / ".lenscheck/config.json").read_text()) == {"money_words": ["wallet"]}
+    (shop / ".lenscheck/config.json").write_text("{broken")         # never overwrite a file the person must fix
+    status, body = _post(app.server, "/api/workspace", dict(action="ignore", repo=app.repo, add=["orders/old copy.py"]))
+    assert status == 400 and "Fix .lenscheck/config.json first" in str(body), body
+    assert (shop / ".lenscheck/config.json").read_text() == "{broken"
+
+
+def test_a_scan_saves_its_own_analysis_as_the_repo_map(tmp_path, stop, shop):
+    # Overview and Repo map describe one snapshot: the audit's analysis is saved as the map, exactly what a map job
+    # builds, so after a scan the map is current and its source lines open (a working tree's files are not kept)
+    app = Desktop(tmp_path, stop, shop)
+    (shop / "orders/extra.py").write_text("x = 1\n")                    # uncommitted: a working-tree snapshot
+    app.scan(kind="audit", branch="")
+    spec = dict(kind="map", repo=app.repo, branch="")
+    saved = app.jobs.store.get(*jobs.target(spec))
+    sha, built = jobs.run_job(app.jobs.ctx, spec)
+    assert saved and saved["sha"] == sha and json.loads(json.dumps(saved["data"])) == json.loads(json.dumps(built))
+    assert app.jobs.view(spec, start=False)["state"] == "fresh"
+    assert serve.source_snippet(str(shop), saved["sha"], "orders/views.py", 1)["found"]
+    hosted = jobs.Jobs(jobs.Store(str(tmp_path / "hosted")), _ctx(tmp_path))   # a server keeps only the audit rows
+    job, why = hosted.submit(dict(kind="audit", repo=app.repo, branch=""))
+    assert not why and _settle(hosted, job)["state"] == "done"
+    assert hosted.store.get(*jobs.target(spec)) is None
+
+
+def test_an_audit_keeps_the_map_record_of_the_same_snapshot(tmp_path, stop, shop):
+    # a saved API is pinned to the map record's time: an audit of the same snapshot must not rewrite that record
+    app = Desktop(tmp_path, stop, shop)
+    first = app.scan(branch="")
+    app.scan(kind="audit", branch="")
+    assert app.jobs.store.get(*jobs.target(dict(kind="map", repo=app.repo, branch="")))["computed_at"] == first["computed_at"]
+
+
+def test_the_preferences_mode_reaches_every_scan_and_review(tmp_path, stop, shop):
+    # one choice in Preferences: the audit (Overview, Findings), the map saved with it and a review all use it
+    app = Desktop(tmp_path, stop, shop)
+    assert _post(app.server, "/api/workspace", dict(action="review_mode", repo=app.repo, mode="loud"))[0] == 400
+    app.post("workspace", "review_mode", mode="strict")
+    view = app.get("workspace")
+    assert view["review_mode"] == "strict" and view["policy_connected"] is False
+    assert app.scan(kind="audit", branch="")["data"]["mode"] == "strict"
+    assert app.jobs.store.get(*jobs.target(dict(kind="map", repo=app.repo, branch="")))["data"]["mode"] == "strict"
+    (shop / "orders/views.py").write_text((shop / "orders/views.py").read_text() + "\n\ndef extra(request):\n    pass\n")
+    assert app.scan(kind="review", base="HEAD", worktree=True)["data"]["mode"] == "strict"

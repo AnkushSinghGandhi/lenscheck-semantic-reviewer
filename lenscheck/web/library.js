@@ -14,7 +14,7 @@ window.createLibrary = function (L, tools) {
   }
   const risk = { "🔴": "Critical", "🟠": "High", "🟡": "Medium", "🟢": "Low" };
   const methods = row => (row.methods || []).filter(m => /^[A-Z]+$/.test(m));
-  const tabs = { saved: "Saved APIs", watching: "Watchlist", traces: "Saved traces", notes: "Notes", runs: "Scan history" };
+  const tabs = { saved: "Saved APIs", watching: "Saved APIs", traces: "Saved traces", notes: "Notes", runs: "Scan activity" };
   const note = message => el("p", { class: "note", role: "status" }, message);
   const error = () => el("div", { class: "ws-error", role: "alert" });
   const option = (value, label, current) => el("option", { value, selected: value === current }, label);
@@ -171,7 +171,7 @@ window.createLibrary = function (L, tools) {
     const file = el("input", { type: "file", accept: ".json", "aria-label": "Coverage JSON" });
     const revision = el("input", { class: "inp", placeholder: "Coverage revision", "aria-label": "Coverage revision" });
     const status = el("p", { class: "note", role: "status" });
-    const details = el("details", { class: "card", open: !!S.coverage },
+    const details = el("details", { class: "card mv-coverage", open: !!S.coverage },
       el("summary", null, "Test coverage" + (S.coverage ? " · " + S.coverage.name : "")),
       el("p", { class: "note" }, "Import coverage.py JSON for revision ", el("code", null, sha),
         ". Supply the revision that produced the report. Executed lines do not establish that authorization or side effects were asserted."),
@@ -235,15 +235,23 @@ window.createLibrary = function (L, tools) {
     const memoryKey = search ? "search" : tab;
     // Restore filters when returning from evidence, without storing note text in the URL.
     p = { ...remembered.get(memoryKey), ...p };
-    const title = el("h1", null, search ? "Global search" : tabs[tab]);
+    const title = el("h1", null, search ? "Search results" : tabs[tab]);
     const head = el("div", { class: "head" }, el("div", null, title,
-      note(search ? "Search analyzed endpoints, symbols, tables, findings and saved items." :
-        "Saved on this computer. Opening library items runs no analysis.")));
+      note(search ? "Endpoints, findings, tables and saved items across the repositories in scope." :
+        tab === "runs" ? "Scans run on this computer, newest first. Opening a result runs no analysis." :
+          "Kept on this computer. Opening a saved item runs no analysis.")));
     const status = note("Loading…"), area = el("div", { class: "card" });
     host.replaceChildren(head);
-    if (!search) host.append(el("nav", { class: "ws-tabs lib-tabs", "aria-label": "Library" },
-      Object.entries(tabs).map(([key, text]) => el("a", { href: hashOf("library", { tab: key }),
-        "aria-current": key === tab ? "page" : null }, text))));
+    // Saved things share one strip; a watched API is a saved API with a filter, and scan activity has its own page.
+    if (!search && tab !== "runs") {
+      const here = tab === "watching" ? "saved" : tab;
+      host.append(el("nav", { class: "ws-tabs lib-tabs", "aria-label": "Saved" },
+        ["saved", "traces", "notes"].map(key => el("a", { href: hashOf("library", { tab: key }),
+          "aria-current": key === here ? "page" : null }, tabs[key]))));
+      if (here === "saved") host.append(el("div", { class: "seg lib-show", role: "group", "aria-label": "Show" },
+        [["saved", "All"], ["watching", "Watched"]].map(([key, text]) => el("button", { type: "button",
+          "aria-pressed": String(key === tab), onclick: () => { location.hash = hashOf("library", { tab: key }); } }, text))));
+    }
     host.append(status, area);
     if (!repos.length) { status.textContent = "Choose a repository or collection with open checkouts."; return; }
     if (p.evidence) {
@@ -310,7 +318,7 @@ window.createLibrary = function (L, tools) {
     }
 
     const input = el("input", { type: "search", class: "inp", "aria-label": "Search workspace",
-      placeholder: search ? "Route, handler, model, table or keyword" : "Filter " + tabs[tab].toLowerCase(), value: p.q || "" });
+      placeholder: search ? "Route, handler, model, table or keyword" : "Filter " + (tab === "runs" ? "scans" : tabs[tab][0].toLowerCase() + tabs[tab].slice(1)), value: p.q || "" });
     const types = ["Endpoint", "Finding", "API", "Trace", "Note"];
     const type = field("Result type", option("", "All types"), ...types.map(t => option(t, t, p.type)));
     const method = field("HTTP method", option("", "Any method"), ...[...new Set(rows.flatMap(methods))]
@@ -362,16 +370,19 @@ window.createLibrary = function (L, tools) {
         } catch (e) { status.textContent = e.message; }
       }, "ghost"));
       const secondary = r.body || [...new Set([r.why, r.handler, r.loc, ...(r.symbols || [])].filter(Boolean))].join(" · ");
-      return el("div", { class: "ws-item lib-row" }, el("span", { class: "chip" }, r.type),
-        el("div", { class: "detail" }, el("strong", null, [risk[r.sev], ...methods(r), r.title].filter(Boolean).join(" ")),
+      const kindName = { map: "Map scan", audit: "Audit", review: "Review", flow: "Trace" };
+      const chip = r.type === "Scan" ? kindName[r.kind] || r.kind : r.type;
+      return el("div", { class: "ws-item lib-row" }, el("span", { class: "chip" }, chip),
+        el("div", { class: "detail" }, el("strong", null, r.type === "Scan" ? name(r.repo) :
+          [risk[r.sev], ...methods(r), r.title].filter(Boolean).join(" ")),
           r.stale ? el("span", { class: "chip" }, "Out of date") : null,
-          el("span", { class: "rmeta", title: r.repo }, meta(r)),
+          el("span", { class: "rmeta", title: r.repo }, r.type === "Scan" ? meta(r).split(" · ").slice(1).join(" · ") : meta(r)),
           secondary ? el("div", { class: "lib-body" }, secondary) : null,
           r.type === "API" ? el("span", { class: "note" }, r.watch ? "Watching · " : "", (r.state || "").replaceAll("_", " ")) : null,
           r.target?.original ? note("Originally linked to " + r.target.original.title + " · " +
             (r.target.original.branch || "Working tree") + " · " + shortSha(r.target.original.sha)) : null,
-          r.type === "Scan" ? el("div", null, r.scope || r.branch || "Working tree", " · ", r.outcome, " · ", r.seconds, " s",
-            r.retained ? " · Result retained" : r.outcome === "done" ? " · Artifact expired or unavailable" : " · No result") : null), actions);
+          r.type === "Scan" ? el("div", null, r.outcome === "done" ? "Done in " + r.seconds + " s" : r.outcome,
+            r.retained || r.outcome !== "done" ? "" : " · result no longer kept") : null), actions);
     }
     function draw() {
       const q = input.value.toLowerCase().trim();
@@ -382,7 +393,7 @@ window.createLibrary = function (L, tools) {
         [r.title, r.repo, r.handler, r.loc, r.rule, r.why, r.body, ...(r.symbols || [])].join(" ").toLowerCase().includes(q));
       status.textContent = hits.length ? hits.length + (hits.length === 1 ? " result" : " results") :
         q || search ? "No matches in this scope." : ({ saved: "Bookmark an endpoint in Repo map to keep its graph.",
-          watching: "Choose Watch changes on a saved API.", notes: "Add a note to an endpoint, finding or saved trace.",
+          watching: "No watched APIs. Open a saved API and choose Watch changes.", notes: "Add a note to an endpoint, finding or saved trace.",
           traces: "Run a single-repository trace and choose Save trace.", runs: "No scans recorded yet." })[tab];
       area.hidden = !hits.length;
       area.replaceChildren(...hits.slice(0, limit).map(line));
@@ -392,6 +403,8 @@ window.createLibrary = function (L, tools) {
     }
     filters.oninput = () => {
       limit = page;
+      // the typed query is remembered; drop the palette's ?q= so going back does not bring the old one back
+      if (search && location.hash !== "#search") history.replaceState(null, "", "#search");
       draw();
     };
     draw();

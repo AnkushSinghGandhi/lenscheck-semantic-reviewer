@@ -141,7 +141,7 @@
     box.textContent = "";
     if (S.mode === "demo" || !S.p.repo || !cands.length) return;
     const on = new Set(others());
-    box.append(el("span", null, "Reach into:"));
+    box.append(el("span", null, "Also check its reach into"));
     cands.forEach(r => {
       const cb = el("input", { type: "checkbox", checked: on.has(r) });
       cb.addEventListener("change", () => {
@@ -149,7 +149,7 @@
         S.p.others = on.size ? [...on].sort().join(",") : "none";
         if (complete(S.p)) show();
       });
-      box.append(el("label", null, cb, " " + r));
+      box.append(el("label", { title: r }, cb, " " + (L.desktop ? L.desktop.name(r) : r)));     // the name, not the path
     });
   }
 
@@ -238,6 +238,7 @@
     if (S.p.demo && head[head.length - 1] === "Look closer") {   // an example has nothing on this server to open
       head = head.slice(0, -1); rows = rows.map(r => r.slice(0, -1));
     }
+    if (!rows.length && L.desktop) return el("p", { class: "note ip-empty" }, empty);     // no header row over nothing
     const t = el("table", { class: "t" });
     t.append(el("thead", null, el("tr", null, head.map(h => el("th", { scope: "col" }, h)))));
     const tb = el("tbody");
@@ -354,6 +355,8 @@
   }
   function drawChanges() {
     const list = S.cs.filter(pass), look = !S.p.demo, cols = look ? "7" : "6";   // an example has nothing here to open
+    S.list.textContent = "";
+    if (!S.cs.length && L.desktop) return S.list.append(el("p", { class: "note ip-empty" }, "No endpoint changed behaviour."));
     const t = el("table", { class: "t" });
     t.append(el("thead", null, el("tr", null, ["", "Severity", "Change", "Endpoint", "Auth", "Why", look ? "Look closer" : null]
       .filter(h => h != null).map(h => el("th", { scope: "col" }, h)))));
@@ -375,7 +378,6 @@
     if (!list.length) tb.append(el("tr", null, el("td", { colspan: cols, class: "note" },
       S.cs.length ? "Nothing matches these filters." : "No endpoint changed behaviour.")));
     t.append(tb);
-    S.list.textContent = "";
     S.list.append(el("div", { class: "tw" }, t));
   }
   function toggle(c) {
@@ -443,7 +445,7 @@
     LCJobs.request("api/source?repo=" + encodeURIComponent(S.p.repo) + "&ref=" + encodeURIComponent(ref) +
       "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
       box.textContent = "";
-      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — Source unavailable for this revision")); return; }
+      if (!d.found) { box.append(L.noSource(file, line, ref, refresh)); box.scrollIntoView({ block: "nearest" }); return; }
       box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + ref),
         el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
           el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));
@@ -479,7 +481,7 @@
   }
   function reach(R) {
     const imp = R.crossrepo_impact;
-    if (!imp) return card("Other repos affected", null, "x-impact", el("p", { class: "note" },
+    if (!imp) return card("Other repos affected", null, "x-impact", el("p", { class: "note ip-empty" },
       S.p.demo ? "Not part of this example." :
       others().length ? "Not checked in this saved report: press Refresh." : "Pick other repos above to check the reach."));
     const as = (imp.affected || []).slice().sort((a, b) => worst(a, b) || a.depth - b.depth);
@@ -525,7 +527,7 @@
 
   /* the whole change's diff, each file badged with the findings on it (a badge opens that change) */
   function files(R) {
-    if (!S.files.length) return card("Files changed", null, "raw-diff", el("p", { class: "note" }, "No file changes in this range."));
+    if (!S.files.length) return card("Files changed", null, "raw-diff", el("p", { class: "note ip-empty" }, "No file changes in this range."));
     const marks = {};
     (R.changes || []).forEach(c => LCDiff.filesOf(c).forEach(p => (marks[p] = marks[p] || []).push({ sev: c.sev, route: c.route })));
     const body = el("div");

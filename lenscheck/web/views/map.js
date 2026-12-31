@@ -62,6 +62,12 @@
     };
     repo.addEventListener("change", go);
     branch.addEventListener("change", go);
+    if (L.desktop) {      // the repository tabs choose the repo; a typed branch applies on Enter or leaving the field
+      box.append(el("label", { class: "mv-branch" }, "Branch", branch), refs);
+      if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
+        el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
+      return;
+    }
     box.append(L.repoField(repo), branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
     if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
       el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
@@ -145,20 +151,22 @@
     if ((D.unread || []).length)          // files this Python could not parse: their endpoints are missing here
       b.append(el("div", { class: "callout" }, D.unread.length + " file" + (D.unread.length > 1 ? "s" : "") +
         " could not be parsed, so their endpoints are not on this map: ", el("code", null, D.unread.slice(0, 5).join(", "))));
-    // posture: one glance at the repo's exposure, from every endpoint; click one to filter by it
-    const posture = [["🔴", "critical", all.filter(e => e.sev === "🔴").length, true],
-                     ["🟠", "high", all.filter(e => e.sev === "🟠").length, true],
-                     ["unauth-write", "unauth write", all.filter(e => has(e, "open", "write")).length, true],
-                     ["pii-egress", "PII egress", all.filter(e => has(e, "pii", "external")).length, true],
-                     ["open", "public", all.filter(e => e.tags.includes("open")).length, false],
-                     ["external", "external", all.filter(e => e.tags.includes("external")).length, false]];
-    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Posture" }, posture.map(([k, label, n, risk]) =>
-      el("button", { type: "button", class: "mv-chip" + (risk && (!L.desktop || n) ? " risk" : ""),
-                     "data-severity": KEY[k], "aria-pressed": String(S.filter === k),
-                     onclick: () => setFilter(S.filter === k ? "all" : k) }, el("b", null, String(n)), " " + label))));
-    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Filter" }, FILTERS.map(([k, label]) =>
-      el("button", { type: "button", class: "mv-chip", "aria-pressed": String(S.filter === k), onclick: () => setFilter(k) },
-        KEY[k] ? L.dot(KEY[k]) : null, label))));
+    if ((D.ignored || []).length)         // the repo config chose these: said, never silent
+      b.append(el("p", { class: "note" }, D.ignored.length + " file" + (D.ignored.length > 1 ? "s" : "") +
+        " skipped by ignore_paths in .lenscheck/config.json: ", el("code", null, D.ignored.slice(0, 5).join(", ")),
+        D.ignored.length > 5 ? " +" + (D.ignored.length - 5) + " more" : ""));
+    // One row of filters that also count: the repo's exposure at a glance, and a click narrows the list to it.
+    const counted = { "🔴": e => e.sev === "🔴", "🟠": e => e.sev === "🟠", "unauth-write": e => has(e, "open", "write"),
+                      "pii-egress": e => has(e, "pii", "external"), enqueues: e => (e.enqueues || []).length > 0 };
+    const filters = FILTERS.slice(0, 3).concat([["unauth-write", "Unauthenticated writes"], ["pii-egress", "PII sent out"]],
+      FILTERS.slice(3));
+    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Filter" }, filters.map(([k, label]) => {
+      const n = k === "all" ? all.length : all.filter(counted[k] || (e => e.tags.includes(k))).length;
+      const risky = ["🔴", "🟠", "unauth-write", "pii-egress"].includes(k) && n;
+      return el("button", { type: "button", class: "mv-chip" + (risky ? " risk" : ""), "data-severity": KEY[k],
+        "aria-pressed": String(S.filter === k), onclick: () => setFilter(S.filter === k && k !== "all" ? "all" : k) },
+        KEY[k] ? L.dot(KEY[k]) : null, label, " ", el("b", null, String(n)));
+    })));
     const q = el("input", { class: "inp", type: "search", placeholder: "Search route, handler, table, host…",
                             "aria-label": "Search endpoints", value: S.q });
     q.addEventListener("input", () => { S.q = q.value; params(); drawApps(); });
@@ -188,10 +196,15 @@
   }
 
   function tabs() {
-    const { repo, branch } = S.p;
-    S.tabs.replaceChildren(el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null }), "aria-current": !S.saved && "page" }, "All endpoints"),
-      el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null, saved: "1" }), "aria-current": S.saved && "page" },
-        "Saved APIs" + (S.items?.length ? " (" + S.items.length + ")" : "")));
+    const { repo, branch } = S.p, at = { repo, branch, working: !branch ? "1" : null }, n = S.items?.length || 0;
+    if (!L.desktop) {
+      S.tabs.replaceChildren(el("a", { href: L.hashOf("map", at), "aria-current": !S.saved && "page" }, "All endpoints"),
+        el("a", { href: L.hashOf("map", { ...at, saved: "1" }), "aria-current": S.saved && "page" },
+          "Saved APIs" + (n ? " (" + n + ")" : "")));
+      return;
+    }
+    S.tabs.replaceChildren(S.saved ? el("a", { href: L.hashOf("map", at) }, "Back to all endpoints") :
+      n ? el("a", { href: L.hashOf("map", { ...at, saved: "1" }) }, n + (n === 1 ? " saved API" : " saved APIs") + " in this repository") : "");
   }
 
   async function loadBookmarks(action = "list", extra = {}, button) {
@@ -341,7 +354,7 @@
   function drawSaved() {
     S.body.replaceChildren();
     S.status.textContent = S.items.length ? "Every saved version stays on this computer. Opening, comparing and reviewing run no analysis."
-      : "No saved APIs yet. Expand an HTTP endpoint under All endpoints and choose Bookmark API.";
+      : "No saved APIs yet. Back on all endpoints, expand an HTTP endpoint and choose Bookmark API.";
     if (S.recovery) S.body.append(el("div", { class: "callout" }, S.recovery));
     const size = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + " KB" : (b / 1048576).toFixed(1) + " MB";
     if (S.items.length && !S.recovery) {
@@ -547,7 +560,7 @@
       "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
       if (!box.isConnected) return;
       box.textContent = "";
-      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — Source unavailable for this revision")); return; }
+      if (!d.found) { box.append(L.noSource(file, line, S.data.sha, refresh)); box.scrollIntoView({ block: "nearest" }); return; }
       box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + L.shortSha(S.data.sha)),
         el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
           el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));
@@ -585,7 +598,7 @@
       S.seq = 0;
       S.id = p.id;
       S.compare = p.compare === "1";
-      S.tabs = el("div", { class: "ws-tabs" });
+      S.tabs = el("div", { class: L.desktop ? "mv-saved-line" : "ws-tabs" });
       const repos = L.desktop.repoTabs(S.p.repo, S.saved);
       host.prepend(S.tabs);
       if (repos) host.prepend(repos);

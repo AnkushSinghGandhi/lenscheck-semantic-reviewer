@@ -21,9 +21,10 @@ def run(work):
             if snapshot.sha != work["sha"]:
                 raise ValueError("Working tree changed during capture. Scan again.")
             data = _scan(dict(work, path=tree, checkout=work["path"]))
-        data.update(checked_out=snapshot.branch, commit=snapshot.head)
-        data["unread"] = sorted(set(data["unread"]) | {p for p in snapshot.skipped if p.endswith(".py")})
-        data["incomplete"] = bool(data["unread"])
+        for d in filter(None, (data, data.get("_map"))):    # an audit's map is the same snapshot: say so on both
+            d.update(checked_out=snapshot.branch, commit=snapshot.head)
+            d["unread"] = sorted(set(d["unread"]) | {p for p in snapshot.skipped if p.endswith(".py")})
+            d["incomplete"] = bool(d["unread"])
         return data
     return _scan(work)
 
@@ -115,6 +116,12 @@ def _audit(work):
         index = map_repo.RepoIndex(tree)
         eps = analyze_repo(tree, index=index)
         m = map_repo.build_map(tree, eps=eps, mode=work.get("mode") or "balanced")
+        # desktop: this analysis is also the repo map (a map job takes the same mode), so a scan never leaves
+        # Repo map on an older snapshot than Overview
+        full_map = None
+        if work.get("with_map"):
+            full_map = dict(m, unread=index.skipped, ignored=sorted(index.ignored), repo=work["repo"],
+                            ref=work.get("branch"), sha=work["sha"], mode=work.get("mode") or "balanced")
     rows, app_of = [], {}
     for a in m["apps"]:
         for r in a["endpoints"]:
@@ -137,9 +144,9 @@ def _audit(work):
             rows.append({"kind": "rule", "rule": rid, "app": app_of.get(route, ""), "route": route, "sev":
                          enforce.SEV.get(inv.get("severity"), enforce.MED), "why": f"{title}: {why}" if why else title,
                          "loc": loc, "known": route in known, "tables": [], "tags": []})
-    return {"unread": index.skipped, "incomplete": bool(index.skipped),
+    return {"unread": index.skipped, "incomplete": bool(index.skipped), "ignored": sorted(index.ignored),
             "rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus),
-            "mode": work.get("mode") or "balanced"}
+            "mode": work.get("mode") or "balanced", **({"_map": full_map} if full_map else {})}
 
 
 def _flow(work):

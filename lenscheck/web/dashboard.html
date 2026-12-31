@@ -62,6 +62,30 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:6px;border:1px solid transparent;
     background:none;color:var(--mut);cursor:pointer}
   .iconbtn:hover{background:var(--hover);color:var(--fg)}
+  /* app actions beside the theme switch: scan activity, preferences, help */
+  #activityBtn,#preferences,#helpBtn{position:relative;flex:none;width:36px;height:36px;border-radius:8px}
+  #activityBtn .ico,#preferences .ico{width:18px;height:18px}
+  #activityBtn .badge{position:absolute;top:2px;right:1px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
+    background:var(--acc);color:var(--onacc);font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
+  #helpBtn .q{font-size:16px;font-weight:650;line-height:1}
+  .help-wrap{position:relative;flex:none}
+  .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:224px;padding:6px;border:1px solid var(--line);
+    border-radius:10px;background:var(--panel);box-shadow:var(--shadow)}
+  .menu-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:6px;background:none;
+    color:var(--fg);font-size:13px;text-align:left;cursor:pointer}
+  .menu-item:hover,.menu-item:focus-visible{background:var(--hover)}
+  .menu-item .ico{color:var(--mut)}
+  .lib-show{margin:14px 0 2px}
+  /* Repo map header: the branch, refresh and a quiet coverage toggle on one line, then one row of counting filters */
+  .mv-branch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut)}
+  .mv-branch .inp{width:min(240px,48vw)}
+  .mv-saved-line{margin:0 0 14px;font-size:13px}
+  .mv-saved-line:empty{display:none}
+  [data-profile=desktop] details.mv-coverage:not([open]){padding:0;border:0;background:none;margin:0 0 10px}
+  [data-profile=desktop] details.mv-coverage:not([open])>summary{color:var(--link);font-size:13px;cursor:pointer;width:max-content}
+  .mv-chip b{font-variant-numeric:tabular-nums;font-weight:650;margin-left:2px}
+  @media(max-width:600px){[data-profile=desktop] #addRepo{display:none}
+    [data-profile=desktop] #scopeSel{flex:1 1 auto;min-width:0;max-width:none}}
   .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
   .nav-item .ico,#themeBtn .ico,#sectionsBtn .ico{width:18px;height:18px}
   .nav-item:hover .ico,#themeBtn:hover .ico,#palList .ico{color:var(--icon)}
@@ -94,10 +118,16 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ai-detail>*+*{margin-top:6px}
   .ai-settings .ai-check .note{margin:0}
   @media(max-width:460px){.ai-fields{grid-template-columns:1fr;gap:0}.ai-check{flex-wrap:wrap}}
-  [data-profile=desktop] .ws-tiles button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;
-    height:auto;gap:0;white-space:normal;background:var(--panel);padding:16px clamp(13px,1.7cqw,19px)}
-  /* Flat report surfaces, rounded controls. Keep navigation on its existing palette. */
-  [data-profile=desktop] main :is(.card,.mv-app,.mv-snippet,.difffile,.blast-row,.xr-repo,.au-row,.locked,.callout){border-radius:0}
+  /* Overview: one signal strip. A framed instrument with square segments and hairline joins; a severity colour shows
+     only when its count is above zero. */
+  .tiles.ws-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin:0 0 18px;
+    background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  [data-profile=desktop] .ws-tiles button{position:relative;display:flex;flex-direction:column;align-items:flex-start;
+    justify-content:flex-start;height:auto;gap:0;padding:15px 18px 14px;border:0;border-radius:0;background:var(--panel);
+    white-space:normal;text-align:left}
+  [data-profile=desktop] .ws-tiles button.hot:is([data-metric=critical],[data-metric=high])::before{content:"";position:absolute;
+    inset:0 0 auto;height:3px;background:var(--metric)}
+  .ws-tiles .tile .val{font-size:30px;line-height:34px;font-weight:650;margin-top:8px}
   [data-profile=desktop] #s-overview{container-type:inline-size}
   .ws-tiles [data-metric=critical]{--metric:var(--crit)}
   .ws-tiles [data-metric=high]{--metric:var(--high)}
@@ -112,28 +142,21 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-tiles .tile .val.empty{color:var(--mut)}
   .ws-repos td[data-severity]{color:var(--crit);font-weight:650}
   .ws-repos td[data-severity=high],[data-profile=desktop] .mv-chip.risk[data-severity=high] b{color:var(--high)}
-  [data-profile=desktop] .ws-tiles button:hover{border-color:var(--metric);background:var(--hover)}
+  [data-profile=desktop] .ws-tiles button:hover{background:color-mix(in srgb,var(--panel) 94%,var(--fg))}
   .ws-divider{display:none;cursor:col-resize;touch-action:none;user-select:none;align-items:center;justify-content:center}
   .ws-divider::before{content:"";width:2px;height:26px;background:var(--line2)}
   .ws-divider:is(:hover,:focus-visible,.dragging)::before{background:var(--icon);height:100%}
   @media(min-width:861px){
     [data-profile=desktop] .shell{position:relative;grid-template-columns:var(--sidebar-width,220px) minmax(0,1fr)}
     .shell>.ws-divider{display:flex;position:absolute;inset-block:0;left:calc(var(--sidebar-width,220px) - 6px);width:11px;z-index:2}
-    .shell>.ws-divider::before{width:3px;height:42px}
-  }
-  @container (min-width:730px){
-    .tiles.ws-tiles{grid-template-columns:var(--columns);gap:0}
-    .ws-tiles>.ws-divider{display:flex}
+    .shell>.ws-divider::before{width:3px;height:42px;opacity:0;transition:opacity .12s}
+    .shell>.ws-divider:is(:hover,:focus-visible,.dragging)::before{opacity:1}
   }
   @container (width < 730px){
-    .tiles.ws-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-    [data-profile=desktop] .ws-tiles button{padding:13px}
+    .tiles.ws-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+    [data-profile=desktop] .ws-tiles button{padding:13px 14px}
   }
-  @container (min-width:620px){
-    #s-overview .ws-cols{grid-template-columns:var(--columns);gap:0}
-    .ws-cols>.ws-divider{display:flex}
-  }
-  @container (width < 620px){
+  @container (width < 860px){
     #s-overview .ws-cols{grid-template-columns:minmax(0,1fr)}
   }
   .ws-suspended{display:none!important}
@@ -178,10 +201,25 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-add{display:flex;gap:8px;flex-wrap:wrap}
   .ws-add .inp{flex:1 1 220px;height:36px}
   .ws-add .btn{height:36px}
-  .ws-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
   .ws-action:hover{border-color:var(--icon);background:var(--hover)}
-  .ws-tiles .note{display:block;margin-top:7px}
-  .ws-cols{display:grid;gap:14px;grid-template-columns:minmax(0,1.7fr) minmax(265px,1fr);margin-bottom:14px}
+  .ws-tiles .note{display:block;margin-top:5px;font-size:12px}
+  .ws-cols{display:grid;gap:14px;grid-template-columns:minmax(0,1.55fr) minmax(330px,1fr);align-items:start;margin-bottom:14px}
+  .ws-side{display:grid;gap:14px;align-content:start;min-width:0}
+  .ws-attention .ws-item .why{color:var(--fg);margin-top:2px}
+  .ws-foot{margin:4px 0 0}
+  .ws-side .ranking{margin:0}
+  .ranking.ws-repos .tw{max-height:none}
+  .ws-repos .t .rmeta.err>summary{color:var(--link);cursor:pointer;width:max-content}
+  .ws-repos .t .rmeta.err .btn{margin-top:6px}
+  .ws-paths{margin:8px 0;padding:0;list-style:none;max-height:40vh;overflow:auto}
+  .ws-paths li{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;overflow-wrap:anywhere}
+  .ws-sub{margin:12px 0 4px;font-size:12px;font-weight:600;color:var(--mut)}
+  .ws-repos .when{white-space:nowrap}
+  [data-profile=desktop] .t th{text-transform:none;letter-spacing:0;font-size:12px}
+  @media(min-width:601px){.ws-add-narrow{display:none}}
+  .ws-foot .ws-flag{margin-left:10px}
+  .more-wrap{position:relative;display:inline-block}
+  .iconbtn.more{font-size:17px;line-height:1;vertical-align:middle}
   .ws-list{display:grid;gap:0}
   .ws-item{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line);color:inherit}
   .ws-item:hover{text-decoration:none;color:var(--link)}
@@ -189,7 +227,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-item .rmeta{display:block;margin-top:3px}
   .ws-item strong{font-size:13.5px;font-weight:600}
   .ws-repos .tw{overflow-x:auto}
-  .ws-repos .t td:first-child{min-width:155px;overflow-wrap:anywhere}
+  .ws-repos .t td:first-child{min-width:140px;overflow-wrap:anywhere}
+  .ws-repos .t .rmeta .st{margin-right:2px}
   .ws-repos .t td:last-child{white-space:nowrap;text-align:right}
   .ws-repos .t .btn{margin:2px;height:27px}
   .ws-repos .t .rmeta{display:block;margin:3px 0}
@@ -208,6 +247,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .lib-members{display:grid;gap:10px;max-height:40vh;overflow:auto;padding:8px 0}
   .lib-members label{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
   .lib-row .detail .chip{margin-left:8px}
+  .lib-row>.chip{min-width:72px;text-align:center}
   .lib-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;color:var(--mut)}
   .lib-row:first-child{border-top:0}
   @media(max-width:650px){.lib-row{flex-wrap:wrap}.lib-row .ws-actions{width:100%}}
@@ -232,21 +272,20 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-tabs [aria-current]{border-bottom:2px solid var(--acc);color:var(--fg)}
   .ws-choice{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}
   [data-profile=desktop] .ws-choice .btn{height:auto;padding:10px 12px;white-space:normal;overflow-wrap:anywhere}
-  @media(max-width:1040px){.ws-cols{grid-template-columns:minmax(0,1fr)}}
-  @media(max-width:920px){.ws-tiles{grid-template-columns:1fr 1fr}}
+
   @media(max-width:540px){[data-profile=desktop] #commands,[data-profile=desktop] .brand .g{display:none}
-    [data-profile=desktop] #scopeSel{max-width:45vw}.ws-tiles{gap:8px}.ws-item{gap:8px}}
+    [data-profile=desktop] #scopeSel{max-width:45vw}.ws-item{gap:8px}}
   @container (width < 720px){
     .ranking.ws-repos .tw{max-height:none}
     .ws-repos .t,.ws-repos .t tbody{display:block}
     .ws-repos .t thead{display:none}
-    .ws-repos .t tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;padding:12px 14px;border-top:1px solid var(--line)}
+    .ws-repos .t tbody tr{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px 16px;padding:12px 14px;
+      border-top:1px solid var(--line)}
     .ws-repos .t tbody td{border:0;text-align:left;padding:0}
-    .ws-repos .t td:first-child,.ws-repos .t td:last-child,.ws-repos .t td:nth-child(2){grid-column:1/-1}
-    .ws-repos .t td:nth-child(3){grid-row:3/5;grid-column:1}
-    .ws-repos .t td:nth-child(4)::before{content:"Critical  ";color:var(--mut)}
-    .ws-repos .t td:nth-child(5)::before{content:"High  ";color:var(--mut)}
-    .ws-repos .t td:last-child{text-align:left}
+    .ws-repos .t td:first-child{grid-column:1/-1}
+    .ws-repos .t td:nth-child(2)::before{content:"Critical ";color:var(--mut);font-weight:400}
+    .ws-repos .t td:nth-child(3)::before{content:"High ";color:var(--mut);font-weight:400}
+    .ws-repos .t td:last-child{text-align:right}
   }
   @media(max-width:700px){
     #auditRoot .seg{flex-wrap:wrap}
@@ -293,6 +332,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   /* The launcher owns its viewport. Keep the content pane's scrollbar at the window edge on wide screens. */
   html[data-shell="app"],[data-shell="app"] body{height:100vh;height:100dvh;min-height:0;overflow:hidden}
   [data-shell="app"] .shell{height:calc(100% - var(--top));min-height:0;grid-template-rows:minmax(0,1fr)}
+  /* main scrolls here and a sticky child stops at its padding edge: pull the repo tabs up to the top bar */
+  [data-shell="app"] .ws-repo-tabs{top:calc(-1 * var(--main-pt))}
   [data-shell="app"] main{overflow:auto;overscroll-behavior:contain;min-height:0;max-width:none;scroll-padding-top:16px}
   [data-shell="app"] main>*{max-width:1420px;margin-inline:auto}
   [data-shell="app"] .side{overscroll-behavior:contain}
@@ -357,7 +398,27 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .xr-eps{margin:4px 0 8px;padding-left:18px}.xr-eps li{margin:2px 0;overflow-wrap:anywhere}
   .xr-eps li.hit code{outline:2px solid var(--acc);border-radius:3px}
   .xr-links{padding-left:18px}.xr-links li{margin:4px 0;overflow-wrap:anywhere}
-  .ip-others{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 14px;font-size:12.5px;color:var(--mut)}
+  .ip-others label{display:inline-flex;align-items:center;gap:6px}
+  /* desktop Trace flow: one toolbar row, the trace's own title is the banner, no upper-case labels */
+  [data-profile=desktop] #flowRoot .ip-pick>input[aria-label=Entrypoint]{flex:1 1 240px}
+  [data-profile=desktop] #flowRoot .ip-others [data-save-trace],[data-profile=desktop] #flowRoot .ip-others [data-assist]{margin-left:auto}
+  [data-profile=desktop] #flowRoot .lcflow h1[data-f=title]{display:none}
+  [data-profile=desktop] #flowRoot .lcflow .ov-src:has(code){display:none}
+  [data-profile=desktop] #flowRoot .lcflow :is(.lane-head,.ov-box h3,.ov-bl){text-transform:none;letter-spacing:0}
+  /* desktop Repository rules: the toolbar sits on the page, the table is the card */
+  [data-profile=desktop] #invRoot{background:none;border:0;padding:0}
+  [data-profile=desktop] #invRoot .tw{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+  /* desktop Review: a section with nothing to show is one line, not a table header over an empty row */
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty){display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:14px 20px}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty) .ch{margin:0;flex:0 0 260px}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty)>div:empty{display:none}
+  /* consecutive one-line sections read as one list */
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty)+section.card:has(.ip-empty){margin-top:-15px;border-top-left-radius:0;border-top-right-radius:0}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty):has(+section.card .ip-empty){border-bottom-left-radius:0;border-bottom-right-radius:0}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty) .ch h2{font-size:14px;margin:0}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty) .sub{display:none}
+  [data-profile=desktop] #impactRoot .ip-empty{margin:0}
+  .ip-others{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:0 0 14px;font-size:12.5px;color:var(--mut)}
   #impactRoot section.card{margin:0 0 14px}
   /* repo map view (views/map.js) */
   .mv-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
@@ -446,7 +507,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .chip.lock{color:var(--high);background:color-mix(in srgb,var(--high) 12%,transparent)}
   .who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 
-  main{padding:26px clamp(20px,2.4vw,40px) 64px;min-width:0;width:100%;max-width:1500px;margin-inline:auto}
+  main{--main-pt:26px;padding:var(--main-pt) clamp(20px,2.4vw,40px) 64px;min-width:0;width:100%;max-width:1500px;margin-inline:auto}
   [hidden]{display:none!important}  /* class display rules (.seg, .card…) must not resurrect hidden nodes */
   .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px}
   .head h1{margin:0;font-size:26px;font-weight:700;line-height:1.25;letter-spacing:-.035em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -599,7 +660,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
       width:min(320px,95vw);z-index:25;box-shadow:var(--shadow);border-bottom:1px solid var(--line);border-radius:0 0 12px 0}
     .side:not(.open){display:none}
     .nav-item{min-height:40px}
-    main{padding:20px 16px 56px}
+    main{--main-pt:20px;padding:var(--main-pt) 16px 56px}
     .g2,.dgrid,.tiles.t3{grid-template-columns:1fr}
     .domain,.brand small,#crumb{display:none}
     nav.top{padding:0 12px;gap:8px}
@@ -618,7 +679,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     .brand .lensmark{width:21px;height:21px}
     .seg{max-width:100%;overflow:auto}
     .filters>*,.ip-pick>*,.acts>*{max-width:100%;min-width:0}
-    main{padding:16px 12px 48px}
+    main{--main-pt:16px;padding:var(--main-pt) 12px 48px}
     .card{padding:14px;overflow-wrap:anywhere}
     .card .sub{font-size:12px}
     .tiles.t4{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -2864,8 +2925,10 @@ function renderSetRepos(){
 let CFGEDIT=null;         // {ok, note} from api/config: may this viewer propose a config here
 function cfgSummary(c){
   if(!c)return "none";
-  const x=c.config,n=Object.keys(x.auth||{}).length,p=(x.pii_fields||[]).length,m=(x.money_words||[]).length;
-  return [n&&n+" auth",p&&p+" PII field"+(p>1?"s":""),m&&m+" money word"+(m>1?"s":"")].filter(Boolean).join(" · ")||"empty";
+  const x=c.config,n=Object.keys(x.auth||{}).length,p=(x.pii_fields||[]).length,m=(x.money_words||[]).length,
+    s=(x.ignore_paths||[]).length;
+  return [n&&n+" auth",p&&p+" PII field"+(p>1?"s":""),m&&m+" money word"+(m>1?"s":""),
+    s&&s+" skipped path"+(s>1?"s":"")].filter(Boolean).join(" · ")||"empty";
 }
 function renderRepoConfig(){
   const R=RAW||D,sel=$("#cfgRepo"),body=$("#cfgBody");
@@ -3003,6 +3066,15 @@ function repoOptions(){
 function auRepoList(){return repoOptions().then(()=>REPOS).catch(()=>REPOS)}
 
 /* Keep path/URL entry and the datalist. The explicit chooser also works when the field is already filled. */
+/* a source line that cannot be shown: a working tree is not kept per scan, so once its files change only a
+   refresh can show them; say that instead of a bare "unavailable" */
+function noSource(file,line,ref,refresh){
+  const head=el("div",{class:"mv-snhead"},file+":"+line+" — ");
+  if(!/(^|\.\.)wt-/.test(ref||"")){head.append("Source unavailable for this revision");return head}
+  head.append("the files changed since this scan, and only the current working tree can be read. ",
+    el("button",{type:"button",class:"btn ghost",onclick:refresh},"Refresh to read it"));
+  return head;
+}
 function repoField(input,{multiple=false,onPick}={}){
   if(desk&&!multiple&&["impact","flow","map","inv"].includes(state.section)){
     input.hidden=true;
@@ -3346,7 +3418,7 @@ function go(s,p){p=p||{};desk?.remember(ROUTED);ROUTED=location.hash;
   }
   (desk?[...SECTIONS,"library","search"]:SECTIONS).forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{
-    if(b.dataset.s===s&&(!b.dataset.tab||b.dataset.tab===(p.tab||"saved")))b.setAttribute("aria-current","page");
+    if(b.dataset.s===s&&(!b.dataset.tab||b.dataset.tab===({watching:"saved",runs:""}[p.tab]??(p.tab||"saved"))))b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current")});
   if(APP){const l=$('.nav-item[aria-current="page"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
   tip.hide();
@@ -3485,7 +3557,7 @@ window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setPara
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},
-  repos:auRepoList,repoField,refsOf,mapOn,route};
+  repos:auRepoList,repoField,noSource,refsOf,mapOn,route};
 
 let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview"&&D&&$("#tiles"))renderOverview()},150)});
 

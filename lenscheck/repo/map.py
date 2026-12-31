@@ -184,7 +184,8 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced", 
         kinds[ep.kind] = kinds.get(ep.kind, 0) + 1
     out = {"repo": repo, "total": len(eps), "shown": sum(len(a["endpoints"]) for a in apps),
            "apps": apps, "seed": seed_corpus(eps), "kinds": kinds,
-           "unread": index.skipped if index is not None else []}    # files this Python could not parse
+           "unread": index.skipped if index is not None else [],    # files this Python could not parse
+           "ignored": sorted(index.ignored) if index is not None else []}    # files the config keeps out
     if load_why is not None:
         reused = sum(1 for ep in eps if getattr(ep, "lc_reused", False))
         out["run"] = {"type": "incremental" if reused else "full", "reused": reused,

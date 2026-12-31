@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from lenscheck import gitutil
 from lenscheck.repo import map as repo_map
+from lenscheck.review.diff import MODES
 from lenscheck.rules import policy
 from lenscheck.server import dashboard, history, jobs, tracking
 
@@ -68,7 +69,11 @@ def change(cfg, body, allowed):
         data = read(cfg)
         repos = data["repos"]
         item = next((r for r in repos if r["repo"] == repo), None)
-        if action == "incremental_analysis":
+        if action == "review_mode":
+            if body.get("mode") not in MODES:
+                raise ValueError("Choose strict, balanced or quiet.")
+            data["review_mode"] = body["mode"]
+        elif action == "incremental_analysis":
             if not isinstance(body.get("enabled"), bool):
                 raise ValueError("Choose whether to enable incremental analysis.")
             data["incremental_analysis"] = body["enabled"]
@@ -137,6 +142,11 @@ def change(cfg, body, allowed):
                         dashboard._write_json(path(cfg), original)
                     raise
             return data
+        elif action == "ignore":
+            if not allowed(repo):
+                raise ValueError("This checkout is outside the allowed paths.")
+            ignore(jobs.local_repo(repo) or repo, body.get("add") or [], body.get("remove") or [])
+            return data
         elif action == "refs":
             for field in ("branch", "base"):
                 if field in body:
@@ -145,6 +155,53 @@ def change(cfg, body, allowed):
             raise ValueError("Unknown workspace action.")
         dashboard._write_json(path(cfg), data)
     return data
+
+
+def review_mode(cfg):
+    """The mode chosen in Preferences for scans and reviews the team policy names none for, else None."""
+    mode = read(cfg).get("review_mode")
+    return mode if mode in MODES else None
+
+
+def ignore(checkout, add, remove):
+    """Add or remove `ignore_paths` entries in the checkout's own .lenscheck/config.json, keeping every other key.
+    Only exact .py files of this checkout are added (the ones a scan could not read), never a pattern: a glob that
+    hides a folder is a choice to write by hand. A config the engine would ignore is left for the person to fix."""
+    from lenscheck.engine.analyzer import CONFIG_PATH, check_config
+    if not (isinstance(add, list) and isinstance(remove, list) and all(isinstance(p, str) for p in add + remove)):
+        raise ValueError("Choose files to skip.")
+    root = os.path.realpath(checkout)
+    for rel in add:
+        full = os.path.realpath(os.path.join(root, rel))
+        if (not rel.endswith(".py") or any(c in rel for c in "*?[") or os.path.isabs(rel)
+                or not full.startswith(root + os.sep) or not os.path.isfile(full)):
+            raise ValueError(f"Not a Python file in this checkout: {rel}")
+    path = os.path.join(root, CONFIG_PATH)
+    config = {}
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                config = json.load(f)
+            check_config(config)
+        except (OSError, ValueError) as e:
+            raise ValueError(f"Fix {CONFIG_PATH} first: {e}") from None
+    paths = [p for p in config.get("ignore_paths", []) if p not in remove]
+    paths += [p for p in dict.fromkeys(add) if p not in paths]
+    if paths:
+        config["ignore_paths"] = paths
+    else:
+        config.pop("ignore_paths", None)
+    dashboard._write_json(path, config)
+
+
+def ignored_paths(checkout):
+    """The checkout's own `ignore_paths`, for the repo menu; [] when there is no valid config."""
+    from lenscheck.engine.analyzer import CONFIG_PATH, check_config
+    try:
+        with open(os.path.join(checkout, CONFIG_PATH), encoding="utf-8") as f:
+            return check_config(json.load(f))["ignore_paths"]
+    except (OSError, ValueError):
+        return []
 
 
 def _saved(runner, repo, branch, available):
@@ -167,7 +224,8 @@ def _saved(runner, repo, branch, available):
             error = data.get("error")
             if data.get("unread"):
                 error = "Could not read " + ", ".join(data["unread"][:5]) + ". Fix these files and rescan."
-            status.update(state=state, error=error)
+            status.update(state=state, error=error, ignored=len(data.get("ignored") or []),
+                          unread=list(data.get("unread") or [])[:20])
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             status.update(state="failed", error=str(exc))
     return status, data
@@ -184,6 +242,8 @@ def summary(cfg, allowed, tracked):
             warning = "Could not read the local policy. No exceptions were applied."
     data = read(cfg)
     data["incremental_analysis"] = data.get("incremental_analysis") is True
+    data["review_mode"] = review_mode(cfg) or ""
+    data["policy_connected"] = remote or pol is not None       # a default path with no file is no policy
     runner = cfg["jobs"]
     for entry in data["repos"]:
         repo = entry["repo"]
@@ -194,6 +254,7 @@ def summary(cfg, allowed, tracked):
         checkout = jobs.local_repo(repo)
         status, audit = _saved(runner, repo, branch, checkout)
         entry.update(status)
+        entry["ignore_paths"] = ignored_paths(checkout) if checkout else []
         try:
             entry["current"] = gitutil.current_branch(checkout) if checkout else ""
         except (OSError, ValueError, subprocess.SubprocessError):

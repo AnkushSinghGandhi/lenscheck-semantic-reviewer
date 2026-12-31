@@ -335,16 +335,22 @@ def fetch_pr(ctx, path, slug, n):
 
 
 def _mode(ctx, slug):
-    """This repo's review mode from the settings (strict | balanced | quiet), or None: the review's default.
+    """This repo's review mode from the settings (strict | balanced | quiet), else the desktop's own choice
+    (Preferences), or None: the review's default. The team's settings win wherever they name a mode.
     shortcut: a saved result does not go stale when the mode changes (as with accepted findings): it applies from the
     next Refresh or commit, since reading the settings on every page view would fetch them each time."""
     if not ctx.get("policy"):
-        return None
+        return _preferred(ctx)
     try:
         pol, _ = policy_mod.load(ctx["policy"])
     except Exception:
-        return None
-    return policy_mod.resolve(pol, slug, None)["mode"]
+        return _preferred(ctx)
+    return policy_mod.resolve(pol, slug, None)["mode"] or _preferred(ctx)
+
+
+def _preferred(ctx):
+    choose = ctx.get("default_mode")
+    return choose() if choose else None
 
 
 def _accepted(ctx, slug):
@@ -393,13 +399,16 @@ def run_job(ctx, spec):
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
     if kind == "map" and "reuse" in spec:
         work["reuse"] = spec["reuse"]
+    if kind == "audit" and ctx.get("desktop"):
+        work["with_map"] = True             # the audit's analysis is saved as the repo map too
     remote_policy = kind == "audit" and ctx.get("desktop") and (ctx.get("policy") or "").startswith("github:")
     if remote_policy:
         try:
             pol, _ = policy_mod.load(ctx["policy"])
-            work["mode"] = policy_mod.resolve(pol, spec["repo"], None)["mode"]
+            work["mode"] = policy_mod.resolve(pol, spec["repo"], None)["mode"] or _preferred(ctx)
             exceptions = list(policy_mod.accepted_for(pol, spec["repo"]).values())
         except Exception:
+            work["mode"] = _preferred(ctx)
             exceptions = None
     elif kind in ("audit", "map"):
         work["mode"] = _mode(ctx, spec["repo"])
@@ -454,7 +463,9 @@ def _run_review(ctx, spec, path):
     return key, _analyze(ctx, work)
 
 
-def _save(store, spec, sha, data, began, job_id=None):
+def _save(store, spec, sha, data, began, job_id=None, unless_same=False):
+    """`unless_same`: keep a saved result of this same revision and mode (an audit's copy of the map must not
+    replace the map's own record: a saved API is pinned to that record's time)."""
     kind, repo, name = target(spec)
     rec = {"sha": sha, "job_id": job_id, "branch": spec.get("branch"), "computed_at": _now(),
            "took_s": round(time.time() - began, 1), "began": began, "data": data, "engine": diff._lenscheck_version()}
@@ -466,6 +477,8 @@ def _save(store, spec, sha, data, began, job_id=None):
     with _SAVE_LOCK, dash.repo_lock(store.root):
         prev = store.get(kind, repo, name) or {}
         if prev.get("began", 0) > began:       # an older run finishing late must not replace a newer one
+            return
+        if unless_same and prev.get("sha") == sha and (prev.get("data") or {}).get("mode") == (data or {}).get("mode"):
             return
         if kind == "audit":                     # one point per commit, so a branch's risk has a trend line
             counts = {}
@@ -617,10 +630,13 @@ class Jobs:
             began = time.time()
             try:
                 sha, data = self.runner(self.ctx, spec)
+                same = data.pop("_map", None) if spec["kind"] == "audit" and isinstance(data, dict) else None
                 if self.on_finished and spec["kind"] == "map":
                     with self.lock:
                         job["_publishing"] = threading.Event()
                 _save(self.store, spec, sha, data, began, job["id"])
+                if same is not None:
+                    _save(self.store, dict(spec, kind="map"), sha, same, began, job["id"], unless_same=True)
                 final = dict(state="done", sha=sha, finished_at=_now())
             except Exception as e:                      # a failed analysis must not kill the server
                 final = dict(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now(),

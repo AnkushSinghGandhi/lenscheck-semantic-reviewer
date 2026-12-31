@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import fnmatch
 import hashlib
 import json
 import os
@@ -148,13 +149,17 @@ class Endpoint:
 CONFIG_PATH = os.path.join(".lenscheck", "config.json")
 AUTH_KINDS = ("login", "app-key")
 CONFIG_LOGIN = "login per your config"       # the note on an endpoint whose login only the config vouches for
+CONFIG_SKIPPED = "its code is in a file your config skips: "   # + the file (ignore_paths)
 CONFIG_LISTS = ("pii_fields", "money_words")  # names that only add: more personal data, more money paths
+CONFIG_KEYS = ("auth", *CONFIG_LISTS, "ignore_paths")
 
 
 def load_config(root):
     """The repo's `.lenscheck/config.json`: what the engine cannot always tell from the code. `auth` says what its own
     auth classes and decorators are (`{"ApiKeyPermission": "app-key", "staff_only": "login"}`), `pii_fields` names
-    its personal-data fields (`["roll_number"]`), `money_words` the route words of its money paths (`["wallet"]`).
+    its personal-data fields (`["roll_number"]`), `money_words` the route words of its money paths (`["wallet"]`),
+    `ignore_paths` the files it must not read (globs from the repo root, `["legacy/*", "* copy.py"]`): they are listed
+    as skipped wherever a result is shown, never dropped silently.
     A missing file is {}; an unreadable or invalid one is {} with a warning, so a broken config never lowers a finding.
     `auth` is read here for Django/DRF and in frameworks.py for Flask/FastAPI decorators and dependencies."""
     path = os.path.join(root, CONFIG_PATH)
@@ -164,7 +169,7 @@ def load_config(root):
         with open(path, encoding="utf-8") as f:
             cfg = json.load(f)
         out = check_config(cfg)
-        unknown = sorted(set(cfg) - {"auth", *CONFIG_LISTS})
+        unknown = sorted(set(cfg) - set(CONFIG_KEYS))
         if unknown:
             print(f"warning: {CONFIG_PATH}: ignoring unknown keys {unknown}", file=sys.stderr)
     except (OSError, ValueError) as e:
@@ -185,8 +190,12 @@ def check_config(cfg):
         names = cfg.get(key, [])
         if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
             raise ValueError(f'"{key}" must be a list of names')
+    ignore = cfg.get("ignore_paths", [])
+    if not isinstance(ignore, list) or not all(isinstance(n, str) and n.strip().strip("/") for n in ignore):
+        raise ValueError('"ignore_paths" must be a list of file or folder paths')
     return {"auth": dict(auth), "pii_fields": [n.strip() for n in cfg.get("pii_fields", [])],
-            "money_words": [n.strip().lower() for n in cfg.get("money_words", [])]}
+            "money_words": [n.strip().lower() for n in cfg.get("money_words", [])],
+            "ignore_paths": [n.strip().replace("\\", "/").removeprefix("./").strip("/") for n in ignore]}
 
 
 def _config_auth(index, name):
@@ -278,6 +287,7 @@ class RepoIndex:
         self.funcs: dict[str, list] = {}       # name -> [(node, file, toplevel)]
         self.url_files: list[str] = []
         self.skipped: list[str] = []          # files this Python could not parse (relative): never read, so said
+        self.ignored: set = set()             # files the config's `ignore_paths` keeps out (relative): also said
         self.recovered: set = set()           # files read only once their `type X = ...` aliases were blanked
         self.overloaded = False                # some `typing.overload` stub was indexed (see _visible)
         self.drf_present = False               # REST_FRAMEWORK settings seen
@@ -434,7 +444,21 @@ class RepoIndex:
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
             for fn in sorted(filenames):
                 if fn.endswith(".py"):
-                    yield os.path.join(dirpath, fn)
+                    path = os.path.join(dirpath, fn)
+                    if self._ignore(path):
+                        continue
+                    yield path
+
+    def _ignore(self, path):
+        """True when the config's `ignore_paths` names this file, itself or a folder above it."""
+        pats = self.config.get("ignore_paths")
+        if not pats:
+            return False
+        rel = _rel(self, path).replace(os.sep, "/")
+        if any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel, p + "/*") for p in pats):
+            self.ignored.add(rel)
+            return True
+        return False
 
     def _build(self):
         seen, ambiguous = {}, set()        # for the repo-wide string-constant table
@@ -3914,7 +3938,9 @@ def _analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_action
         if fn is None and not library:
             fn, ffile = index.find_func(name, near=near)
         if fn is None:
+            skipped = (_rel(index, near) if os.path.isabs(near) else near).replace(os.sep, "/") if near else ""
             ep.e1_route_handler = Edge(UNKNOWN, note="a library's view, not in the repo" if library
+                                       else CONFIG_SKIPPED + skipped if skipped in index.ignored
                                        else "handler not found in repo")
             for a in ("e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
                 setattr(ep, a, Edge(UNKNOWN))

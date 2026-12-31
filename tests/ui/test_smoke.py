@@ -1144,7 +1144,9 @@ def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome)
             await b.js("document.querySelector('#mapRoot [data-pin]').nextElementSibling.click()")
             await b.js("document.querySelector('dialog[open] textarea').value='Order note';document.querySelector('dialog[open] .pri').click()")
             await b.wait("!document.querySelector('dialog[open]')", 5)
-            await b.js("document.querySelector('[data-s=search]').click()")
+            await b.js("{document.querySelector('#commands').click();const q=document.querySelector('#palQ');"
+                       "q.value='order';q.dispatchEvent(new Event('input'))}")
+            await b.js("[...document.querySelectorAll('#palList li')].pop().click()")    # the palette's last row searches everything
             await b.wait("document.querySelector('#s-search').innerText.includes('Order note')", 10)
             assert await b.js("document.querySelector('#s-search').innerText.includes('orders/')")
             await b.js("""performance.clearResourceTimings();
@@ -1316,13 +1318,13 @@ def test_desktop_resizes_layout_and_resumes_repository_maps(tmp_path, chrome, mo
             await b.call("Runtime.enable")
             await b.call("Page.enable")
             await b.go(url + "#overview")
-            await b.wait("document.querySelector('.ws-tiles .ws-divider')", 10)
+            await b.wait("document.querySelector('.ws-tiles button')", 10)
             assert await b.js("new Set([...document.querySelectorAll('.ws-tiles .ico')].map(n=>getComputedStyle(n).color)).size") == 4
             assert await b.js("getComputedStyle(document.querySelector('.ws-tiles button')).borderRadius==='0px' && "
                               "getComputedStyle(document.querySelector('#addRepo')).borderRadius!=='0px'")
+            # the summary strip and its columns are fixed; only the sidebar resizes
+            assert not await b.js("document.querySelector('.ws-tiles .ws-divider,.ws-cols .ws-divider')")
             nav = "document.querySelector('#sections').offsetWidth"
-            tile = "document.querySelector('.ws-tiles button').offsetWidth"
-            panel = "document.querySelector('.ws-cols section').offsetWidth"
 
             async def drag(selector, distance):
                 x, y = await b.js("(()=>{const r=document.querySelector('" + selector +
@@ -1333,18 +1335,10 @@ def test_desktop_resizes_layout_and_resumes_repository_maps(tmp_path, chrome, mo
 
             await drag(".shell>.ws-divider", 32)
             assert await b.js(nav) == 252
-            width = await b.js(tile)
-            await drag(".ws-tiles .ws-divider", 36)
-            assert abs(await b.js(tile) - width - 36) <= 1
-            left = await b.js(panel)
-            await b.js("document.querySelector('.ws-cols .ws-divider').focus()")
-            await b.call("Input.dispatchKeyEvent", type="keyDown", key="ArrowLeft")
-            assert abs(await b.js(panel) - left + 12) <= 1
             await b.call("Page.reload")
-            await b.wait("document.querySelector('.ws-tiles .ws-divider') && " + nav + "===252", 10)
-            assert abs(await b.js(tile) - width - 36) <= 1
-            await b.js("document.querySelector('.ws-tiles .ws-divider').dispatchEvent(new MouseEvent('dblclick'))")
-            assert abs(await b.js(tile) - width) <= 1
+            await b.wait("document.querySelector('.ws-tiles button') && " + nav + "===252", 10)
+            await b.js("document.querySelector('.shell>.ws-divider').dispatchEvent(new MouseEvent('dblclick'))")
+            assert await b.js(nav) == 220
             await b.call("Emulation.setDeviceMetricsOverride", width=390, height=800, deviceScaleFactor=1, mobile=False)
             assert await b.js("[...document.querySelectorAll('.ws-divider')].every(n=>!n.offsetWidth)")
             assert await b.js("document.querySelector('main').scrollWidth===document.querySelector('main').clientWidth")
@@ -1377,7 +1371,7 @@ def test_desktop_resizes_layout_and_resumes_repository_maps(tmp_path, chrome, mo
             await b.js("document.querySelector('#mapRoot .ws-repo-tabs a').click()")
             await b.wait(current + "==='backend/shop' && document.querySelector('#mapRoot [data-pin]')", 15)
             assert await b.js("document.querySelector('#mapRoot input[type=search]').value") == "orders"
-            assert await b.js("document.querySelector('#mapRoot [aria-label=Filter] [aria-pressed=true]').textContent") == "Critical"
+            assert (await b.js("document.querySelector('#mapRoot [aria-label=Filter] [aria-pressed=true]').textContent")).startswith("Critical ")
             assert await b.js("document.querySelectorAll('#mapRoot [aria-label=\"Entrypoint kind\"] [aria-pressed=true]').length") == 1
             await b.wait("Math.abs(document.querySelector('main').scrollTop-150)<2", 5)
             assert await b.js("document.querySelector('#mapRoot [role=status]').textContent.includes('changed')")

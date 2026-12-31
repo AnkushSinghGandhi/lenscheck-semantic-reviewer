@@ -155,6 +155,8 @@ def make_handler(cfg):
     if developer and (not local_session or not cfg.get("jobs") or cfg.get("app") == "dashboard"):
         raise ValueError("The desktop profile requires a local, loopback-only server.")
     if developer:
+        cfg["jobs"].ctx["default_mode"] = lambda: workspace.review_mode(cfg)     # Preferences → every scan's mode
+
         def record_scan(spec, job, began, data):
             try:
                 if spec["kind"] == "map" and job["state"] == "done":

@@ -163,9 +163,16 @@ def worktree_snapshot(repo, dest=None):
     digest = hashlib.sha256()
     digest.update(os.fsencode(head + "\0" + branch + "\0"))
     untracked = paths("--others", "--exclude-standard")
+    cached = paths("--cached")
+    from lenscheck.engine.analyzer import CONFIG_PATH      # lazy: the analyzer is heavy and only its path is needed
+    config = CONFIG_PATH.replace(os.sep, "/")
+    # the repo's Lenscheck config counts even when git ignores it (a work repo keeps it in .git/info/exclude),
+    # or its ignore_paths would silently stop applying
+    if config not in cached and config not in untracked and os.path.isfile(os.path.join(repo, config)):
+        untracked.append(config)
     extra = set(untracked)
     skipped = []
-    for rel in dict.fromkeys(paths("--cached") + untracked):
+    for rel in dict.fromkeys(cached + untracked):
         src = os.path.join(repo, rel)
         try:
             st = os.lstat(src)

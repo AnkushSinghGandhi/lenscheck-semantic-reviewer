@@ -8,7 +8,7 @@ window.createDesktop = function (L, config, go) {
     impact: "Compare branches, commits or merges. Select other repositories to check downstream effects.",
     map: "Explore endpoints, background jobs and the data they touch.",
     flow: "Follow an entrypoint or saved journey through the code.",
-    inv: "Inspect the rules this repository follows and the evidence behind them.",
+    inv: "Rules this repository's code already follows, found in its history, and how often each holds.",
     crossrepo: "Select repositories to see shared tables, API calls and background tasks."
   };
   const severities = { "🔴": "crit", "🟠": "high", "🟡": "med", "🟢": "low" };
@@ -83,7 +83,31 @@ window.createDesktop = function (L, config, go) {
         reuse.disabled = done.disabled = false;
       }
     });
+    // One mode for every scan and review here; a connected team policy still decides for the repos it names.
+    const mode = el("select", { class: "inp", id: "reviewMode", "aria-describedby": "modeHelp" },
+      [["strict", "Strict"], ["balanced", "Balanced"], ["quiet", "Quiet"]].map(([v, t]) =>
+        el("option", { value: v, selected: (data.review_mode || "balanced") === v }, t)));
+    const modeSaved = el("div", { class: "note", role: "status" });
+    mode.addEventListener("change", async () => {
+      mode.disabled = true;
+      modeSaved.textContent = "Saving…";
+      try {
+        await api("api/workspace", { action: "review_mode", mode: mode.value });
+        data.review_mode = mode.value;
+        modeSaved.replaceChildren("Saved. Scans and reviews use it from now on. ",
+          button("Scan all now", () => { d.close(); scan(data.repos); }, "ghost"));
+      } catch (err) {
+        mode.value = data.review_mode || "balanced";
+        modeSaved.textContent = "Could not save the mode. " + err.message;
+      } finally { mode.disabled = false; }
+    });
     d.body.append(
+      el("label", { class: "ai-enable", for: "reviewMode" }, "Mode"), mode,
+      el("p", { class: "note", id: "modeHelp" }, "Strict: an unknown login is Critical and a review lists everything. " +
+        "Balanced: an unknown login is High, “verify”. Quiet: a review shows only Critical and High and folds the " +
+        "“verify login” ones; Critical and High are never hidden." + (data.policy_connected ?
+          " Your team policy (LENSCHECK_POLICY) decides for the repos it names a mode for." : "")),
+      modeSaved,
       el("label", { class: "ai-enable" }, reuse, "Incremental analysis", el("span", { class: "chip lock" }, "Beta")),
       el("p", { class: "note", id: "reuseScope" }, "Reuse unchanged endpoints when mapping local files. Findings, reviews and branch scans still run in full."),
       el("div", { class: "callout", id: "reuseWarning" }, el("div", null,
@@ -195,33 +219,83 @@ window.createDesktop = function (L, config, go) {
     new ResizeObserver(sync).observe(handle);
   }
 
-  // The gaps are separate from the clickable cards. Save ratios, so the same layout
-  // adapts to the window and to changes in sidebar width.
-  const columnObserver = new ResizeObserver(entries => {
-    for (const entry of entries) entry.target.syncDivider();
-  });
-  function resizeColumns(row, key, defaults, minimum) {
-    const cells = [...row.children], pref = layout(key, defaults);
-    function render(widths) {
-      row.style.setProperty("--columns", widths.map(w => "minmax(" + minimum + "px," + w + "fr)").join(" 14px "));
-    }
-    function save(widths) { render(widths); pref.save(widths); }
-    render(pref.sizes);
-    cells.slice(0, -1).forEach((cell, i) => {
-      const label = $(".label,h2", cell).textContent;
-      const { handle, sync } = separator("Resize " + label, () => {
-        const widths = cells.map(c => c.getBoundingClientRect().width);
-        const pair = widths[i] + widths[i + 1];
-        return { min: minimum, max: pair - minimum, width: widths[i], apply(width) {
-          widths[i] = width;
-          widths[i + 1] = pair - width;
-          save(widths);
-        } };
-      }, () => save(defaults));
-      cell.after(handle);
-      cell.syncDivider = sync;
-      columnObserver.observe(cell);
+  // A menu of secondary actions behind one button. Items stay in the DOM while closed, so the keyboard reaches them
+  // the same way every time; one document listener closes any open menu on an outside click.
+  function menuKeys(menu, close, toggle) {
+    menu.addEventListener("keydown", e => {
+      const items = $$(".menu-item", menu), at = items.indexOf(document.activeElement);
+      if (e.key === "Escape") { close(); toggle.focus(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+      else return;
+      e.preventDefault();
     });
+    // Tab past the last item (or click elsewhere) closes it, like a native menu
+    menu.addEventListener("focusout", e => { if (!menu.contains(e.relatedTarget) && e.relatedTarget !== toggle) close(); });
+  }
+  function moreMenu(label, items, cls = "") {
+    const menu = el("div", { class: "menu", role: "menu", "aria-label": label, hidden: true });
+    const toggle = el("button", { class: "iconbtn more " + cls, type: "button", "aria-label": label, title: label,
+      "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => (menu.hidden ? open() : close()) },
+      el("span", { "aria-hidden": "true" }, "⋯"));
+    for (const item of items.filter(Boolean)) {
+      const [text, run, attrs = {}] = item;
+      menu.append(el("button", { class: "menu-item", type: "button", role: "menuitem", ...attrs,
+        onclick: () => { close(); run(); } }, text));
+    }
+    function open() {
+      $$(".menu:not([hidden])").forEach(m => m.closeMenu?.());
+      menu.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+      $(".menu-item", menu)?.focus();
+    }
+    function close() {
+      menu.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
+    }
+    menu.closeMenu = close;
+    menuKeys(menu, close, toggle);
+    return el("span", { class: "more-wrap" }, toggle, menu);
+  }
+  document.addEventListener("click", e => {
+    $$(".menu:not([hidden])").forEach(m => { if (!m.parentElement.contains(e.target)) m.closeMenu?.(); });
+  });
+
+  // Scan activity, preferences and help belong to the app, not to a section: they sit by the theme switch.
+  function topActions() {
+    const activity = el("button", { class: "iconbtn", id: "activityBtn", type: "button", title: "Scan activity",
+      "aria-label": "Scan activity", onclick: () => navigate("library", { tab: "runs" }) },
+      icon("history"), el("span", { class: "badge", hidden: true }));
+    const prefs = el("button", { class: "iconbtn", id: "preferences", type: "button", title: "Preferences",
+      "aria-label": "Preferences", onclick: preferences }, icon("settings"));
+    const report = el("button", { class: "menu-item", id: "reportIssue", type: "button", role: "menuitem",
+      onclick: () => { close(); reportIssue(); } }, icon("report"), "Report an issue");
+    const keys = $("#keysBtn"), about = $("#aboutBtn");
+    for (const item of [keys, about]) {
+      item.className = "menu-item";
+      item.setAttribute("role", "menuitem");
+      item.addEventListener("click", () => close());
+      $(".lbl", item)?.replaceWith($(".lbl", item).textContent);
+    }
+    const menu = el("div", { class: "menu", id: "helpMenu", role: "menu", "aria-label": "Help", hidden: true },
+      keys, report, about);
+    const help = el("button", { class: "iconbtn", id: "helpBtn", type: "button", title: "Help", "aria-label": "Help",
+      "aria-haspopup": "menu", "aria-controls": "helpMenu", "aria-expanded": "false",
+      onclick: () => (menu.hidden ? open() : close()) }, el("span", { class: "q", "aria-hidden": "true" }, "?"));
+    function open() {
+      menu.hidden = false;
+      help.setAttribute("aria-expanded", "true");
+      $(".menu-item", menu).focus();
+    }
+    function close() {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      help.setAttribute("aria-expanded", "false");
+    }
+    menu.closeMenu = close;
+    menuKeys(menu, close, help);
+    const wrap = el("div", { class: "help-wrap" }, help, menu);
+    $("#themeBtn").before(activity, prefs, wrap);
+    $("#appActions")?.remove();
   }
 
   function setup() {
@@ -232,34 +306,14 @@ window.createDesktop = function (L, config, go) {
     $("#orgName").textContent = "Local";
     $(".top").setAttribute("aria-label", "Workspace controls");
     $("#dataStatus").replaceWith(alert);
-    const nav = $("#sections"), actions = $("#appActions"), about = $("#aboutBtn");
+    const nav = $("#sections");
     const buttons = [];
-    const groupTitle = text => buttons.push(el("div", { class: "grp" }, text));
     function destination(key, label, symbol, tab) {
       buttons.push(el("button", { class: "nav-item", type: "button", "data-s": key, "data-tab": tab,
         onclick: () => navigate(key, tab ? { tab } : {}) }, icon(symbol), el("span", { class: "lbl" }, label)));
     }
-    groupTitle("Workspace");
-    for (const key of config.views) {
-      if (!valid(key) || key === "tracked") continue;
-      if (key === "map") {
-        destination("library", "Watchlist", "track", "watching");
-        groupTitle("Explore");
-      }
-      if (key === "library" || key === "search") {
-        $("#main").append(el("section", { id: "s-" + key, hidden: true, "aria-label": labels[key] }));
-        if (key === "search") destination(key, labels[key], "search");
-        else {
-          groupTitle("Library");
-          destination(key, "Saved APIs", "folder", "saved");
-          destination(key, "Saved traces", "flow", "traces");
-          destination(key, "Notes", "notes", "notes");
-          destination(key, "Scan history", "history", "runs");
-        }
-        continue;
-      }
+    function view(key) {
       const b = $('.nav-item[data-s="' + key + '"]');
-      if (key === "inv") groupTitle("More");
       b.hidden = false;
       $(".lbl", b).textContent = labels[key];
       buttons.push(b);
@@ -268,11 +322,25 @@ window.createDesktop = function (L, config, go) {
         $("#s-" + key + " .head p").textContent = subtitles[key];
       }
     }
-    actions.prepend(el("button", { class: "nav-item", id: "preferences", type: "button", onclick: preferences },
-      icon("settings"), el("span", { class: "lbl" }, "Preferences")));
-    actions.append(el("button", { class: "nav-item", id: "reportIssue", type: "button", onclick: reportIssue },
-      icon("report"), el("span", { class: "lbl" }, "Report an issue")));
-    nav.replaceChildren(...buttons, actions, about);
+    // One home per job: what needs me, the code itself, and what I kept. Search and scan activity live in the top bar.
+    function navGroup(title, fill) {
+      const at = buttons.length;
+      buttons.push(el("div", { class: "grp" }, title));
+      fill();
+      if (buttons.length === at + 1) buttons.pop();
+    }
+    for (const key of ["library", "search"]) {
+      if (valid(key)) $("#main").append(el("section", { id: "s-" + key, hidden: true, "aria-label": labels[key] }));
+    }
+    navGroup("Workspace", () => ["overview", "impact", "audit"].filter(valid).forEach(view));
+    navGroup("Code", () => ["map", "flow", "crossrepo", "inv"].filter(valid).forEach(view));
+    if (valid("library")) navGroup("Saved", () => {
+      destination("library", "Saved APIs", "folder", "saved");
+      destination("library", "Saved traces", "flow", "traces");
+      destination("library", "Notes", "notes", "notes");
+    });
+    topActions();                     // before the sidebar is replaced: it moves the help items out of it
+    nav.replaceChildren(...buttons);
     resizeSidebar();
     // Preserve the established Ctrl+1…9 assignments when adding library shortcuts.
     config.views.slice(0, 9).forEach((key, i) => {
@@ -313,6 +381,12 @@ window.createDesktop = function (L, config, go) {
     scope.value = groupScope() || "";
     scope.title = group()?.name || data.scope || "All open repositories";
     $("#addRepo").hidden = !data.repos.length;
+    const running = data.repos.filter(busy).length, badge = $("#activityBtn .badge");
+    if (badge) {
+      badge.hidden = !running;
+      badge.textContent = running || "";
+      $("#activityBtn").setAttribute("aria-label", running ? "Scan activity, " + running + " running" : "Scan activity");
+    }
   }
 
   async function load() {
@@ -386,6 +460,41 @@ window.createDesktop = function (L, config, go) {
       "Choose the folder containing .git, or paste a path or Git URL."),
       addForm(d.close, previous), el("div", { class: "acts" }, button("Cancel", d.close)));
     $("input", d.body).focus();
+  }
+
+  // Files Python cannot parse leave every scan incomplete. Skipping them is the repo config's job, so it is written
+  // there, said before it is written, and undone from the repo's ⋯ menu.
+  function skipFiles(r) {
+    const files = r.unread, one = files.length === 1;
+    const d = dialog("Skip " + (one ? "this file" : files.length + " files") + " in " + name(r.repo) + "?");
+    const error = el("div", { class: "ws-error", role: "alert" });
+    d.body.append(el("p", null, "Lenscheck stops reading " + (one ? "it" : "them") + ". An endpoint whose code is " +
+      "there shows an unknown login, never a safe one, and every scan says how many files it skipped."),
+      el("ul", { class: "ws-paths" }, files.map(p => el("li", null, el("code", null, p)))),
+      el("p", { class: "note" }, "Adds them to ignore_paths in .lenscheck/config.json in this checkout. Commit that " +
+        "file to share it with your team, or add .lenscheck/ to .git/info/exclude to keep it on this computer."),
+      error, el("div", { class: "acts" }, button("Cancel", d.close), button("Skip and scan", async () => {
+        try {
+          await api("api/workspace", { action: "ignore", repo: r.repo, add: files });
+          d.close();
+          await scan([r]);
+        } catch (e) { error.textContent = e.message; }
+      }, "pri")));
+  }
+  function skippedFiles(r) {
+    const d = dialog("Skipped files in " + name(r.repo));
+    const error = el("div", { class: "ws-error", role: "alert" }), list = el("ul", { class: "ws-paths" });
+    let paths = r.ignore_paths, changed = false;
+    const draw = () => list.replaceChildren(...paths.map(p => el("li", null, el("code", null, p),
+      button("Stop skipping", async () => {
+        try {
+          await api("api/workspace", { action: "ignore", repo: r.repo, remove: [p] });
+          paths = paths.filter(x => x !== p); changed = true; draw();
+        } catch (e) { error.textContent = e.message; }
+      }, "ghost"))));
+    draw();
+    d.body.append(el("p", { class: "note" }, "From ignore_paths in this checkout's .lenscheck/config.json."), list,
+      error, el("div", { class: "acts" }, button("Done", () => { d.close(); if (changed) scan([r]); }, "pri")));
   }
 
   async function settings(r) {
@@ -590,7 +699,6 @@ window.createDesktop = function (L, config, go) {
       return false;
     }
     if (section === "overview" && !data.repos.length) {
-      columnObserver.disconnect();
       host.replaceChildren(el("div", { class: "ws-empty" }, icon("folder"), el("h1", { id: "h-overview" }, "Open a repository"),
         el("p", null, "Review changes and track findings across your local projects. Add another repository at any time."),
         addForm()));
@@ -641,43 +749,57 @@ window.createDesktop = function (L, config, go) {
         button("Scan selected", () => { d.close(); scan(available); }, "pri")));
       function noteList() { return el("ul", null, available.map(r => el("li", null, name(r.repo), " · ", ref(r)))); }
     }
+    const latest = current.map(r => r.computed_at).filter(Boolean).sort().pop();
+    const summary = [repos.length + (repos.length === 1 ? " repository" : " repositories"),
+      current.length === repos.length ? (repos.length === 1 ? "current" : "all current") : coverage,
+      latest ? "last scan " + L.ago(latest) : null, repos.some(busy) ? "scanning…" : null].filter(Boolean).join(" · ");
     const title = el("div", { class: "head" }, el("div", null, el("h1", { id: "h-overview" }, "Overview"),
-      el("p", { role: "status" }, coverage, repos.some(busy) ? " · Scanning…" : "")),
-      el("div", { class: "ws-actions" }, button([icon("refresh"), "Reload"], refresh),
+      el("p", { role: "status" }, summary)),
+      el("div", { class: "ws-actions" }, el("button", { class: "iconbtn", type: "button", title: "Reload",
+        "aria-label": "Reload", onclick: refresh }, icon("refresh")),
         button(scanLabel, reviewScan, "pri", { disabled: !available.length })));
+    // One instrument, not four cards: the joins are hairlines, and a colour appears only when there is something to see.
     const metric = (label, symbol, n, note, section, args) => button([
-      el("div", { class: "label" }, icon(symbol), label),
-      el("div", { class: "val" + (n === "—" ? " empty" : n > 0 ? " positive" : "") }, String(n)),
-      el("span", { class: "note" }, note)], () => navigate(section, args), "card tile ws-action",
+      el("span", { class: "label" }, icon(symbol), label),
+      el("span", { class: "val" + (n === "—" ? " empty" : n > 0 ? " positive" : "") }, String(n)),
+      el("span", { class: "note" }, note)], () => navigate(section, args), "tile ws-action" + (n > 0 ? " hot" : ""),
       { "data-metric": symbol });
-    const cards = el("div", { class: "tiles ws-tiles" },
-      metric("Critical", "critical", count("🔴"), "Current scans", "audit", { severity: "crit" }),
-      metric("High", "high", count("🟠"), "Current scans", "audit", { severity: "high" }),
-      metric("New vs base", "impact", comparable.length ? problems.filter(f => f.new).length : "—",
-        comparable.length ? "Compared " + comparable.length + " of " + repos.length : "Set a base branch",
+    const spread = severity => {
+      const n = current.filter(r => r.rows.some(f => f.sev === severity && !f.accepted)).length;
+      return n ? "in " + n + (n === 1 ? " repository" : " repositories") : "none in current scans";
+    };
+    const unscanned = "No current scan";
+    const cards = el("div", { class: "tiles ws-tiles", role: "group", "aria-label": "Summary" },
+      metric("Critical", "critical", count("🔴"), current.length ? spread("🔴") : unscanned, "audit", { severity: "crit" }),
+      metric("High", "high", count("🟠"), current.length ? spread("🟠") : unscanned, "audit", { severity: "high" }),
+      metric("Changed vs base", "impact", comparable.length ? problems.filter(f => f.new).length : "—",
+        comparable.length ? "compared in " + comparable.length + " of " + repos.length : "Set a base branch",
         "audit", { filter: "new" }),
-      metric("Tracked by me", "track", open.length, "Open findings", "tracked"));
-    const panel = (label, to, items, empty) => el("section", { class: "card" },
-      el("div", { class: "ch" }, el("h2", null, label), link("View all", to, {}, "")),
-      items.length ? el("div", { class: "ws-list" }, items) : el("p", { class: "note" }, empty));
-    const queue = problems.slice(0, 5).map(f => link([L.sevBadge(severities[f.sev]),
+      metric("Tracked", "track", open.length, open.length ? "awaiting a recheck" : "None open", "tracked"));
+    // The same route and reason in several checkouts is one thing to look at, with every repository it reaches.
+    const groups = new Map();
+    for (const f of problems) {
+      const key = [f.sev, f.rule || f.route || f.handler, f.why].join("\u0000");
+      const g = groups.get(key) || groups.set(key, { f, repos: [], fresh: false }).get(key);
+      if (!g.repos.includes(f.repo)) g.repos.push(f.repo);
+      g.fresh = g.fresh || !!f.new;
+    }
+    const queue = [...groups.values()].slice(0, 6).map(({ f, repos: where, fresh }) => link([L.sevBadge(severities[f.sev]),
       el("span", { class: "detail" }, el("strong", null, f.rule || f.route || f.handler),
-        el("span", { class: "rmeta" }, name(f.repo), " · ", f.branch || "Working tree", f.loc ? " · " + f.loc : ""),
-        el("span", { class: "rmeta" }, f.why || "")), f.new ? el("span", { class: "chip acc" }, "New") : null, "→"],
+        f.why ? el("span", { class: "rmeta why" }, f.why) : null,
+        el("span", { class: "rmeta" }, where.map(name).join(", "), where.length === 1 && f.loc ? " · " + f.loc : "")),
+      fresh ? el("span", { class: "chip acc" }, "New") : null],
       "audit", { finding: String(problems.indexOf(f)), sha: f.sha, repo: f.repo, route: f.route }, "ws-item"));
-    const tracked = open.slice(0, 5).map(t => link([icon("track"), el("span", { class: "detail" },
-      el("strong", null, t.route || t.rule), el("span", { class: "rmeta" }, name(t.repo) + " · " +
-        (t.recheck?.verdict || (t.recheck?.state === "pending" ? "Rechecking…" : "Awaiting recheck"))))], "tracked", {}, "ws-item"));
-    columnObserver.disconnect();
-    host.replaceChildren(title, cards, repoTable(repos),
-      el("div", { class: "ws-cols" }, panel("Needs attention", "audit", queue,
-        current.length ? "No Critical or High findings in current scans." : "Scan a repository to see Critical and High findings here."),
-        panel("Tracked by me", "tracked", tracked, "Select Track on a finding to follow it here.")),
-      watchedPanel(repos),
-      el("div", { class: "ws-actions" }, link("Accepted exceptions", "audit", { filter: "accepted" }, ""),
-        link("Unknowns", "audit", { filter: "unknown" }, ""), el("span", { class: "ws-flag" }, data.policy_note)));
-    resizeColumns(cards, "metrics", [1, 1, 1, 1], 165);
-    resizeColumns($(".ws-cols", host), "panels", [1.7, 1], 275);
+    const attention = el("section", { class: "card ws-attention" },
+      el("div", { class: "ch" }, el("h2", null, "Needs attention"),
+        problems.length ? link("View all " + problems.length, "audit", {}, "") : null),
+      queue.length ? el("div", { class: "ws-list" }, queue) : el("p", { class: "note" }, current.length ?
+        "No Critical or High findings in current scans." : "Scan a repository to see Critical and High findings here."));
+    host.replaceChildren(title, cards,
+      el("div", { class: "ws-cols" }, attention, el("div", { class: "ws-side" }, repoTable(repos), watchedPanel(repos))),
+      el("p", { class: "note ws-foot" }, link("Accepted exceptions", "audit", { filter: "accepted" }, ""), " · ",
+        link("Unknowns", "audit", { filter: "unknown" }, ""),
+        data.policy_note ? el("span", { class: "ws-flag" }, data.policy_note) : null));
   }
 
   function watchedPanel(repos) {
@@ -695,10 +817,10 @@ window.createDesktop = function (L, config, go) {
     ], "map", { repo: r.repo, saved: "1", id: r.id, compare: "1" }, "ws-item");
     const panel = el("section", { class: "card", "data-watched": "" },
       el("div", { class: "ch" }, el("h2", null, "Watched changes ",
-        el("span", { class: "chip acc", "data-count": "" }, String(changes.length)))));
+        el("span", { class: "chip acc", "data-count": "" }, String(changes.length + recheck.length)))));
     if (changes.length) panel.append(el("div", { class: "ws-list" },
       changes.slice(0, 5).map(r => row(r, (r.categories || []).join(", ") || r.reason))));
-    if (recheck.length) panel.append(el("h3", null, "Needs recheck"),
+    if (recheck.length) panel.append(el("p", { class: "ws-sub" }, "Needs a recheck"),
       el("div", { class: "ws-list" }, recheck.slice(0, 5).map(r => row(r, r.reason))));
     if (mapNeeded.length) panel.append(el("p", { class: "note" },
       mapNeeded.length + " watched API(s) need a map. Scan to check them."));
@@ -711,7 +833,8 @@ window.createDesktop = function (L, config, go) {
 
   function repoTable(repos) {
     const table = el("table", { class: "t" }, el("thead", null, el("tr", null,
-      ["Repository", "Branch", "Last scan", "Critical", "High", "Actions"].map(text => el("th", { scope: "col" }, text)))));
+      el("th", { scope: "col" }, "Repository"), el("th", { scope: "col", class: "num" }, "Critical"),
+      el("th", { scope: "col", class: "num" }, "High"), el("th", { scope: "col" }, el("span", { class: "sr" }, "Actions")))));
     const body = el("tbody");
     for (const r of repos) {
       function count(sev) {
@@ -719,27 +842,35 @@ window.createDesktop = function (L, config, go) {
         return el("td", { class: "num", "data-severity": n > 0 && severities[sev] }, String(n));
       }
       const badge = r.state === "fresh" ? "ok" : busy(r) ? "gf run" : ["unscanned", "stale"].includes(r.state) ? "none" : "new";
-      const selectedRef = el("span", null, ref(r), r.base ? el("span", { class: "rmeta" },
-        "vs " + r.base + " · " + (status[r.base_state] || r.base_state)) : null);
+      const label = name(r.repo);
+      // The row says which checkout, which code and how fresh; everything that opens another page sits behind ⋯.
+      const more = moreMenu("More for " + label, [
+        ["Open repo map", () => navigate("map", { repo: r.repo })],
+        ["Saved APIs", () => navigate("map", { repo: r.repo, saved: "1" })],
+        valid("inv") ? ["Repository rules", () => navigate("inv", { repo: r.repo })] : null,
+        r.sha && r.state !== "fresh" ? ["Last report", () => navigate("audit", { last: r.repo })] : null,
+        (r.ignore_paths || []).length ? ["Skipped files…", () => skippedFiles(r)] : null,
+        ["Branch and comparison…", () => settings(r)]]);
       body.append(el("tr", null,
-        el("td", null, icon("repos"), el("button", { class: "scope-link", title: r.repo, onclick: () => select(r.repo) }, name(r.repo)),
-          el("span", { class: "rmeta" }, r.remote ? "Git URL" : r.repo)),
-        el("td", null, selectedRef),
-        el("td", null, el("span", { class: "st " + badge }, status[r.state] || r.state),
-          r.computed_at ? el("span", { class: "rmeta", title: L.localTime(r.computed_at) }, L.ago(r.computed_at)) : null,
-          r.error ? el("span", { class: "rmeta" }, r.error) : null),
+        el("td", null, el("button", { class: "scope-link", title: r.repo, onclick: () => select(r.repo) }, label),
+          el("span", { class: "rmeta" }, ref(r), r.base ? " vs " + r.base : ""),
+          el("span", { class: "rmeta when" }, el("span", { class: "st " + badge }, status[r.state] || r.state),
+            r.computed_at ? el("span", { title: L.localTime(r.computed_at) }, " " + L.ago(r.computed_at)) : null),
+          r.ignored ? el("span", { class: "rmeta" }, r.ignored + (r.ignored === 1 ? " file" : " files") +
+            " skipped by .lenscheck/config.json") : null,
+          // the reason can list several file paths: keep the row short, open it on demand
+          r.error ? el("details", { class: "rmeta err" }, el("summary", null, "Why?"), r.error,
+            (r.unread || []).length ? el("div", null, button("Skip these files", () => skipFiles(r), "ghost")) : null) : null),
         count("🔴"), count("🟠"),
         el("td", null,
-          link("Saved APIs", "map", { repo: r.repo, saved: "1" }, "btn ghost"),
-          r.sha && r.state !== "fresh" ? link("Last report", "audit", { last: r.repo }) : null,
           r.state === "missing" ? button("Reconnect", () => add(r.repo)) :
             button(r.state === "failed" ? "Retry" : "Scan", () => scan([r]), "", { disabled: busy(r) || unavailable(r) }),
-          button("•••", () => settings(r), "ghost", { "aria-label": "Manage " + name(r.repo), title: "Branch, comparison base and removal" }))));
+          more)));
     }
     table.append(body);
-    return el("section", { class: "card ranking ws-repos", style: "margin-bottom:14px" },
+    return el("section", { class: "card ranking ws-repos" },
       el("div", { class: "ch" }, el("h2", null, "Repositories"),
-        repos.length > 1 ? link("Compare repositories", "crossrepo", {}, "btn ghost") : null),
+        button([icon("folder"), "Add repo"], () => add(), "ghost ws-add-narrow")),     // the top bar has it on wider screens
       el("div", { class: "tw" }, table));
   }
 
@@ -788,7 +919,8 @@ window.createDesktop = function (L, config, go) {
     const tracked = data.tracked.find(t => t.repo === f.repo && (t.branch || "") === (f.branch || "") &&
       t.kind === f.kind && t.route === f.route && (t.rule || "") === (f.rule || "") && (t.handler || "") === (f.handler || ""));
     const actions = el("div", { class: "ws-actions" });
-    if (!last) actions.append(L.drillBtns(f, ["map", "trace", "rule"]), link("Review changes", "impact", { repo: f.repo }),
+    // One way in (the map), the one thing to do here (track), and everything else behind ⋯.
+    if (!last) actions.append(L.drillBtns(f, ["map"]),
       tracked ? link("Tracked", "tracked", { status: tracked.status }) : button("Track", async e => {
         const b = e.currentTarget; b.disabled = true;
         try {
@@ -797,13 +929,16 @@ window.createDesktop = function (L, config, go) {
           b.replaceWith(link("Tracked", "tracked", {}));
         } catch (err) { b.disabled = false; fail(err); }
       }));
-    if (enabled && priority(f) && !last) {
-      const { kind, route, rule, handler, loc } = f;
-      actions.append(button("Ask about this finding", () => window.previewExplanation({ kind: "audit", repo: f.repo,
-        branch: f.branch, sha: f.sha, finding: { kind, route, rule, handler, loc } }), "", { "data-assist": "finding" }));
-    }
-    actions.append(button("Add note", () => library.editNote({ kind: "finding", repo: f.repo, branch: f.branch || "",
-      sha: f.sha, title: f.route || f.handler || f.rule, route: f.route || "", rule: f.rule || "", handler: f.handler || "", loc: f.loc || "" })));
+    const { kind, route, rule, handler, loc } = f;
+    const go = to => () => { location.hash = to; };
+    actions.append(moreMenu("More for " + (f.route || f.handler || f.rule), [
+      !last && f.route ? ["Trace this flow", go(L.drill("trace", f))] : null,
+      !last && f.rule ? ["Open the rule", go(L.drill("rule", f))] : null,
+      !last ? ["Review changes in " + name(f.repo), go(hashOf("impact", { repo: f.repo }))] : null,
+      enabled && priority(f) && !last ? ["Ask about this finding", () => window.previewExplanation({ kind: "audit", repo: f.repo,
+        branch: f.branch, sha: f.sha, finding: { kind, route, rule, handler, loc } }), { "data-assist": "finding" }] : null,
+      ["Add note", () => library.editNote({ kind: "finding", repo: f.repo, branch: f.branch || "",
+        sha: f.sha, title: f.route || f.handler || f.rule, route: f.route || "", rule: f.rule || "", handler: f.handler || "", loc: f.loc || "" })]]));
     return el("div", { class: "ws-item" }, L.sevBadge(severities[f.sev]), el("div", { class: "detail" },
       el("strong", null, f.route || f.handler || f.rule), f.new ? el("span", { class: "chip acc" }, "New") : null,
       el("div", { class: "rmeta" }, [name(f.repo), f.branch || "Working tree", L.shortSha(f.sha), L.localTime(data.repos.find(r => r.repo === f.repo)?.computed_at), f.loc, f.rule].filter(Boolean).join(" · ")),
@@ -811,5 +946,5 @@ window.createDesktop = function (L, config, go) {
       f.known ? el("p", { class: "note" }, "Existing rule exception") : null,
       (f.unknowns || []).map(u => el("div", { class: "note" }, u)), actions));
   }
-  return { load, library, repoTabs, remember, restored, previous: () => back?.state, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
+  return { load, library, repoTabs, name, remember, restored, previous: () => back?.state, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
 };

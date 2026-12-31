@@ -568,7 +568,7 @@ def comment_items(changes, meta, changed_lines=None, blob=None):
     return items, alerts
 
 
-def verdict(items, alerts, unread=None):
+def verdict(items, alerts, unread=None, ignored=None):
     """The one-glance answer: `{"sev", "headline", "counts"}`, counts per severity of the items to check.
     One rule for the PR comment and the dashboard: a broken team rule is 🔴, else the worst item to check."""
     check_items = [i for i in items if i["check"]]
@@ -592,9 +592,10 @@ def verdict(items, alerts, unread=None):
         sev, headline = LOW, f"🟢 Nothing to check · {n} low-risk change" + ("s" if n != 1 else "")
     else:
         sev, headline = LOW, "🟢 No behavior change"
-    if unread:
+    if unread or ignored:           # unknown is never shown as safe, whether Python failed or the config chose it
         sev = MED if sev == LOW else sev
-        headline = f"{sev} Incomplete review · {_plural(len(unread), 'changed file')} unread"
+        headline = (f"{sev} Incomplete review · {_plural(len(unread), 'changed file')} unread" if unread else
+                    f"{sev} Partial review · {_plural(len(ignored), 'changed file')} skipped by your config")
         if alerts:
             headline += f" · {_plural(len(alerts), 'broken team rule')}"
     return {"sev": sev, "headline": headline, "counts": counts}
@@ -607,6 +608,14 @@ def _unread_line(files):
     return (f"⚠️ **Not read:** {_plural(len(files), 'changed file')} could not be parsed by Python {py} (a syntax "
             f"error, or syntax newer than this Python), so {'its' if len(files) == 1 else 'their'} changes are not "
             f"reviewed: {shown}")
+
+
+def _ignored_line(files):
+    """Changed files the base config's `ignore_paths` kept out: a choice, but never one that reads as reviewed."""
+    shown = ", ".join(f"`{_md(f)}`" for f in files[:5]) + (f" +{len(files) - 5} more" if len(files) > 5 else "")
+    return (f"⚠️ **Skipped by `{CONFIG_PATH}`:** {_plural(len(files), 'changed file')} "
+            f"{'matches' if len(files) == 1 else 'match'} its `ignore_paths`, so "
+            f"{'its' if len(files) == 1 else 'their'} changes are not reviewed: {shown}")
 
 
 def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None, full_report=""):
@@ -625,7 +634,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
         items = [i for i in items if i not in lower and i not in folded]
     check_items = [i for i in items if i["check"]]
     other_items = [i for i in items if not i["check"]]
-    headline = verdict(items + folded, alerts, meta.get("unread"))["headline"]
+    headline = verdict(items + folded, alerts, meta.get("unread"), meta.get("ignored"))["headline"]
     show = None if mode == "strict" else SHOW_ITEMS
 
     L = [f"### Lenscheck · {headline}"]
@@ -636,6 +645,8 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     unread = meta.get("unread") or []
     if unread:
         L += [_unread_line(unread), ""]
+    if meta.get("ignored"):
+        L += [_ignored_line(meta["ignored"]), ""]
     if meta.get("config_changed"):
         L += [f"⚠️ **This PR changes `{CONFIG_PATH}`**, which tells Lenscheck your auth classes, personal-data "
               "fields and money words. It was "
@@ -693,7 +704,7 @@ def render_comment(changes, meta, changed_lines=None, blob=None, report_url=None
     if findings and not alerts:
         held = sum(1 for f in findings if f.get("kind") == "HELD")
         categories.append("team rules" + (f" ({held} held)" if held else ""))
-    if categories and not unread:                   # a file it could not read may hold any of them
+    if categories and not unread and not meta.get("ignored"):   # a file it did not read may hold any of them
         L.append("**Nothing new on:** " + " · ".join(categories))
         L.append("")
 
@@ -720,10 +731,10 @@ def render(changes, meta):
     contradictions = meta.get("contradictions") or []
     guards = meta.get("guards") or []
     emoji, headline, reason = _verdict(changes, findings, contradictions, guards)
-    if meta.get("unread"):
+    if meta.get("unread") or meta.get("ignored"):
         if emoji == LOW:
             emoji, reason = MED, ""
-        headline = "Incomplete review"
+        headline = "Incomplete review" if meta.get("unread") else "Partial review: changed files skipped by your config"
     L = [f"# Lenscheck review — {meta['title']}",
          f"\n`{meta['base']}` → `{meta['head']}` · {meta['shortstat']}\n",
          f"### {emoji} {headline}"]
@@ -751,6 +762,8 @@ def _body(changes, meta):
         L.append(f"> **{meta['summary']}**\n")
     if meta.get("unread"):
         L.append(_unread_line(meta["unread"]) + "\n")
+    if meta.get("ignored"):
+        L.append(_ignored_line(meta["ignored"]) + "\n")
     guards = meta.get("guards") or []
     if guards:
         L.append("## ⚠ Guard changes")
