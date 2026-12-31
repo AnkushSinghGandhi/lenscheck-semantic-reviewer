@@ -376,3 +376,15 @@ def test_skipped_and_neutral_actions_checks_are_not_shown_as_pass():
     assert dashboard._gate("acme/shop", "abc", fetch_for("skipped")) == ("skipped", "actions")
     assert dashboard._gate("acme/shop", "abc", fetch_for("neutral")) == ("skipped", "actions")
     assert dashboard._gate("acme/shop", "abc", fetch_for("failure")) == ("blocked", "actions")
+
+
+def test_every_check_state_has_a_pr_feed_filter():
+    # a state the Check filter cannot pick hides its PRs everywhere but "All" (a skipped check once did)
+    import inspect
+    import re
+    html = open(os.path.join(os.path.dirname(dashboard.__file__), os.pardir, "web", "dashboard.html"), encoding="utf-8").read()
+    options = set(re.findall(r'value="([a-z]+)"', re.search(r'<select id="prCheck".*?</select>', html, re.S).group(0)))
+    states = {w for line in inspect.getsource(dashboard._gate).splitlines() if line.strip().startswith("return")
+              for w in re.findall(r'"([a-z]+)"', line)} - {"actions", "bot", "success"}   # runners, a compared conclusion
+    assert states == {"pass", "blocked", "running", "skipped"}, states
+    assert states <= options, states - options
