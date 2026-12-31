@@ -56,7 +56,7 @@ def launch(cfg, port, handler):
     browser = next((shutil.which(name) for name in names if shutil.which(name)), None)
     try:
         if browser:
-            subprocess.run([browser, "--start-maximized", "--app=" + url, "--class=Lenscheck",
+            subprocess.run([browser, "--window-size=1340,980", "--app=" + url, "--class=Lenscheck",
                             "--user-data-dir=" + os.path.join(directory, "window"), "--no-first-run",
                             "--no-default-browser-check"], check=True)
         elif webbrowser.open(url) and server:
