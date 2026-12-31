@@ -3340,11 +3340,11 @@ def _is_auth_mixin(name):
 _DENY = re.compile(r"PermissionDenied|Forbidden|Unauthori[sz]ed|NotAuthenticated|redirect_to_login")
 
 
-def _is_auth_gate(fn):
+def _is_auth_gate(fn, index=None, file=None, _seen=()):
     """A repo-defined decorator that reads the requesting user AND has a deny path (`raise
     PermissionDenied`, `HttpResponseForbidden`, `redirect_to_login`, or wraps a Django auth decorator).
     Both are required: calling an open view authed would hide a real hole.
-    shortcut: one level deep, a custom decorator that only delegates to another custom one reads open."""
+    shortcut: follow at most three direct returns of a local or explicitly imported decorator."""
     user = deny = False
     for n in ast.walk(fn):
         if isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] in DJANGO_AUTH_DECORATORS:
@@ -3354,7 +3354,32 @@ def _is_auth_gate(fn):
         nm = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
         if nm and (_DENY.search(nm) or nm in DJANGO_AUTH_DECORATORS):
             deny = True
-    return user and deny
+    if user and deny:
+        return True
+    if index is None or len(_seen) >= 3 or fn in _seen:
+        return False
+
+    # Only an unconditional `return gate(view)` (possibly wrapping the view) delegates the check.
+    body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    call = body[0].value if len(body) == 1 and isinstance(body[0], ast.Return) else None
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.args):
+        return False
+    params = fn.args.posonlyargs + fn.args.args
+    view, _ = _unwrap_view(call.args[0])
+    if not params or not isinstance(view, ast.Name) or view.id != params[0].arg:
+        return False
+    name = call.func.id
+    if any(isinstance(a, ast.arg) and a.arg == name for a in ast.iter_child_nodes(fn.args)):
+        return False
+    if name in index.from_imports.get(file, {}):
+        gate, owner = index.find_func_imported(name, file)
+    else:
+        gate, owner = index.find_func(name, near=file, toplevel_only=True)
+        if owner != file:
+            return False
+    if gate is None or _config_auth(index, gate.name) == "app-key":
+        return False
+    return _is_auth_gate(gate, index, owner, _seen + (fn,))
 
 
 _LOGIN_MIDDLEWARE = "django.contrib.auth.middleware.LoginRequiredMiddleware"   # only Django's own: never a namesake
@@ -3427,8 +3452,8 @@ def _deco_auth(decos, index=None):
         elif name in DJANGO_AUTH_DECORATORS:
             out.append(f"@{name}")
         elif name and index is not None:
-            fn, _ = index.find_func(name, toplevel_only=True)
-            if fn is not None and _is_auth_gate(fn):
+            fn, file = index.find_func(name, toplevel_only=True)
+            if fn is not None and _is_auth_gate(fn, index, file):
                 out.append(f"@{name} (custom)")
     return out
 
