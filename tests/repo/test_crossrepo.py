@@ -124,6 +124,8 @@ def test_provenance_cache_hits_on_second_call_for_a_clean_repo(tmp_path, monkeyp
     calls, real = [], crossrepo.provenance.build
     monkeypatch.setattr(crossrepo.provenance, "build",
                         lambda p, with_calls=False: (calls.append(1), real(p, with_calls=with_calls))[1])
+    # own cache dir: the shared /tmp one can hold a same-second run's entry for this exact commit SHA
+    monkeypatch.setattr(crossrepo, "_cache_dir", lambda: str(tmp_path))
     crossrepo._provenance(str(repo), True, True)      # miss → extracts
     crossrepo._provenance(str(repo), True, True)      # clean HEAD unchanged → cache hit
     assert len(calls) == 1
@@ -155,6 +157,7 @@ def test_cache_invalidates_when_engine_fingerprint_changes(tmp_path, monkeypatch
     monkeypatch.setattr(crossrepo.provenance, "build",
                         lambda p, with_calls=False: (calls.append(1), real(p, with_calls=with_calls))[1])
     monkeypatch.setattr(crossrepo, "_engine_fingerprint", lambda: "aaaaaaaaaaaa")
+    monkeypatch.setattr(crossrepo, "_cache_dir", lambda: str(tmp_path))   # own cache dir, as above
     crossrepo._provenance(str(repo), True, True)      # miss
     crossrepo._provenance(str(repo), True, True)      # hit (same fingerprint)
     assert len(calls) == 1
@@ -379,6 +382,13 @@ def test_celery_dispatch_links_to_the_task_another_repo_defines(tmp_path):
     }, "svcB's own audit_log.delay() must not link out to svcA's same-named task"
     assert data["summary"]["task_links"] == 2
 
+    assert "unresolved" not in data
+    with (a / "app/views.py").open("a") as f:
+        f.write("    current_app.send_task('unknown.export', args=[1])\n")
+    desktop = crossrepo.build([str(a), str(b)], use_cache=False, desktop=True)
+    assert len(desktop["unresolved"]) == 1
+    assert desktop["unresolved"][0]["via"] == "unknown.export"
+    assert all(link["from"]["dispatch_loc"] and link["to"]["loc"] for link in desktop["task_links"])
     only_a = crossrepo._blast_tasks(data, "svcA", {"app/views.py"})
     assert len(only_a) == 2 and crossrepo._blast_tasks(data, "svcA", {"app/other.py"}) == []
 

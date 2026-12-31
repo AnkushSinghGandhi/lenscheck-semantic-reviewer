@@ -43,10 +43,13 @@ def discover(index):
     out = []
     for path in index._iter_py():
         try:
-            tree = A.parse_source(open(path, encoding="utf-8").read())
+            src = index.source(path)
+            if "@" not in src:          # every route here is a decorator
+                continue
+            tree = index.tree(path)
         except Exception:
             continue
-        prefixes = _prefix_map(tree)
+        prefixes = _prefix_map(tree, src)
         consts = index.consts_for(path)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -82,17 +85,30 @@ def _routes_of(fn, prefixes, consts):
 
 
 def _make_endpoint(fn, route, methods, file, index, recv=None):
-    rel = A._rel(index, file)
-    ep = A.Endpoint(route=route, handler=fn.name, file=rel, line=fn.lineno,
-                    methods=[m.upper() for m in methods])
-    ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
-    ep.e2_auth = _auth_edge(fn, index)
-    r = _router_auth(index).get((file, recv)) if ep.e2_auth.status == A.UNKNOWN and recv else None
-    if r:
-        ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])" + ("" if r is True else _CFG)],
-                            note="login from the router it is mounted on" if r is True else f"{A.CONFIG_LOGIN}: {r}")
-    A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
-    return ep
+    key = ["r", A._rel(index, file), fn.name, fn.lineno, fn.col_offset, route, list(methods), recv]
+
+    def compute():
+        outer = index.begin(file)
+        ep = None
+        try:
+            rel = A._rel(index, file)
+            ep = A.Endpoint(route=route, handler=fn.name, file=rel, line=fn.lineno,
+                            methods=[m.upper() for m in methods])
+            ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
+            ep.e2_auth = _auth_edge(fn, index)
+            r = _router_auth(index).get((file, recv)) if ep.e2_auth.status == A.UNKNOWN and recv else None
+            if r:
+                ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])" + ("" if r is True else _CFG)],
+                                    note="login from the router it is mounted on" if r is True else f"{A.CONFIG_LOGIN}: {r}")
+            A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
+            return ep
+        finally:
+            if outer:
+                if ep is not None:
+                    index.end(ep)
+                else:
+                    index._frame = None
+    return A._reuse_or(index, key, compute)
 
 
 def _auth_edge(fn, index=None):
@@ -149,10 +165,10 @@ def _router_auth(index):
     own, parents = {}, {}
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if "include_router(" not in src and "APIRouter(" not in src:
                 continue
-            tree = A.parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
         for n in ast.walk(tree):
@@ -238,13 +254,12 @@ def _resource_endpoints(index):
     out = []
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if "add_resource(" not in src and "add_org_resource(" not in src:
                 continue
-            tree = A.parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
-        consts = index.consts_for(path)
         for n in ast.walk(tree):
             if not (isinstance(n, ast.Call) and _callee_name(n.func) in ("add_resource", "add_org_resource")
                     and n.args):
@@ -292,10 +307,12 @@ def _resource_auth(index, cls_name, near, _seen=()):
 
 # ---- route prefixes (routers / blueprints) -------------------------------------------
 
-def _prefix_map(tree):
+def _prefix_map(tree, src):
     """var -> route prefix, from `x = APIRouter(prefix='..')` / `x = Blueprint(.., url_prefix='..')`
     and `app.include_router(x, prefix='..')` / `app.register_blueprint(x, url_prefix='..')`."""
     pm = {}
+    if "prefix" not in src:          # both loops need a `prefix=` / `url_prefix=` keyword
+        return pm
     for n in ast.walk(tree):
         if isinstance(n, ast.Assign) and len(n.targets) == 1 \
                 and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Call):
@@ -374,13 +391,13 @@ def _dep_aliases(index):
         m = {}
         for path in index._iter_py():
             try:
-                src = open(path, encoding="utf-8").read()
+                src = index.source(path)
             except Exception:
                 continue
             if "Annotated" not in src:
                 continue
             try:
-                tree = A.parse_source(src)
+                tree = index.tree(path)
             except Exception:           # a file newer than this Python parses: fall back to the plain pattern
                 for a, d in re.findall(r"^(\w+)\s*=\s*Annotated\[[^\n]*?Depends\((\w+)", src, re.M):
                     m.setdefault(a, d)

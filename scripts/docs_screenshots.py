@@ -11,7 +11,7 @@ local     `lenscheck serve` on a working copy of acme/shop with a saved journey 
 diagrams  the sections of docs/images/readme/diagrams.html: diagram-how, -ladder, -team, -lens
 
 The local shots show the work dir in their repo field, so it defaults to a neutral <tmp>/lenscheck-demo. The org is
-built from demo/src bundles and tests/fixtures/blog: no company code. pr-comment.png and repo-map.png are not made here.
+built from the scripts/demo-patches patches and tests/fixtures/blog: no company code. pr-comment.png and repo-map.png are not made here.
 """
 import argparse
 import asyncio

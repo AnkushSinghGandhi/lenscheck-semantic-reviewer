@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roadmap and community — Lenscheck</title>
+<meta name="description" content="Where Lenscheck is going, what shipped recently, and the open issues you can pick up today.">
+<meta name="keywords" content="lenscheck, semantic PR review, deterministic code review, Python PR reviewer, Django code review, FastAPI, Flask, GitHub Action, PII, invariants">
+<meta name="author" content="Ankush Singh Gandhi">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="canonical" href="https://lenscheck.dev/community.html">
+<link rel="icon" type="image/svg+xml" href="images/lenscheck-mark.svg?v=20261230g">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Lenscheck">
+<meta property="og:title" content="Lenscheck — see what a pull request actually changes">
+<meta property="og:description" content="Deterministic semantic PR review for web backends, Python today. No LLM, nothing executed, nothing uploaded.">
+<meta property="og:url" content="https://lenscheck.dev/community.html">
+<meta property="og:image" content="https://lenscheck.dev/images/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Lenscheck — see what a pull request actually changes">
+<meta name="twitter:description" content="Deterministic semantic PR review for web backends, Python today. No LLM, nothing executed, nothing uploaded.">
+<meta name="twitter:image" content="https://lenscheck.dev/images/og.png">
+<script>(function(){try{var t=localStorage.getItem('lc-site-theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
+<link rel="stylesheet" href="site.css?v=20261230g">
+<script defer src="site.js?v=20261230h"></script>
+</head>
+<body>
+
+<nav aria-label="Main"><div class="wrap">
+  <a class="logo" href="index.html">
+    <svg class="lc-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg>
+    <b>Lenscheck</b>
+  </a>
+  <div class="links">
+    <div class="pages" id="pages">
+      <a href="index.html#how">How it works</a>
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="tutorial.html">Get started</a>
+      <a href="compare.html">Compare</a>
+      <a href="community.html" class="active" aria-current="page">Roadmap</a>
+    </div>
+    <a class="lc-gh" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" aria-label="Lenscheck on GitHub" title="GitHub"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    <button class="lc-theme" type="button" aria-label="Toggle dark mode" title="Toggle theme"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg></button>
+    <a class="btn primary sm" href="index.html#setup">Install</a>
+    <button type="button" class="menu-toggle lc-theme" aria-expanded="false" aria-controls="pages" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
+  </div>
+</div></nav>
+
+<header class="page-head"><div class="wrap">
+  <div class="eyebrow">Roadmap and community</div>
+  <h1>Where Lenscheck is going, and how to help.</h1>
+  <p>What shipped recently, what is being built, and the open issues you can pick up today. Every issue says what to change, where, and when it is done.</p>
+</div></header>
+
+<!-- ============ ROADMAP ============ -->
+<section id="next"><div class="wrap">
+  <div class="eyebrow">Roadmap</div>
+  <h2>Now, next, and later.</h2>
+  <p class="lead">Lenscheck reads Python today (Django, DRF, Flask, FastAPI). Next it learns other backend languages through one shared engine, so a new language adds a frontend instead of a new tool. A language is called <b>supported</b> only after blind labels on public repos, with no open endpoint ever shown as login-protected. No dates: each step ships when it is measured.</p>
+  <div class="promise four">
+    <div><div class="k">Now</div><h3>Python, signed and measured</h3><p>Django, DRF, Flask and FastAPI. PR comments, a CI gate, a team dashboard, your own repo config and tracked findings. Every release signed, every engine change measured on 24 open-source apps. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CHANGELOG.md">Changelog</a></p></div>
+    <div><div class="k">Building</div><h3>One engine, Java first</h3><p><b>Step 0:</b> split the engine at a per-function fact model, with every fact on the corpus unchanged. <b>Java / Spring Boot pilot</b>, behind an experimental flag: routes and Spring Security auth work; DB, outside calls and personal data are next. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/29">Java issue</a> · <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/docs/design/step-0-function-ir.md">Design</a></p></div>
+    <div><div class="k">Next</div><h3>TypeScript, Go, sharper ranking</h3><p>After the Java pilot is measured: <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/30">TypeScript (NestJS, Express)</a> and <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/31">Go (Gin, net/http)</a>. In Python, open ranking questions from the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions/15">ranking RFC</a>, starting with one money-word list (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/77">#77</a>).</p></div>
+    <div><div class="k">Ideas</div><h3>Open for discussion</h3><p>GitLab and Bitbucket (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/53">#53</a>), a VS Code extension (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/54">#54</a>), column-level tracking (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/52">#52</a>), signed webhooks (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/50">#50</a>), then C#, Kotlin, PHP and others. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/ROADMAP.md">Full roadmap</a></p></div>
+  </div>
+  <p class="fine">Have a Java, TypeScript or Go backend you could share as an evaluation repo, or a framework you want first? Open an issue with the <code>language-support</code> label.</p>
+</div></section>
+
+<!-- ============ WHAT'S NEW ============ -->
+<section id="new"><div class="wrap">
+  <div class="eyebrow">What's new</div>
+  <h2>Recent releases.</h2>
+  <div class="promise">
+    <div><div class="k">5.3</div><h3>Tell it what your code means</h3><p>A <b>.lenscheck/config.json</b> says which of your own classes and decorators check a login (or only an app key), your personal-data fields and your money words. A finding that is lower only because of your config says so. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/SETUP.md#tell-it-what-your-code-means">How</a></p></div>
+    <div><div class="k">5.4</div><h3>Tracked findings</h3><p><b>Track</b> a finding from the dashboard's Audit, mark it resolved with a note, and <b>Recheck</b> runs the audit on the newest code. Only a recheck verifies it: a fix that leaves it at 🟠 or worse reopens it.</p></div>
+    <div><div class="k">5.5 – 5.6</div><h3>Signed releases, first contributors</h3><p>Every release file and image is signed. 5.6.0 is the first release with community pull requests: <b>lenscheck --version</b>, and positional arguments followed like keyword ones. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CHANGELOG.md">Changelog</a></p></div>
+  </div>
+</div></section>
+
+<!-- ============ OPEN ISSUES ============ -->
+<section id="issues"><div class="wrap">
+  <div class="eyebrow">Help build it</div>
+  <h2>Open issues, live from GitHub.</h2>
+  <p class="lead">Each issue says what to change, where in the code, and when it's done. Comment on one to take it. New here? <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> gets you from clone to a real finding in two minutes.</p>
+  <div class="issues">
+    <div class="col" data-label="good first issue"><h3>Good first issues</h3><ul><li class="muted">Loading…</li></ul><a class="all" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/good%20first%20issue">All good first issues</a></div>
+    <div class="col" data-label="intermediate"><h3>Intermediate</h3><ul><li class="muted">Loading…</li></ul><a class="all" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/intermediate">All intermediate issues</a></div>
+    <div class="col" data-label="discussion"><h3>Discussions</h3><ul><li class="muted">Loading…</li></ul><a class="all" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/discussion">All discussions</a></div>
+  </div>
+  <script>
+  (function () {
+    // the public issues API, unauthenticated: 60 requests an hour per visitor, plenty for one page view
+    var cols = document.querySelectorAll("#issues .col");
+    function show(list, items) {
+      list.textContent = "";
+      if (!items.length) { var none = document.createElement("li"); none.className = "muted"; none.textContent = "None open right now."; list.appendChild(none); return; }
+      items.slice(0, 6).forEach(function (it) {
+        var li = document.createElement("li"), a = document.createElement("a"), n = document.createElement("span");
+        a.href = it.html_url; a.textContent = it.title; n.className = "num"; n.textContent = "#" + it.number;
+        li.appendChild(n); li.appendChild(a); list.appendChild(li);
+      });
+    }
+    fetch("https://api.github.com/repos/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues?state=open&per_page=100")
+      .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+      .then(function (all) {
+        var issues = all.filter(function (i) { return !i.pull_request; });
+        cols.forEach(function (c) {
+          var want = c.getAttribute("data-label");
+          show(c.querySelector("ul"), issues.filter(function (i) { return i.labels.some(function (l) { return l.name === want; }); }));
+        });
+      })
+      .catch(function () {
+        cols.forEach(function (c) { var ul = c.querySelector("ul"); ul.textContent = ""; var li = document.createElement("li"); li.className = "muted"; li.textContent = "Couldn't load the list here: the link below opens it on GitHub."; ul.appendChild(li); });
+      });
+  })();
+  </script>
+</div></section>
+
+<!-- ============ COMMUNITY ============ -->
+<section id="community"><div class="wrap">
+  <div class="eyebrow">Community</div>
+  <h2>Build Lenscheck with us.</h2>
+  <p class="lead">Lenscheck is open source and we are looking for contributors. Ask a question, share a false positive, suggest a framework, or send a fix.</p>
+  <div class="promise">
+    <div><div class="k">Talk</div><h3>Join the discussion</h3><p>Questions, ideas, what Lenscheck got wrong on your code: bring it to <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions">GitHub Discussions</a>.</p></div>
+    <div><div class="k">Merge</div><h3>Contribute code</h3><p>Pick an issue, open a pull request. <b>Get a PR merged for an issue labelled <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/labels/swag">swag</a> and we send you Lenscheck swag.</b> Start with <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p></div>
+    <div><div class="k">Help</div><h3>Add value another way</h3><p>A clear bug report with a small repro, docs, a tutorial, help for other users. <b>If it moves the project forward, you may get swag too.</b></p></div>
+  </div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px">
+    <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions">Join the discussion</a>
+    <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues">Browse issues</a>
+  </div>
+  <p class="fine">Swag goes out while we have it; we reach out on GitHub to ask where to send it.</p>
+</div></section>
+
+<footer class="site-footer"><div class="wrap">
+  <div class="f-top">
+    <div class="f-brand">
+      <div class="f-logo"><svg class="lc-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2"/><path d="m7.5 10.8 2.2 2.2 4-4.5"/></svg> Lenscheck</div>
+      <p>Semantic PR review for web backends, Python today. No LLM, nothing executed, nothing uploaded.</p>
+      <p class="f-colophon"><a class="star" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Star on GitHub</a> <a class="sponsor" href="https://github.com/sponsors/AnkushSinghGandhi">Sponsor</a></p>
+    </div>
+    <div class="f-cols">
+      <div class="f-col"><h4>Product</h4>
+        <a href="index.html#how">How it works</a>
+        <a href="features.html">Features</a>
+        <a href="compare.html">Compare</a>
+        <a href="contract.html">lenscheck-contract</a>
+      </div>
+      <div class="f-col"><h4>Learn</h4>
+        <a href="tutorial.html">Get started</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/RULES.md">Rules</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/GUIDE.md">Complete guide</a>
+      </div>
+      <div class="f-col"><h4>Community</h4>
+        <a href="community.html">Roadmap</a>
+        <a href="community.html#issues">Open issues</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions">Discussions</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CONTRIBUTING.md">Contributing</a>
+      </div>
+      <div class="f-col"><h4>Install</h4>
+        <a href="https://pypi.org/project/lenscheck-semantic-reviewer/">PyPI</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest">Releases</a>
+        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/SECURITY.md#verifying-a-release">Verify a release</a>
+        <a href="https://warriorwhocodes.com">warriorwhocodes.com</a>
+      </div>
+    </div>
+  </div>
+  <div class="f-bottom">
+    <span>© 2026 Ankush Singh Gandhi. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a></span>
+    <span><a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/CHANGELOG.md">Changelog</a></span>
+  </div>
+</div></footer>
+
+</body>
+</html>

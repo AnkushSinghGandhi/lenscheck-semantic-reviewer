@@ -154,3 +154,35 @@ def test_settings_and_pr_feed_match_the_design():
     for s in ('id="setRepos"', 'id="kvRuns"', 'id="kvAccess"', 'id="kvGitHub"', 'id="kvHealth"',
               "--prs 30", "Semantic changes", "Flow (after)", 'aria-expanded'):
         assert s in page, s
+
+
+def test_finding_routes_page_through_the_saved_snapshot(tmp_path, stop, monkeypatch):
+    from lenscheck.server import dashboard
+
+    (tmp_path / ".lenscheck").mkdir()
+    (tmp_path / ".lenscheck/invariants.json").write_text("[]")
+    rows = [(f"orders/{i}", "why", f"views.py:{i}") for i in range(401)]
+    finding = {"stmt": "orders", "kind": "ACCEPTED", "detail": "", "rows": rows}
+    monkeypatch.setattr(dashboard.enforce, "enforce", lambda *a, **kw: [dict(finding, rows=rows[:1]), finding])
+    inv = dashboard._invariants(tmp_path, [])
+    data = {"generated_at": "today", "repos": [{"name": "shop", "invariants": inv}]}
+    httpd = _start(tmp_path, data=data)
+    stop(httpd)
+
+    code, body = _get(httpd, "/api/dashboard")
+    first = json.loads(body)["repos"][0]["invariants"]["findings"][1]
+    assert code == 200 and first["count"] == 401 and len(first["routes"]) == 200
+
+    page = "/api/dashboard?repo=shop&finding=1&generated_at=today&offset="
+    routes = first["routes"]
+    for offset, size in [(200, 200), (400, 1), (401, 0)]:
+        code, body = _get(httpd, page + str(offset))
+        got = json.loads(body)
+        assert code == 200 and len(got["routes"]) == size
+        routes.extend(got["routes"])
+    assert [r["route"] for r in routes] == [row[0] for row in rows]
+    assert _get(httpd, page.replace("today", "yesterday") + "200")[0] == 409
+    assert _get(httpd, page.replace("finding=1", "finding=-1") + "200")[0] == 400
+    assert _get(httpd, page + "-1")[0] == 400
+    assert _get(httpd, page + "bad")[0] == 400
+    assert _get(httpd, page.replace("shop", "missing") + "200")[0] == 404

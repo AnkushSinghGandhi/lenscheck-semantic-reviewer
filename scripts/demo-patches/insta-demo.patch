@@ -1,0 +1,361 @@
+From 6c44a08544eeb00b873f21038c1861e7d0dfda90 Mon Sep 17 00:00:00 2001
+From: demo <d@d.co>
+Date: Wed, 23 Sep 2026 00:57:14 +0530
+Subject: [PATCH 1/2] instagram api: feed, posts, stories, follows, media
+ (authed)
+
+---
+ config/__init__.py |  0
+ config/urls.py     |  3 ++
+ feed/__init__.py   |  0
+ feed/models.py     | 30 ++++++++++++++++
+ feed/tasks.py      |  9 +++++
+ feed/urls.py       | 15 ++++++++
+ feed/views.py      | 85 ++++++++++++++++++++++++++++++++++++++++++++++
+ 7 files changed, 142 insertions(+)
+ create mode 100644 config/__init__.py
+ create mode 100644 config/urls.py
+ create mode 100644 feed/__init__.py
+ create mode 100644 feed/models.py
+ create mode 100644 feed/tasks.py
+ create mode 100644 feed/urls.py
+ create mode 100644 feed/views.py
+
+diff --git a/config/__init__.py b/config/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/config/urls.py b/config/urls.py
+new file mode 100644
+index 0000000..6097343
+--- /dev/null
++++ b/config/urls.py
+@@ -0,0 +1,3 @@
++from django.urls import path, include
++
++urlpatterns = [path("api/", include("feed.urls"))]
+diff --git a/feed/__init__.py b/feed/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/feed/models.py b/feed/models.py
+new file mode 100644
+index 0000000..8fd48a4
+--- /dev/null
++++ b/feed/models.py
+@@ -0,0 +1,30 @@
++from django.db import models
++
++
++class User(models.Model):
++    username = models.CharField(max_length=60, unique=True)
++    email = models.EmailField(unique=True)
++    phone = models.CharField(max_length=20, blank=True)
++    bio = models.CharField(max_length=200, blank=True)
++
++
++class Post(models.Model):
++    author = models.ForeignKey(User, on_delete=models.CASCADE)
++    caption = models.CharField(max_length=300)
++    media_url = models.URLField()
++
++
++class Comment(models.Model):
++    post = models.ForeignKey(Post, on_delete=models.CASCADE)
++    author = models.ForeignKey(User, on_delete=models.CASCADE)
++    text = models.CharField(max_length=300)
++
++
++class Follow(models.Model):
++    follower = models.ForeignKey(User, related_name="following", on_delete=models.CASCADE)
++    followee = models.ForeignKey(User, related_name="followers", on_delete=models.CASCADE)
++
++
++class Story(models.Model):
++    author = models.ForeignKey(User, on_delete=models.CASCADE)
++    media_url = models.URLField()
+diff --git a/feed/tasks.py b/feed/tasks.py
+new file mode 100644
+index 0000000..08a2edb
+--- /dev/null
++++ b/feed/tasks.py
+@@ -0,0 +1,9 @@
++def shared_task(fn):
++    fn.delay = lambda *a, **k: None          # celery-style .delay()
++    return fn
++
++
++@shared_task
++def notify_followers(post_id):
++    """Fan-out a new post to followers (runs in the background)."""
++    return post_id
+diff --git a/feed/urls.py b/feed/urls.py
+new file mode 100644
+index 0000000..6e84cb4
+--- /dev/null
++++ b/feed/urls.py
+@@ -0,0 +1,15 @@
++from django.urls import path
++from . import views
++
++urlpatterns = [
++    path("feed", views.FeedView.as_view()),
++    path("posts", views.PostCreateView.as_view()),
++    path("posts/<int:pk>/like", views.LikeView.as_view()),
++    path("posts/<int:pk>/comment", views.CommentView.as_view()),
++    path("users/<int:pk>/follow", views.FollowView.as_view()),
++    path("users/<int:pk>", views.ProfileView.as_view()),
++    path("stories", views.StoriesView.as_view()),
++    path("media/upload", views.MediaUploadView.as_view()),
++    path("trending", views.TrendingView.as_view()),
++    path("notifications", views.NotificationsView.as_view()),
++]
+diff --git a/feed/views.py b/feed/views.py
+new file mode 100644
+index 0000000..5f15d2a
+--- /dev/null
++++ b/feed/views.py
+@@ -0,0 +1,85 @@
++import boto3
++from rest_framework.permissions import AllowAny, IsAuthenticated
++from rest_framework.response import Response
++from rest_framework.views import APIView
++
++from .models import Comment, Follow, Post, Story, User
++
++
++class FeedView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def get(self, request):
++        posts = Post.objects.filter(author__in=request.user.following.all())
++        return Response({"posts": list(posts.values("id", "caption"))})
++
++
++class PostCreateView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def post(self, request):
++        post = Post.objects.create(
++            author=request.user, caption=request.data["caption"],
++            media_url=request.data["media_url"])
++        return Response({"id": post.id})
++
++
++class LikeView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def post(self, request, pk):
++        return Response({"ok": True})
++
++
++class CommentView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def post(self, request, pk):
++        Comment.objects.create(post_id=pk, author=request.user, text=request.data["text"])
++        return Response({"ok": True})
++
++
++class FollowView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def post(self, request, pk):
++        Follow.objects.create(follower=request.user, followee_id=pk)
++        return Response({"ok": True})
++
++
++class ProfileView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def get(self, request, pk):
++        u = User.objects.get(pk=pk)
++        return Response({"username": u.username, "bio": u.bio})
++
++
++class StoriesView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def get(self, request):
++        return Response({"stories": list(Story.objects.values("id", "media_url"))})
++
++
++class MediaUploadView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def post(self, request):
++        s3 = boto3.client("s3")
++        s3.put_object(Bucket="insta-media", Key=request.data["key"], Body=request.data["blob"])
++        return Response({"ok": True})
++
++
++class TrendingView(APIView):
++    permission_classes = [AllowAny]
++
++    def get(self, request):
++        return Response({"trending": list(Post.objects.values("id", "caption")[:20])})
++
++
++class NotificationsView(APIView):
++    permission_classes = [IsAuthenticated]
++
++    def get(self, request):
++        return Response({"notifications": []})
+-- 
+2.34.1
+
+
+From 652a52ad83a729c45d9931416a65484ba7ff269a Mon Sep 17 00:00:00 2001
+From: demo <d@d.co>
+Date: Wed, 23 Sep 2026 00:57:55 +0530
+Subject: [PATCH 2/2] add discovery, ads, billing & growth (#212)
+
+---
+ feed/models.py |  6 ++++++
+ feed/urls.py   |  7 +++++-
+ feed/views.py  | 58 ++++++++++++++++++++++++++++++++++++++++++++------
+ 3 files changed, 63 insertions(+), 8 deletions(-)
+
+diff --git a/feed/models.py b/feed/models.py
+index 8fd48a4..6b27078 100644
+--- a/feed/models.py
++++ b/feed/models.py
+@@ -5,6 +5,7 @@ class User(models.Model):
+     username = models.CharField(max_length=60, unique=True)
+     email = models.EmailField(unique=True)
+     phone = models.CharField(max_length=20, blank=True)
++    aadhaar = models.CharField(max_length=12, blank=True)     # NEW — KYC id (sensitive)
+     bio = models.CharField(max_length=200, blank=True)
+ 
+ 
+@@ -28,3 +29,8 @@ class Follow(models.Model):
+ class Story(models.Model):
+     author = models.ForeignKey(User, on_delete=models.CASCADE)
+     media_url = models.URLField()
++
++
++class AdImpression(models.Model):                              # NEW table
++    user = models.ForeignKey(User, on_delete=models.CASCADE)
++    campaign = models.CharField(max_length=80)
+diff --git a/feed/urls.py b/feed/urls.py
+index 6e84cb4..0b5d524 100644
+--- a/feed/urls.py
++++ b/feed/urls.py
+@@ -11,5 +11,10 @@ urlpatterns = [
+     path("stories", views.StoriesView.as_view()),
+     path("media/upload", views.MediaUploadView.as_view()),
+     path("trending", views.TrendingView.as_view()),
+-    path("notifications", views.NotificationsView.as_view()),
++    path("discover/users", views.DiscoverUsersView.as_view()),   # NEW
++    path("ads/click", views.AdClickView.as_view()),              # NEW
++    path("health", views.HealthView.as_view()),                  # NEW
++    path("billing/subscribe", views.SubscribeView.as_view()),    # NEW
++    path("account/delete", views.AccountDeleteView.as_view()),   # NEW
++    # path("notifications", ...) REMOVED
+ ]
+diff --git a/feed/views.py b/feed/views.py
+index 5f15d2a..6224431 100644
+--- a/feed/views.py
++++ b/feed/views.py
+@@ -1,26 +1,42 @@
+ import boto3
++import stripe
++import httpx
++import requests
++from django.core.cache import cache
+ from rest_framework.permissions import AllowAny, IsAuthenticated
+ from rest_framework.response import Response
+ from rest_framework.views import APIView
+ 
+-from .models import Comment, Follow, Post, Story, User
++from .models import AdImpression, Comment, Follow, Post, Story, User
++from .tasks import notify_followers
++
++ADS = "https://ads.growthly.io/track"
++MODERATION = "https://moderate.visionapi.io/scan"
+ 
+ 
+ class FeedView(APIView):
+     permission_classes = [IsAuthenticated]
+ 
+     def get(self, request):
++        cached = cache.get("feed:%s" % request.user.id)          # NEW cache read
++        if cached:
++            return Response(cached)
+         posts = Post.objects.filter(author__in=request.user.following.all())
+-        return Response({"posts": list(posts.values("id", "caption"))})
++        data = {"posts": list(posts.values("id", "caption"))}
++        cache.set("feed:%s" % request.user.id, data, 60)         # NEW cache write
++        return Response(data)
+ 
+ 
+ class PostCreateView(APIView):
+     permission_classes = [IsAuthenticated]
+ 
+     def post(self, request):
++        httpx.post(MODERATION, json={"media_url": request.data["media_url"]})   # NEW external (moderation)
+         post = Post.objects.create(
+             author=request.user, caption=request.data["caption"],
+             media_url=request.data["media_url"])
++        notify_followers.delay(post.id)                          # NEW async fan-out
++        requests.post(ADS, json={"email": request.user.email, "caption": post.caption})  # NEW external + PII egress
+         return Response({"id": post.id})
+ 
+ 
+@@ -56,7 +72,7 @@ class ProfileView(APIView):
+ 
+ 
+ class StoriesView(APIView):
+-    permission_classes = [IsAuthenticated]
++    permission_classes = [AllowAny]        # CHANGED: was IsAuthenticated
+ 
+     def get(self, request):
+         return Response({"stories": list(Story.objects.values("id", "media_url"))})
+@@ -72,14 +88,42 @@ class MediaUploadView(APIView):
+ 
+ 
+ class TrendingView(APIView):
+-    permission_classes = [AllowAny]
++    permission_classes = [IsAuthenticated]     # CHANGED: was AllowAny (strengthened)
+ 
+     def get(self, request):
+         return Response({"trending": list(Post.objects.values("id", "caption")[:20])})
+ 
+ 
+-class NotificationsView(APIView):
+-    permission_classes = [IsAuthenticated]
++class DiscoverUsersView(APIView):
++    permission_classes = [AllowAny]        # NEW public endpoint
++    def get(self, request):
++        users = User.objects.all()
++        return Response({"users": [
++            {"username": u.username, "email": u.email, "phone": u.phone} for u in users]})
++
++
++class AdClickView(APIView):
++    permission_classes = [IsAuthenticated]     # NEW — records ad impressions
++    def post(self, request):
++        AdImpression.objects.create(user=request.user, campaign=request.data["campaign"])
++        return Response({"ok": True})
++
+ 
++class HealthView(APIView):
++    permission_classes = [AllowAny]        # NEW benign endpoint (no data)
+     def get(self, request):
+-        return Response({"notifications": []})
++        return Response({"ok": True})
++
++
++class SubscribeView(APIView):
++    permission_classes = [IsAuthenticated]     # NEW — Instagram Pro subscription
++    def post(self, request):
++        stripe.Subscription.create(customer=request.data["customer"], items=[{"price": "pro"}])
++        return Response({"ok": True})
++
++
++class AccountDeleteView(APIView):
++    permission_classes = [AllowAny]        # NEW public endpoint — destructive
++    def post(self, request):
++        User.objects.filter(pk=request.data["id"]).delete()
++        return Response({"ok": True})
+-- 
+2.34.1
+

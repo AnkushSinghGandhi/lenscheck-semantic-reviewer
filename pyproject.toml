@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lenscheck-semantic-reviewer"
-version = "5.4.1"
-description = "Semantic PR Reviewer for Python Web Applications"
-readme = "PYPI_README.md"
+version = "5.7.0"
+description = "Semantic PR review for web backends: Python (Django, Flask, FastAPI) today"
+readme = "packaging/PYPI_README.md"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }
 authors = [
@@ -31,3 +31,21 @@ lenscheck = "lenscheck.cli:main"
 packages = ["lenscheck", "lenscheck.engine", "lenscheck.review", "lenscheck.rules", "lenscheck.repo",
             "lenscheck.server", "lenscheck.web"]
 package-data = { "lenscheck.web" = ["*.html", "*.js", "views/*.js"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# the repo (for `lenscheck`) and every test folder (tests share helpers: `from test_dashboard import _shop`)
+pythonpath = [".", "tests", "tests/engine", "tests/review", "tests/rules", "tests/repo", "tests/server"]
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.ruff]
+# fixtures are sample apps Lenscheck reads, never runs; java/ is the experimental frontend
+extend-exclude = ["tests/fixtures", "java"]
+
+[tool.ruff.lint]
+select = ["F", "E9"]          # pyflakes (real mistakes) and syntax errors; layout is left to review
+ignore = ["F402"]             # a loop variable named `field` shadows dataclasses.field only inside its function
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["F811"]         # pytest fixtures imported from another test module are redefined as parameters

@@ -3,7 +3,7 @@
 *
 !dist/lenscheck_*_all.deb
 !pyproject.toml
-!PYPI_README.md
+!packaging/PYPI_README.md
 !lenscheck/
 !packaging/lenscheck
 **/__pycache__

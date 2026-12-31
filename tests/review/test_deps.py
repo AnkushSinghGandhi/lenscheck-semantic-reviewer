@@ -2,7 +2,6 @@
 can DO, and diff. Pure pieces are tested offline with a fake source_provider (no PyPI network)."""
 import json
 import subprocess
-from lenscheck.review import deps
 from lenscheck.review.deps import (parse_requirements, parse_pipfile_lock, parse_poetry_lock, diff_manifests,
                   scan_source_caps, capability_delta, severity_for, analyze_dependency_changes,
                   render_deps_section, pypi_source_provider, is_manifest)

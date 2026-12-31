@@ -3,7 +3,7 @@ A confirmed 🔴 is 🔴 in every mode, and quiet never drops a 🔴/🟠 from t
 import pytest
 
 from lenscheck.engine.analyzer import Edge, Endpoint
-from lenscheck.review.diff import CRIT, HIGH, MED, LOW, MODES, diff, endpoint_risk, resolve_mode
+from lenscheck.review.diff import CRIT, HIGH, MED, MODES, diff, endpoint_risk, resolve_mode
 from lenscheck.review.report import render_comment
 from lenscheck.rules import policy
 

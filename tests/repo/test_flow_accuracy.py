@@ -4,7 +4,7 @@ positives (non-ORM `.save()`, `@mock.patch` taken as a route)."""
 from lenscheck.repo import provenance
 from lenscheck.repo import flow
 from lenscheck.engine import trace as tr
-from lenscheck.engine.analyzer import analyze_repo, RepoIndex
+from lenscheck.engine.analyzer import analyze_repo
 
 APPS = "from django.apps import AppConfig\nclass AppCfg(AppConfig):\n    name = 'app'\n"
 

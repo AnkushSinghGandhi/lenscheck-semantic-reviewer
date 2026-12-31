@@ -89,11 +89,11 @@ def _invariants(path, eps, accepted=None):
         "path": ".lenscheck/invariants.json",
         "rules": len(corpus),
         "confirmed": sum(1 for r in corpus if r.get("confirmed")),
-        # shortcut: the first 200 routes per finding; page through them if a repo ever has more
+        # Keep every route in the snapshot. The dashboard API pages them after applying viewer permissions.
         "findings": [{"id": f.get("id"), "stmt": f["stmt"], "kind": f["kind"], "detail": f["detail"],
                       "count": len(f.get("rows") or f.get("locs") or []),
                       "routes": [{"route": route, "why": why, "loc": loc}
-                                 for route, why, loc in (f.get("rows") or [])][:200]}
+                                 for route, why, loc in (f.get("rows") or [])]}
                      for f in findings],
     }
 

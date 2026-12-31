@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import ast
 import builtins
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -30,7 +32,7 @@ HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 # outbound-call roots we recognise; value = how to label the destination
 EXTERNAL_ROOTS = {"requests", "httpx", "urllib", "urllib2", "aiohttp",
-                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib"}
+                  "stripe", "razorpay", "boto3", "sendgrid", "smtplib", "twilio", "slack_sdk"}
 EXTERNAL_VERBS = {"get", "post", "put", "patch", "delete", "request", "send", "post_async"}
 # urllib's string helpers build or parse a URL locally; only urlopen/Request/… go over the network
 _URL_STRING_HELPERS = {"urlencode", "parse_qs", "parse_qsl", "quote", "quote_plus", "unquote", "unquote_plus",
@@ -133,29 +135,45 @@ class Endpoint:
     task_writes: list = field(default_factory=list)
     money_word: str = ""      # the repo config's money word in its route (a job's: route + handler), severity only
 
+    @classmethod
+    def from_dict(cls, d):
+        d = dict(d)
+        for k in ("e1_route_handler", "e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
+            if isinstance(d.get(k), dict):
+                d[k] = Edge(**d[k])
+        return cls(**d)
+
 
 # ---- repo config -----------------------------------------------------------------------
 
 CONFIG_PATH = os.path.join(".lenscheck", "config.json")
 AUTH_KINDS = ("login", "app-key")
 CONFIG_LOGIN = "login per your config"       # the note on an endpoint whose login only the config vouches for
+CONFIG_SKIPPED = "its code is in a file your config skips: "   # + the file (ignore_paths)
 CONFIG_LISTS = ("pii_fields", "money_words")  # names that only add: more personal data, more money paths
+CONFIG_KEYS = ("auth", *CONFIG_LISTS, "ignore_paths")
 
 
 def load_config(root):
     """The repo's `.lenscheck/config.json`: what the engine cannot always tell from the code. `auth` says what its own
     auth classes and decorators are (`{"ApiKeyPermission": "app-key", "staff_only": "login"}`), `pii_fields` names
-    its personal-data fields (`["roll_number"]`), `money_words` the route words of its money paths (`["wallet"]`).
+    its personal-data fields (`["roll_number"]`), `money_words` the route words of its money paths (`["wallet"]`),
+    `ignore_paths` the files it must not read (globs from the repo root, `["legacy/*", "* copy.py"]`): they are listed
+    as skipped wherever a result is shown, never dropped silently.
     A missing file is {}; an unreadable or invalid one is {} with a warning, so a broken config never lowers a finding.
     `auth` is read here for Django/DRF and in frameworks.py for Flask/FastAPI decorators and dependencies."""
-    path = os.path.join(root, CONFIG_PATH)
+    root = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(root, CONFIG_PATH))
+    if not path.startswith(root + os.sep):         # symlinked out of the repo: not the repo's own config
+        print(f"warning: {CONFIG_PATH} ignored: it points outside the repository", file=sys.stderr)
+        return {}
     if not os.path.isfile(path):
         return {}
     try:
         with open(path, encoding="utf-8") as f:
             cfg = json.load(f)
         out = check_config(cfg)
-        unknown = sorted(set(cfg) - {"auth", *CONFIG_LISTS})
+        unknown = sorted(set(cfg) - set(CONFIG_KEYS))
         if unknown:
             print(f"warning: {CONFIG_PATH}: ignoring unknown keys {unknown}", file=sys.stderr)
     except (OSError, ValueError) as e:
@@ -176,8 +194,12 @@ def check_config(cfg):
         names = cfg.get(key, [])
         if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
             raise ValueError(f'"{key}" must be a list of names')
+    ignore = cfg.get("ignore_paths", [])
+    if not isinstance(ignore, list) or not all(isinstance(n, str) and n.strip().strip("/") for n in ignore):
+        raise ValueError('"ignore_paths" must be a list of file or folder paths')
     return {"auth": dict(auth), "pii_fields": [n.strip() for n in cfg.get("pii_fields", [])],
-            "money_words": [n.strip().lower() for n in cfg.get("money_words", [])]}
+            "money_words": [n.strip().lower() for n in cfg.get("money_words", [])],
+            "ignore_paths": [n.strip().replace("\\", "/").removeprefix("./").strip("/") for n in ignore]}
 
 
 def _config_auth(index, name):
@@ -187,10 +209,75 @@ def _config_auth(index, name):
 
 # ---- repo index ----------------------------------------------------------------------
 
+class _ByName(dict):
+    """name -> [(node, file, ...)]: while an endpoint is recorded, reading an entry records the files it came from."""
+    __slots__ = ("index",)
+
+    def __getitem__(self, key):
+        value = dict.__getitem__(self, key)
+        self.index._touch_entries(value)
+        return value
+
+    def get(self, key, default=None):
+        value = dict.get(self, key, default)
+        if value is not default:
+            self.index._touch_entries(value)
+        return value
+
+    def items(self):
+        for v in dict.values(self):
+            self.index._touch_entries(v)
+        return dict.items(self)
+
+    def values(self):
+        for v in dict.values(self):
+            self.index._touch_entries(v)
+        return dict.values(self)
+
+
+class _ByFile(dict):
+    """file -> {...}: reading a file's entry records that file."""
+    __slots__ = ("index",)
+
+    def __getitem__(self, key):
+        self.index._touch(key)
+        return dict.__getitem__(self, key)
+
+    def get(self, key, default=None):
+        self.index._touch(key)
+        return dict.get(self, key, default)
+
+
+_ENDPOINT_MEMOS = ("_prop_defs", "_attr_models", "_rel_fields", "_col_maps", "_repo_mod_memo",
+                   "_tops", "_imported_memo", "_instance_const_memo", "_model_map_memo", "_is_model_memo",
+                   "_class_bindings_memo", "_ret_cls_memo", "_ret_memo", "_ret_tuple_memo", "_known_models",
+                   "_http_lib_memo", "_key_check_memo", "_self_attr_memo", "_impl_memo")
+
+_ENGINE_SHA1 = None
+
+
+def _engine_sha1():
+    global _ENGINE_SHA1
+    if _ENGINE_SHA1 is None:
+        h = hashlib.sha1()
+        here = os.path.dirname(__file__)
+        for fn in ("analyzer.py", "frameworks.py"):
+            with open(os.path.join(here, fn), "rb") as f:
+                h.update(f.read())
+        _ENGINE_SHA1 = h.hexdigest()
+    return _ENGINE_SHA1
+
+
 class RepoIndex:
     """Parse every .py once; index class + function defs by name, and url path() calls."""
 
-    def __init__(self, root: str, config=None):
+    def __init__(self, root: str, config=None, record=False):
+        self.record = record
+        self._frame = None
+        self.cache_id = None                       # the checkout a reuse snapshot belongs to (else the root)
+        self.reuse = None
+        self.reuse_out = {}
+        self.reused = 0
         self.root = root
         # a PR review passes the base's config, so a PR cannot change the rules it is checked by
         self.config = load_config(root) if config is None else config
@@ -204,6 +291,7 @@ class RepoIndex:
         self.funcs: dict[str, list] = {}       # name -> [(node, file, toplevel)]
         self.url_files: list[str] = []
         self.skipped: list[str] = []          # files this Python could not parse (relative): never read, so said
+        self.ignored: set = set()             # files the config's `ignore_paths` keeps out (relative): also said
         self.recovered: set = set()           # files read only once their `type X = ...` aliases were blanked
         self.overloaded = False                # some `typing.overload` stub was indexed (see _visible)
         self.drf_present = False               # REST_FRAMEWORK settings seen
@@ -228,7 +316,129 @@ class RepoIndex:
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
+        if record:
+            for name in ("classes", "funcs", "instance_consts", "model_maps"):
+                m = _ByName()
+                m.index = self
+                setattr(self, name, m)
+            for name in ("module_consts", "module_imports", "import_aliases", "from_imports"):
+                m = _ByFile()
+                m.index = self
+                setattr(self, name, m)
+        self._sources: dict[str, str] = {}          # path -> text, and path -> module tree: every pass reads and
+        self._trees: dict[str, ast.Module] = {}     # parses a file once per run
         self._build()
+
+    def _touch(self, file):
+        if self._frame is not None and file:
+            self._frame.add(file)
+
+    def _touch_entries(self, entries):
+        if self._frame is not None:
+            for e in entries or ():
+                if isinstance(e, tuple) and len(e) > 1 and isinstance(e[1], str):
+                    self._frame.add(e[1])
+
+    def begin(self, *files):
+        """Start recording one endpoint: the memos of other endpoints are dropped so every lookup is redone, and seen."""
+        if not self.record or self._frame is not None:
+            return False
+        for k in _ENDPOINT_MEMOS:
+            self.__dict__.pop(k, None)
+        self._frame = set()
+        for f in files:
+            self._touch(f)
+        return True
+
+    def end(self, ep):
+        if not self.record or self._frame is None:
+            return
+        files = self._frame | ({ep.file} if ep.file else set())
+        self._frame = None
+        ep.lc_deps = sorted({_rel(self, f) if os.path.isabs(f) else f for f in files})
+
+    def _fingerprint_facts(self):
+        if "_fp_facts" in self.__dict__:
+            return self._fp_facts
+        self._fp_facts = self._fingerprint_facts_now()
+        return self._fp_facts
+
+    def _fingerprint_facts_now(self):
+        def rel(p):
+            return _rel(self, p) if isinstance(p, str) and os.path.isabs(p) else p
+
+        def entries(m):
+            return {n: sorted({rel(e[1]) for e in v}) for n, v in dict.items(m)}
+
+        def scan(k):
+            v = self.__dict__.get(k)
+            if v is None:
+                return None
+            if k == "_router_auth_map":
+                return {f"{rel(f)}|{recv}": val for (f, recv), val in v.items()}
+            return {str(a): str(b) for a, b in v.items()}
+
+        # build the repo-wide lazy tables now so the fingerprint is the same before and after analysis
+        old, self._frame = self._frame, None
+        try:
+            _annotated_aliases(self)
+            from lenscheck.engine import frameworks as F
+            F._router_auth(self)
+            F._dep_aliases(self)
+        finally:
+            self._frame = old
+
+        facts = {
+            "py": sys.version_info[:2],
+            "engine": _engine_sha1(),
+            "config": self.config,
+            "classes": entries(self.classes),
+            "funcs": entries(self.funcs),
+            "instance_consts": entries(self.instance_consts),
+            "model_maps": entries(self.model_maps),
+            "global_consts": self.global_consts,
+            "perm_consts": self.perm_consts,       # in order: the auth note lists the classes as written
+            "default_permissions": self.default_permissions,
+            "drf_present": self.drf_present,
+            "drf_unreadable": self.drf_unreadable,
+            "login_middleware": self.login_middleware,
+            "uses_es": self.uses_es,
+            "recovered": sorted(rel(p) for p in self.recovered),
+            "overloaded": self.overloaded,
+            "far_imports": {rel(f): {a: rel(p) for a, p in sorted(d.items())}
+                            for f, d in sorted(self.far_imports.items())},
+            "mod_parts": {k: [list(t) for t in v] for k, v in self._mod_parts.items()},
+            "pkg_dirs": sorted([list(t) for t in self._pkg_dirs]),
+            "py_names": sorted(self.py_names),
+            "signal_connects": [list(x) for x in self.signal_connects],
+            "url_files": [rel(p) for p in self.url_files],
+            "class_models": self.class_models,
+            "model_tables": self.model_tables,
+            "model_managers": self.model_managers,
+            "named_managers": {k: sorted(v) for k, v in self.named_managers.items()},
+            "scans": {k: scan(k) for k in ("_router_auth_map", "_dep_alias_map", "_annotated_alias_map")},
+            "reverse_rels": (self.reverse_relation("", ""),
+                             sorted(f"{t}|{n}|{s}|{k}" for (t, n), (s, k) in self._reverse_rels.items()))[1],
+        }
+        return facts
+
+    def fingerprint(self) -> str:
+        if "_fp" not in self.__dict__:      # once per run: the lazy repo-wide maps are built on the first call
+            self._fp = hashlib.sha256(json.dumps(self._fingerprint_facts(), sort_keys=True, default=str)
+                                      .encode("utf-8")).hexdigest()
+        return self._fp
+
+    def source(self, path):
+        if path not in self._sources:
+            with open(path, encoding="utf-8") as f:
+                self._sources[path] = f.read()
+        return self._sources[path]
+
+    def tree(self, path):
+        """The file's module tree, shared by every pass of this run: read it, never change it."""
+        if path not in self._trees:
+            self._trees[path] = parse_source(self.source(path))
+        return self._trees[path]
 
     def _iter_py(self):
         # sorted traversal (dirs + files) so the index is filesystem-order-independent: on a same-name
@@ -238,7 +448,21 @@ class RepoIndex:
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
             for fn in sorted(filenames):
                 if fn.endswith(".py"):
-                    yield os.path.join(dirpath, fn)
+                    path = os.path.join(dirpath, fn)
+                    if self._ignore(path):
+                        continue
+                    yield path
+
+    def _ignore(self, path):
+        """True when the config's `ignore_paths` names this file, itself or a folder above it."""
+        pats = self.config.get("ignore_paths")
+        if not pats:
+            return False
+        rel = _rel(self, path).replace(os.sep, "/")
+        if any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel, p + "/*") for p in pats):
+            self.ignored.add(rel)
+            return True
+        return False
 
     def _build(self):
         seen, ambiguous = {}, set()        # for the repo-wide string-constant table
@@ -254,12 +478,13 @@ class RepoIndex:
                 self._mod_parts.setdefault(mod[-1], []).append(mod)
             by_stem.setdefault(parts[-1], []).append((parts, path))
             try:
-                src = open(path, encoding="utf-8").read()
+                src = self.source(path)
                 try:
                     tree = ast.parse(src)
                 except SyntaxError:
                     tree = parse_source(src)
                     self.recovered.add(path)
+                self._trees[path] = tree
             except (SyntaxError, UnicodeDecodeError, ValueError):
                 self.skipped.append(_rel(self, path))
                 continue
@@ -379,6 +604,7 @@ class RepoIndex:
 
     def consts_for(self, file: str) -> dict:
         """String constants visible in `file`: the repo-wide table, with this module's own on top."""
+        self._touch(file)
         return {**self.global_consts, **self.module_consts.get(file, {})}
 
     def table_for(self, model: str):
@@ -403,7 +629,8 @@ class RepoIndex:
         if rev is None:
             rev = self.__dict__["_reverse_rels"] = {}
             kinds = {"ForeignKey": "fk", "OneToOneField": "o2o", "ManyToManyField": "m2m"}
-            for src, defs in self.classes.items():
+            # a repo-wide table (in the fingerprint), so building it records no files for the endpoint asking
+            for src, defs in dict.items(self.classes):
                 for node, _path in defs[:1]:
                     for st in getattr(node, "body", []):
                         if not (isinstance(st, ast.Assign) and isinstance(st.value, ast.Call) and st.value.args):
@@ -568,7 +795,9 @@ class RepoIndex:
         return self._tops
 
     def find_class(self, name: str, near: str = ""):
-        return _pick(self._visible(self.classes.get(name)), near)
+        node, file = _pick(self._visible(self.classes.get(name)), near)
+        self._touch(file)
+        return node, file
 
     def is_manager(self, model: str, attr: str, _seen=()) -> bool:
         """Is `Model.<attr>` a manager: `objects`, or a name the model or a repo base class assigns one to
@@ -586,7 +815,9 @@ class RepoIndex:
         cands = self.funcs.get(name)
         if cands:
             cands = [(n, p) for (n, p, tl) in cands if tl or not toplevel_only]
-        return _pick(self._visible(cands), near)
+        node, path = _pick(self._visible(cands), near)
+        self._touch(path)
+        return node, path
 
     def find_func_imported(self, name: str, file: str):
         """The module-level `name` that `file` explicitly imports (`from pkg.mod import name [as x]`), when
@@ -595,11 +826,15 @@ class RepoIndex:
         shortcut: module match is by dotted-path suffix (no sys.path / src-layout resolution), so an
         ambiguous match returns nothing and the caller keeps the nearest-directory pick."""
         if not _EXT and (self.recovered or self.overloaded):   # the older walk sees other defs: never memoized
-            return self._find_func_imported(name, file)
+            res = self._find_func_imported(name, file)
+            self._touch(res[1])
+            return res
         memo = self.__dict__.setdefault("_imported_memo", {})
         if (name, file) not in memo:
             memo[(name, file)] = self._find_func_imported(name, file)
-        return memo[(name, file)]
+        res = memo[(name, file)]
+        self._touch(res[1])
+        return res
 
     def _find_func_imported(self, name: str, file: str):
         found = []
@@ -621,11 +856,13 @@ class RepoIndex:
     def imports_for(self, path: str) -> dict:
         """Return {alias: module_file} for relative module imports in `path` (e.g. `from . import rows`).
         Used to resolve `module.fn()` typed calls where the callee is a sibling module, not a class."""
+        self._touch(path)
         return self.module_imports.get(path, {})
 
     def instance_const(self, name: str, near: str = ""):
         """(Cls, {field: model}) of a module-level `NAME = Cls(...)` config object, else None."""
-        call, _ = _pick(self.instance_consts.get(name), near)
+        call, cfile = _pick(self.instance_consts.get(name), near)
+        self._touch(cfile)
         if call is None:
             return None
         memo = self.__dict__.setdefault("_instance_const_memo", {})
@@ -635,10 +872,12 @@ class RepoIndex:
 
     def model_map(self, name: str, near: str = ""):
         """The repo models a module-level `NAME = {…}` config maps to, sorted; () when none."""
+        entries = self.model_maps.get(name)
+        names, mfile = _pick(entries, near)
+        self._touch(mfile)
         memo = self.__dict__.setdefault("_model_map_memo", {})
         key = (name, near)
         if key not in memo:
-            names, _ = _pick(self.model_maps.get(name), near)
             memo[key] = tuple(sorted({n for n in names if _is_model(self, n)})) if names else ()
         return memo[key]
 
@@ -828,7 +1067,7 @@ def parse_endpoints(index: RepoIndex) -> list:
     trees = {}
     for path in index.url_files:
         try:
-            trees[path] = parse_source(open(path, encoding="utf-8").read())
+            trees[path] = index.tree(path)
         except Exception:
             continue
     url_wraps = _url_level_wrappers(index, trees)
@@ -907,7 +1146,7 @@ def full_routes(index: RepoIndex) -> dict:
     leaves, parents = {}, {}
     for path in index.url_files:
         try:
-            tree = parse_source(open(path, encoding="utf-8").read())
+            tree = index.tree(path)
         except Exception:
             continue
         str_consts = {}                                                 # mirrors parse_endpoints → keys match
@@ -1039,7 +1278,7 @@ class FactCollector(ast.NodeVisitor):
         self.sa_stmts = {}     # local var name -> (Model, read|write): `q = sa.select(Post).where(...)`
         self.instance_vars = set()  # vars holding ONE object (a loop row, `M()`, `.first()`), not a queryset
         self.func_aliases = {}    # local var -> the functions it may hold (`handler = a if c else b` → [a, b])
-        self.call_kw_unknown = {}  # call-key -> keyword args passed whose type is unknown (`sink=sink`)
+        self.call_unknown_args = {}  # call-key -> positions / keywords passed with an unknown type (`sink=sink`)
         self.ext_clients = {}      # var key -> (root, methods): `s = requests.Session()`, `m = EmailMessage(..)`
         self.assumed_defaults = []  # "param=DEFAULT @ file:line" taken although the caller passed its own object
         self.unfollowed_params = []  # params the caller fills with an unknown object that other classes also fit
@@ -1058,6 +1297,7 @@ class FactCollector(ast.NodeVisitor):
                                      # `Alias = RealModel`), NOT an imported model class — so a
                                      # get_object_or_404(<that name>, …) must not be credited as a
                                      # read of a table literally called `Alias`.
+        self.model_aliases = {}   # local var -> Model it was loaded as: `M = apps.get_model("shop", "Order")`
         self._fn_depth = 0        # nesting level while walking, so we don't treat the root fn's own
                                   # name as "local" (a facade `X()` that delegates to a module `X` must
                                   # still be followed — only genuinely nested defs are closures)
@@ -1277,6 +1517,8 @@ class FactCollector(ast.NodeVisitor):
                 model = self.self_type or "<instance>"   # the enclosing class, not a table named "self"
             elif "." in model:                           # `self.model.objects` / `spec.model.objects` /
                 model = self._attr_model(model) or "<instance>"   # `models.Job.objects` (see _attr_model)
+            elif model in self.model_aliases:            # `M = apps.get_model("shop", "Order")`
+                model = self.model_aliases[model]
             elif model[:1].islower():
                 # a lowercase receiver before `.objects` is a *variable* (a param, a local, a runtime
                 # `apps.get_model(...)` result), never a model class — Django/SQLAlchemy models are
@@ -1356,6 +1598,9 @@ class FactCollector(ast.NodeVisitor):
                 and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id[:1].isupper() \
                 and node.args[0].id not in self.assigned_names:      # skip a local model *alias* (see __init__)
             self.db.append((node.args[0].id, "read", fl, ln))
+        elif isinstance(f, ast.Name) and f.id in {"get_object_or_404", "get_list_or_404"} and node.args \
+                and isinstance(node.args[0], ast.Name) and node.args[0].id in self.model_aliases:
+            self.db.append((self.model_aliases[node.args[0].id], "read", fl, ln))
         # get_object_or_404(File.objects, pk=…) / (Addon.unfiltered, …): a bare manager, no method call to match
         elif isinstance(f, ast.Name) and f.id in {"get_object_or_404", "get_list_or_404"} and node.args \
                 and isinstance(node.args[0], ast.Attribute) and isinstance(node.args[0].value, ast.Name) \
@@ -1377,7 +1622,7 @@ class FactCollector(ast.NodeVisitor):
         # queryset write via a typed var: `qs = Model.objects.filter(...); qs.update(...)` — the `.objects`
         # chain is gone by the time we reach `qs.update`, so only the var's resolved type names the table.
         # Unlike save/delete, require a KNOWN model: a bare `x.update(...)` is almost always a dict/context.
-        # shortcut: `.extra(tables=,where=)` and dynamic `apps.get_model(...)` writes still miss — rare/deprecated.
+        # shortcut: `.extra(tables=,where=)` writes still miss — rare/deprecated.
         if isinstance(f, ast.Attribute) and f.attr == "update" and not model \
                 and not _is_non_orm_receiver(f.value):
             who = self._value_model(f.value)                 # a typed var, or `self.get_object(pk).save()`
@@ -1444,14 +1689,26 @@ class FactCollector(ast.NodeVisitor):
         # (so `Order.objects.create` — root `Order`, not a lib — never matches). `request`-family verbs
         # still lead the label when present, for readability.
         n_ext = len(self.external)
+        kafka_sink = None
         if isinstance(f, ast.Attribute):
             root = _root_name(f.value)
             if _is_egress_root(root, f.attr):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
+                # Twilio exposes operations through a resource, e.g. client.messages.create().
+                if not c and isinstance(f.value, ast.Attribute):
+                    receiver = f.value.value
+                    owner = self.ext_clients.get(_receiver_key(receiver) or "")
+                    if not owner and isinstance(receiver, ast.Call):
+                        owner = _client_of(receiver, self.index,
+                                           os.path.join(self.index.root, self.file) if self.index else None)
+                    if owner and owner[0] == "twilio":
+                        c = owner
                 if not c and isinstance(f.value, ast.Call):
-                    c = self._repo_client(f.value)
+                    c = _client_of(f.value, self.index,
+                                   os.path.join(self.index.root, self.file) if self.index else None)
+                    c = c or self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
                     sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
@@ -1459,6 +1716,8 @@ class FactCollector(ast.NodeVisitor):
                     c = (lib, _HTTP_VERBS) if lib else None
                 if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
                     self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+                    if c[0] in _KAFKA_PRODUCERS:
+                        kafka_sink = f"{c[0]}.{f.attr}"
             es = self._es_call(node, f) if len(self.external) == n_ext else None
             if es is not None:
                 self.external.append((f"elasticsearch.{f.attr}", es, fl, ln))
@@ -1545,7 +1804,7 @@ class FactCollector(ast.NodeVisitor):
             self.func_calls.append(f.id)
             self._note_args(f.id, node)
         # taint sink: a tainted (sensitive) value passed into an egress call → a traced leak
-        sink = _sink_label(f)
+        sink = _sink_label(f) or kafka_sink
         if sink:
             for arg in list(node.args) + [kw.value for kw in node.keywords]:
                 for label in self._taint_labels(arg) | (self._secret_labels(arg) if sink == "response" else set()):
@@ -1566,6 +1825,26 @@ class FactCollector(ast.NodeVisitor):
         if node.attr == "query" and isinstance(node.value, ast.Name) and node.value.id[:1].isupper():
             self.db.append((node.value.id, "read", self.file, getattr(node, "lineno", 0)))
         self.generic_visit(node)
+
+    def _kafka_client(self, call):
+        """(library, sending methods) when `call` builds a Kafka producer: `KafkaProducer(..)`, `Producer(..)` or
+        `confluent_kafka.Producer(..)`. The import decides: kombu and repo code have a `Producer` too.
+        shortcut: a producer built at module level or in another method is not tracked, like the other clients."""
+        if not isinstance(call, ast.Call) or self.index is None:
+            return None
+        f = call.func
+        imps = self.index.from_imports.get(os.path.join(self.index.root, self.file), {})
+        if isinstance(f, ast.Name):
+            refs = [(m.split(".")[0], orig) for (m, orig, level) in imps.get(f.id, ()) if not level]
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in imps:
+            refs = [(f.value.id, f.attr)]
+        else:
+            return None
+        for lib, name in refs:
+            ctor, sends = _KAFKA_PRODUCERS.get(lib, (None, None))
+            if name == ctor:
+                return lib, sends
+        return None
 
     def _repo_client(self, call):
         """(library, verbs) when `call` builds an HTTP client through repo code: a repo subclass of one
@@ -1599,7 +1878,7 @@ class FactCollector(ast.NodeVisitor):
         v = value.value if isinstance(value, ast.Await) else value
         c = _client_of(v, self.index,
                        os.path.join(self.index.root, self.file) if self.index is not None else None) \
-            or self._repo_client(v)
+            or self._kafka_client(v) or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
             self.ext_clients[key] = c
@@ -1619,6 +1898,13 @@ class FactCollector(ast.NodeVisitor):
         # remember `x = <something that reveals a Model>` so a later `x.save()` names the table — an ORM
         # chain, a typed var (`row = qs.first()`, `x = y`), or a repo helper's return type (`obj = self.get_object(pk)`)
         model = self._value_model(node.value)
+        loaded = _get_model_name(self.index, node.value)                # `M = apps.get_model("shop", "Order")`
+        for tgt in node.targets:
+            if isinstance(tgt, ast.Name):
+                if self.model_aliases.pop(tgt.id, None):                # rebound: it may hold another model now
+                    self.var_types.pop(tgt.id, None)
+                if loaded:
+                    self.model_aliases[tgt.id] = model = loaded
         if not model and isinstance(node.value, ast.Name) and node.value.id in self.known_models:
             model = node.value.id                                      # `link_model = SynonymLink`
             # a bare class alias: a later `link_model.objects.filter()` now resolves to the real model
@@ -1854,30 +2140,41 @@ class FactCollector(ast.NodeVisitor):
         """Record what a call passes: models (`fetch_all(Product)`) and config objects (`deliver(spec)`)."""
         self.call_arg_models[key] = self._arg_models(node)
         insts = [self._binding_of(a) if isinstance(a, (ast.Name, ast.Attribute)) else None for a in node.args]
-        # `run_delivery(lead, sink=NonUserSink())`: a keyword arg's object (or just its repo class) binds the
-        # callee's param, beating that param's default.
-        # shortcut: only keyword args carry a plain instance's class; extend to positional args if a real case needs it
+        # `run_delivery(lead, NonUserSink())` / `(lead, sink=NonUserSink())`: the passed object (or just its repo
+        # class) binds the callee's param, beating that param's default.
+        # shortcut: nothing after a `*args` is matched by position, and an unbound `Cls.method(obj, x)` call
+        # still counts from the param after `self`
+        for i, a in enumerate(node.args):
+            if isinstance(a, ast.Starred):
+                break
+            if not insts[i]:
+                insts[i] = self._passed_binding(key, i, a)
         kw = {}
         for k in node.keywords:
-            if not k.arg:
-                continue
-            b = self._binding_of(k.value) if isinstance(k.value, (ast.Name, ast.Attribute, ast.Call)) else None
-            if not b and isinstance(k.value, ast.Name) and k.value.id in self.instance_types:
-                b = (self.instance_types[k.value.id], {})
-            if not b and isinstance(k.value, ast.Call) and self.index is not None:
-                c = _ctor_name(k.value)
-                if c and self.index.find_class(c)[0] is not None:
-                    b = (c, {})
-            if not _EXT:
-                if b:
-                    _ext_would_fire()
-            elif b:
+            b = self._passed_binding(key, k.arg, k.value) if k.arg else None
+            if b:
                 kw[k.arg] = b
-            else:
-                self.call_kw_unknown.setdefault(key, set()).add(k.arg)
         entry = (insts, kw) if kw else insts
         if (any(insts) or kw) and entry not in self.call_arg_insts.setdefault(key, []):
             self.call_arg_insts[key].append(entry)
+
+    def _passed_binding(self, key, slot, expr):
+        """The object one call argument carries: a config object, or a plain instance's repo class as (Cls, {}).
+        `slot` (position or keyword) is recorded when the type is unknown. The extended walk's alone."""
+        b = self._binding_of(expr) if isinstance(expr, (ast.Name, ast.Attribute, ast.Call)) else None
+        if not b and isinstance(expr, ast.Name) and expr.id in self.instance_types:
+            b = (self.instance_types[expr.id], {})
+        if not b and isinstance(expr, ast.Call) and self.index is not None:
+            c = _ctor_name(expr)
+            if c and self.index.find_class(c)[0] is not None:
+                b = (c, {})
+        if not _EXT:
+            if b:
+                _ext_would_fire()
+            return None
+        if not b:
+            self.call_unknown_args.setdefault(key, set()).add(slot)
+        return b
 
     def _binding_of(self, expr):
         """The config object an expression holds: a bound var (`spec`, `self.spec`), a module const
@@ -1915,7 +2212,7 @@ class FactCollector(ast.NodeVisitor):
         inference on the repo call at the root of a same-model chain (`get_rows(...).first()`)."""
         m = _expr_model(expr, self.var_types)
         if m:
-            return m
+            return self.model_aliases.get(m, m)
         if isinstance(expr, ast.Attribute):                    # `user.profile` / `channel.project` / `self.owner_profile`
             m = self._receiver_model(expr)
             if m:
@@ -2087,7 +2384,7 @@ def _annotated_aliases(index):
         m = {}
         for path in index._iter_py():
             try:
-                src = open(path, encoding="utf-8").read()
+                src = index.source(path)
             except Exception:
                 continue
             if "Annotated" not in src:
@@ -2159,6 +2456,18 @@ def _is_model(index, name, _stack=()):
     return ok
 
 
+def _get_model_name(index, expr):
+    """The repo model `apps.get_model("<app_label>", "<ModelName>")` loads, else None.
+    shortcut: two string literals only (not `"shop.Order"`), and the app label is not read, so two models with one
+    name are not told apart."""
+    if index is None or not isinstance(expr, ast.Call) or len(expr.args) != 2 \
+            or not isinstance(expr.func, ast.Attribute) or expr.func.attr != "get_model" \
+            or _dotted(expr.func.value).split(".")[-1] != "apps" or _const_str(expr.args[0]) is None:
+        return None
+    name = _const_str(expr.args[1])
+    return name if name and _is_model(index, name) else None
+
+
 def _find_method(index, cls_name, meth, _stack=()):
     """(def, file) of `meth` on repo class `cls_name`, searching up its bases; else (None, None)."""
     cls, cfile = index.find_class(cls_name)
@@ -2190,12 +2499,58 @@ def _name_of(expr):
     return expr.attr if isinstance(expr, ast.Attribute) else None
 
 
+def _plain_dataclass_fields(index, cls, cfile):
+    """Positional fields of an ordinary dataclass, or none if its layout is not statically clear."""
+    # shortcut: inherited fields, special annotations, custom defaults/decorators and nonstandard
+    # init options need a fuller dataclass model; leave those positional bindings unresolved.
+    if cls.bases or len(cls.decorator_list) != 1:
+        return []
+    decorator = cls.decorator_list[0]
+    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+    aliases = index.import_aliases.get(cfile, {})
+    if isinstance(target, ast.Name):
+        imports = index.from_imports.get(cfile, {}).get(target.id, [])
+        if not imports or any(imp != ("dataclasses", "dataclass", 0) for imp in imports):
+            return []
+    elif not (isinstance(target, ast.Attribute) and target.attr == "dataclass"
+              and isinstance(target.value, ast.Name) and target.value.id == "dataclasses"):
+        return []
+    if isinstance(decorator, ast.Call) and (decorator.args or any(
+            kw.arg is None or
+            kw.arg == "init" and not (isinstance(kw.value, ast.Constant) and kw.value.value is True) or
+            kw.arg == "kw_only" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False)
+            for kw in decorator.keywords)):
+        return []
+    fields = []
+    for st in cls.body:
+        if not isinstance(st, ast.AnnAssign):
+            continue
+        if not isinstance(st.target, ast.Name) or not st.simple:
+            return []
+        annotation = st.annotation
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                annotation = ast.parse(annotation.value, mode="eval")
+            except SyntaxError:
+                return []
+        if any(aliases.get(_name_of(n), _name_of(n)) in {"ClassVar", "InitVar", "KW_ONLY"}
+               for n in ast.walk(annotation)):
+            return []
+        if st.value is not None and not isinstance(st.value, ast.Constant):
+            return []
+        fields.append(st.target.id)
+    return fields
+
+
 def _ctor_binding(index, call, arg_model=None):
     """`Cls(...)` on a repo class → (Cls, {field: model}) for the args that are repo models: by kwarg name
-    when the class has no `__init__` (a dataclass), else through `__init__`'s `self.<field> = <param>`.
+    or positional field order for a plain dataclass without `__init__`, else through `__init__`'s `self.<field> = <param>`.
     `arg_model(expr)` resolves a caller-local variable to a model. None when Cls isn't a repo class."""
     cls = _ctor_name(call)
-    if not cls or index.find_class(cls)[0] is None:
+    if not cls:
+        return None
+    cls_node, cfile = index.find_class(cls)
+    if cls_node is None:
         return None
 
     def model_of(e):
@@ -2206,7 +2561,12 @@ def _ctor_binding(index, call, arg_model=None):
     init, _ = _find_method(index, cls, "__init__")
     fields = {}
     if init is None:
-        # shortcut: positional args to a dataclass need its field order — only kwargs bind
+        for name, arg in zip(_plain_dataclass_fields(index, cls_node, cfile), call.args):
+            if isinstance(arg, ast.Starred):
+                break
+            m = model_of(arg)
+            if m:
+                fields[name] = m
         for kw in call.keywords:
             m = model_of(kw.value) if kw.arg else None
             if m:
@@ -2506,11 +2866,15 @@ _MAIL_CTORS = {"EmailMessage": {"send"}, "EmailMultiAlternatives": {"send"}, "Ma
 
 # what builds an outside client (not what a call returns: `r = requests.post(..)` is a RESPONSE, `r.json()` no egress)
 _CLIENT_FACTORIES = {"client", "resource", "Session", "Client", "AsyncClient", "ClientSession", "SMTP", "SMTP_SSL",
-                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient"}
+                     "LMTP", "StripeClient", "SendGridAPIClient", "SendGridClient", "WebClient", "AsyncWebClient"}
+
+
+# Kafka producers: library -> (class, the methods that publish; the topic is their first argument)
+_KAFKA_PRODUCERS = {"kafka": ("KafkaProducer", {"send"}), "confluent_kafka": ("Producer", {"produce"})}
 
 
 _CLIENT_SETUP = {"close", "aclose", "mount", "quit", "set_debuglevel", "attach", "attach_alternative", "headers",
-                 "cookies", "auth", "verify", "set_cookie"}      # configuring or closing a client sends nothing
+                 "cookies", "auth", "verify", "set_cookie", "get_credentials"}      # configuring or closing a client sends nothing
 
 
 _HTTP_CLIENT_BASES = {"requests": {"Session"}, "requests.sessions": {"Session"}, "httpx": {"Client", "AsyncClient"},
@@ -2561,7 +2925,18 @@ def _http_lib(index, name, file, _stack=()):
 
 def _anno_http(index, ann, file):
     """The HTTP library behind a type annotation: `session: SafeSession`, `s: requests.Session`, `-> "SafeSession"`.
-    shortcut: a wrapped annotation (`Optional[...]`, `X | None`) is not read."""
+    Optional and union members may carry the same client type."""
+    if isinstance(ann, ast.Subscript):
+        wrapper = _dotted(ann.value)
+        if wrapper in ("Optional", "typing.Optional"):
+            return _anno_http(index, ann.slice, file)
+        if wrapper in ("Union", "typing.Union") and isinstance(ann.slice, ast.Tuple):
+            for member in ann.slice.elts:
+                lib = _anno_http(index, member, file)
+                if lib:
+                    return lib
+    if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+        return _anno_http(index, ann.left, file) or _anno_http(index, ann.right, file)
     if isinstance(ann, ast.Constant) and isinstance(ann.value, str) and ann.value.isidentifier():
         return _http_lib(index, ann.value, file)
     if isinstance(ann, ast.Attribute) and isinstance(ann.value, ast.Name):
@@ -2580,6 +2955,12 @@ def _client_of(call, index=None, file=None):
         if root in EXTERNAL_ROOTS and f.attr in _CLIENT_FACTORIES:
             return root, None
     name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")
+    if isinstance(f, ast.Name) and index is not None:
+        for module, original, level in index.from_imports.get(file, {}).get(name, ()):
+            if not level and module in ('twilio.rest',) and original in ('Client',):
+                return "twilio", None
+            if not level and module in ('slack_sdk', 'slack_sdk.web', 'slack_sdk.web.client', 'slack_sdk.web.async_client') and original in ('WebClient', 'AsyncWebClient'):
+                return "slack_sdk", None
     if name in _MAIL_CTORS and (index is None or index.find_class(name)[0] is None):
         return "mail", _MAIL_CTORS[name]
     return None
@@ -2907,8 +3288,7 @@ def _raw_dest(node: ast.Call, str_vars: dict = None) -> str:
         folded = _fold_str(a, str_vars or {})     # variable / 'x'+settings.Y / f-string
         if folded:
             return folded
-    url_kw = _kw(node, "url")
-    return url_kw or "?"
+    return _kw(node, "url") or _kw(node, "topic") or "?"
 
 
 def _dotted(node) -> str:
@@ -3282,10 +3662,10 @@ def router_registrations(index):
     out = []
     for path in index._iter_py():
         try:
-            src = open(path, encoding="utf-8").read()
+            src = index.source(path)
             if ".register(" not in src:
                 continue
-            tree = parse_source(src)
+            tree = index.tree(path)
         except Exception:
             continue
         routers = set()
@@ -3497,7 +3877,56 @@ def viewset_endpoints(index, prefix, name, near):
     return eps
 
 
+def _reuse_or(index, key, compute):
+    """In record mode with a loaded snapshot, a still-valid endpoint is rebuilt from it; else it is analyzed.
+    Either way the result is kept for the next snapshot."""
+    if not index.record:
+        return compute()
+    from lenscheck.engine import incremental
+    k = json.dumps(key, sort_keys=True, default=str)
+    entry = (index.reuse or {}).get(k)
+    ep = None
+    if entry is not None and incremental.valid(index, entry):
+        try:
+            ep = Endpoint.from_dict(entry["ep"])
+        except (TypeError, ValueError, KeyError, AttributeError):
+            ep = None                       # a record that does not rebuild is analyzed again, never dropped
+    if ep is not None:
+        ep.lc_deps = sorted(entry["deps"])
+        ep.lc_reused = True
+        index.reused += 1
+        index.reuse_out[k] = entry
+    else:
+        ep = compute()
+        deps = incremental.hashes(index, ep.lc_deps)
+        # External views and unavailable files cannot be validated. Rebuild just those
+        # entries on the next scan instead of writing an unusable snapshot for the repo.
+        if deps and all(deps.values()):
+            index.reuse_out[k] = {"ep": to_dict(ep), "deps": deps}
+    return ep
+
+
 def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
+    key = ["h", name, _rel(index, near) if near and os.path.isabs(near) else near,
+           sorted(viewset_actions) if viewset_actions is not None else None,
+           [ast.dump(d) for d in url_decos]]
+
+    def compute():
+        outer = index.begin(near, *index.url_files)
+        ep = None
+        try:
+            ep = _analyze_handler(name, index, near=near, viewset_actions=viewset_actions, url_decos=url_decos)
+            return ep
+        finally:
+            if outer:
+                if ep is not None:
+                    index.end(ep)
+                else:
+                    index._frame = None
+    return _reuse_or(index, key, compute)
+
+
+def _analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
     """`viewset_actions`: a router-registered viewset serves these action methods (list, create, …) instead
     of get()/post(). It is a new kind of endpoint, so it has no older output to stay compatible with.
     `url_decos`: wrappers the URLconf puts around the view (`login_required(view)`), read like its decorators."""
@@ -3513,7 +3942,9 @@ def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions
         if fn is None and not library:
             fn, ffile = index.find_func(name, near=near)
         if fn is None:
+            skipped = (_rel(index, near) if os.path.isabs(near) else near).replace(os.sep, "/") if near else ""
             ep.e1_route_handler = Edge(UNKNOWN, note="a library's view, not in the repo" if library
+                                       else CONFIG_SKIPPED + skipped if skipped in index.ignored
                                        else "handler not found in repo")
             for a in ("e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
                 setattr(ep, a, Edge(UNKNOWN))
@@ -3678,7 +4109,7 @@ def build_edges(ep, method_nodes, index, owner_file, self_type=None, class_metho
     ep.writes_cols = [{"model": m, "cols": (sorted(c) if c is not None else None), "loc": f"{f}:{ln}"}
                       for (m, f, ln), c in sorted(agg.write_cols.items())]
     # resolve each touched model to its real SQL table (declared db_table/__tablename__, else convention)
-    for model in {m for m, _k, _f, _l in agg.db if m and m != "<instance>"}:
+    for model in sorted({m for m, _k, _f, _l in agg.db if m and m != "<instance>"}):   # a set's order varies per process
         tbl, explicit = index.table_for(model)
         if not tbl and _is_external_model(index, model):
             tbl, explicit = EXTERNAL_MODELS[model], True
@@ -3738,14 +4169,18 @@ def _manager_followable(index, model, method):
         isinstance(m, ast.FunctionDef) and m.name == method for m in cls.body)
 
 
+def _positional_params(fn):
+    """The params a call's positional args land in: a leading self/cls is skipped so methods align too."""
+    params = [a.arg for a in (fn.args.posonlyargs + fn.args.args)]
+    return params[1:] if params and params[0] in ("self", "cls") else params
+
+
 def _seed_from_args(callee, arg_models):
     """Map a callee's params to the concrete models passed at the call site: `fetch_all(Product)` +
-    `def fetch_all(model)` → {model: Product}. Skips a leading self/cls so methods align too."""
+    `def fetch_all(model)` → {model: Product}."""
     if not arg_models or not isinstance(callee, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return {}
-    params = [a.arg for a in (callee.args.posonlyargs + callee.args.args)]
-    if params and params[0] in ("self", "cls"):
-        params = params[1:]
+    params = _positional_params(callee)
     return {params[i]: arg_models[i]
             for i in range(min(len(params), len(arg_models))) if arg_models[i]}
 
@@ -3783,15 +4218,18 @@ def _duck_alternatives(index, cls_name):
 
 
 def _assumed_flags(fn, passed_unknown, arg_b):
-    """`{"?sink": "?"}` for each param the caller passed with an unknown type that has a module-singleton
-    default (`sink=sinks.DEFAULT_SINK`), so the callee can flag the default it then assumes. Only those
-    params get a flag, so the follow key changes for very few calls."""
+    """`{"?sink": "?"}` for each param the caller passed (by name or position) with an unknown type
+    that has a module-singleton default (`sink=sinks.DEFAULT_SINK`), so the callee can flag the default it
+    then assumes. Only those params get a flag, so the follow key changes for very few calls."""
     if not passed_unknown or not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return {}
     pos = fn.args.posonlyargs + fn.args.args
     defaults = dict(zip([a.arg for a in pos[len(pos) - len(fn.args.defaults):]], fn.args.defaults))
     defaults.update({a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if d is not None})
-    return {f"?{p}": "?" for p in sorted(passed_unknown)
+    params = _positional_params(fn)
+    names = {params[s] if isinstance(s, int) else s for s in passed_unknown
+             if not isinstance(s, int) or s < len(params)}
+    return {f"?{p}": "?" for p in sorted(names)
             if p not in (arg_b or {}) and isinstance(defaults.get(p), (ast.Name, ast.Attribute))}
 
 
@@ -3894,7 +4332,7 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
                                           self_type=real, seed_types=None, bindings=None, manager_model=None)
                 continue
             for arg_b in _arg_bindings(node, local.call_arg_insts.get(fname)):
-                arg_b = {**arg_b, **_assumed_flags(node, local.call_kw_unknown.get(fname), arg_b)}
+                arg_b = {**arg_b, **_assumed_flags(node, local.call_unknown_args.get(fname), arg_b)}
                 key = f"func:{real}{kfile}" + _bind_sig(arg_b)
                 yield _Target(key, node, ffile, {}, self_type=None,
                               seed_types=_seed_from_args(node, local.call_arg_models.get(fname)),
@@ -3945,7 +4383,7 @@ def _callee_targets(local, index, owner_file, classmethods, bindings, only=None)
             if node is None:
                 continue
             for arg_b in _arg_bindings(node, local.call_arg_insts.get(key)):
-                arg_b = {**arg_b, **_assumed_flags(node, local.call_kw_unknown.get(key), arg_b)}
+                arg_b = {**arg_b, **_assumed_flags(node, local.call_unknown_args.get(key), arg_b)}
                 bkey = key + _bind_sig(arg_b)
                 yield _Target(bkey, node, ffile, {}, self_type=None,
                               seed_types=_seed_from_args(node, local.call_arg_models.get(key)),
@@ -4265,13 +4703,24 @@ def _job_ep(index, kind, route, name, method_nodes, path, trigger, self_type=Non
             line=None, owner_file=None, via="", bindings=None):
     """`path`/`line` is where the entrypoint is declared; `owner_file` is where its code lives, when
     that differs (a command whose handle() is inherited from a base in another module)."""
-    ep = Endpoint(route=route, handler=name, kind=kind)
-    ep.file, ep.line, ep.methods = _rel(index, path), line or method_nodes[0].lineno, [trigger]
-    ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
-    ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
-    build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
-                class_methods=class_methods or {}, bindings=bindings, http=False)
-    return ep
+    key = ["j", kind, route, name, _rel(index, path), trigger, self_type, line,
+           _rel(index, owner_file) if owner_file else None, via,
+           [m.name for m in method_nodes], sorted(class_methods or {}), repr(bindings)]
+
+    def compute():
+        outer = index.begin(path)
+        ep = Endpoint(route=route, handler=name, kind=kind)
+        try:
+            ep.file, ep.line, ep.methods = _rel(index, path), line or method_nodes[0].lineno, [trigger]
+            ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
+            ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
+            build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
+                        class_methods=class_methods or {}, bindings=bindings, http=False)
+            return ep
+        finally:
+            if outer:
+                index.end(ep)
+    return _reuse_or(index, key, compute)
 
 
 def _inherited_methods(index, cls_name, _stack=(), near="", resolve=False):
