@@ -54,18 +54,176 @@ window.createDesktop = function (L, config, go) {
   try { enabled = localStorage.getItem("lenscheck.assistance") === "on"; } catch (_) {}
   function preferences() {
     const d = dialog("Preferences");
-    const option = el("input", { type: "checkbox", checked: enabled });
+    const option = el("input", { type: "checkbox", id: "aiAssistant", checked: enabled });
     option.addEventListener("change", () => {
       enabled = option.checked;
       try { localStorage.setItem("lenscheck.assistance", enabled ? "on" : "off"); } catch (_) {}
       if (view === "audit" || view === "flow" || (view === "map" && params.saved)) go(view, params);
     });
     const settings = el("div", { class: "ai-settings" });
-    d.body.append(el("label", { class: "ai-enable" }, option, "AI Assistant"),
+    const reuse = el("input", { type: "checkbox", id: "incrementalAnalysis",
+      checked: data.incremental_analysis === true, "aria-describedby": "reuseScope reuseWarning" });
+    const done = button("Done", d.close, "pri");
+    const saved = el("div", { class: "note", role: "status" });
+    const error = el("div", { class: "ws-error", role: "alert" });
+    reuse.addEventListener("change", async () => {
+      const checked = reuse.checked;
+      reuse.disabled = done.disabled = true;
+      error.textContent = "";
+      saved.textContent = "Saving…";
+      try {
+        const result = await api("api/workspace", { action: "incremental_analysis", enabled: checked });
+        data.incremental_analysis = reuse.checked = result.incremental_analysis === true;
+        saved.textContent = reuse.checked ? "On for future local maps." : "Off. The next map refresh will run a full analysis.";
+      } catch (err) {
+        reuse.checked = !checked;
+        saved.textContent = "";
+        error.textContent = "Could not save incremental analysis. " + err.message;
+      } finally {
+        reuse.disabled = done.disabled = false;
+      }
+    });
+    d.body.append(
+      el("label", { class: "ai-enable" }, reuse, "Incremental analysis", el("span", { class: "chip lock" }, "Beta")),
+      el("p", { class: "note", id: "reuseScope" }, "Reuse unchanged endpoints when mapping local files. Findings, reviews and branch scans still run in full."),
+      el("div", { class: "callout", id: "reuseWarning" }, el("div", null,
+        el("strong", null, "A missed dependency can hide a Critical or High finding. "),
+        "Some scans may also be slower. For a full check, turn this off and refresh Repo map.")),
+      saved, error,
+      el("label", { class: "ai-enable" }, option, "AI Assistant"),
       el("p", { class: "note" }, "Ask about current Critical and High findings, trace steps and changes between saved APIs."),
-      settings, el("div", { class: "acts" }, button("Toggle theme", () => $("#themeBtn").click()), button("Done", d.close, "pri")));
+      settings, el("div", { class: "acts" }, button("Toggle theme", () => $("#themeBtn").click()), done));
     window.agentPreferences(settings);
   }
+  function reportIssue() {
+    const d = dialog("Report an issue");
+    const project = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer";
+    const email = "ankushsinghgandhi@gmail.com";
+    const draft = ["What happened", "", "Steps to reproduce", "", "Expected result", "", "Lenscheck version and OS", ""].join("\r\n");
+    const mailto = "mailto:" + email + "?subject=Lenscheck%20desktop%20issue&body=" + encodeURIComponent(draft);
+    const status = el("div", { class: "note", role: "status" });
+    const copy = button("Copy email", async () => {
+      try {
+        await navigator.clipboard.writeText(email);
+        status.textContent = "Email address copied.";
+      } catch (_) {
+        status.textContent = "Select the email address above to copy it manually.";
+      }
+    });
+    const choice = (href, symbol, title, detail) => el("a", { href, class: "report-choice", rel: "noreferrer" },
+      icon(symbol), el("span", null, el("strong", null, title), el("span", { class: "note" }, detail)));
+    d.body.append(
+      el("p", { class: "note" }, "Choose where to write your report. Lenscheck attaches no code, repository paths or scan results."),
+      choice(project + "/issues/new/choose", "report", "Create a GitHub issue",
+        "Public · Choose a bug, an incorrect finding or a feature request."),
+      choice(mailto, "mail", "Email the maintainer", "Open a draft in your email app."),
+      el("div", { class: "report-email" }, el("span", null, email), copy), status,
+      el("p", { class: "note" }, "Remove secrets and private code before sharing. For a security issue, ",
+        el("a", { href: project + "/security/advisories/new", rel: "noreferrer" }, "report it privately on GitHub"), "."),
+      el("div", { class: "acts" }, button("Close", d.close)));
+  }
+  // Keep layout preferences local to this window's browser profile.
+  function layout(key, defaults) {
+    const id = "lenscheck.layout." + key;
+    let sizes = defaults;
+    try {
+      const saved = JSON.parse(localStorage.getItem(id));
+      if (Array.isArray(saved) && saved.length === defaults.length &&
+          saved.every(n => Number.isFinite(n) && n > 0)) sizes = saved;
+    } catch (_) {}
+    return {
+      sizes,
+      save(value) {
+        try { localStorage.setItem(id, JSON.stringify(value)); } catch (_) {}
+      }
+    };
+  }
+
+  function separator(label, measure, reset) {
+    const handle = el("div", { class: "ws-divider", role: "separator", tabindex: 0,
+      "aria-label": label, "aria-orientation": "vertical",
+      title: label + " · Drag or use arrow keys. Double-click or press Enter to reset." });
+    function sync() {
+      if (!handle.offsetWidth) return;
+      const { min, max, width } = measure();
+      handle.setAttribute("aria-valuemin", Math.round(min));
+      handle.setAttribute("aria-valuemax", Math.round(max));
+      handle.setAttribute("aria-valuenow", Math.round(width));
+      handle.setAttribute("aria-valuetext", Math.round(width) + " pixels");
+    }
+    function move(start, delta) {
+      start.apply(Math.max(start.min, Math.min(start.max, start.width + delta)));
+      sync();
+    }
+    let drag;
+    handle.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      handle.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, x: e.clientX, start: measure() };
+      handle.classList.add("dragging");
+    };
+    handle.onpointermove = e => {
+      if (drag?.id === e.pointerId) move(drag.start, e.clientX - drag.x);
+    };
+    handle.onlostpointercapture = () => { drag = null; handle.classList.remove("dragging"); };
+    handle.ondblclick = () => { reset(); sync(); };
+    handle.onkeydown = e => {
+      const delta = { ArrowLeft: -12, ArrowRight: 12, Home: -Infinity, End: Infinity }[e.key];
+      if (e.key === "Enter") reset();
+      else if (typeof delta === "number") move(measure(), delta);
+      else return;
+      e.preventDefault();
+      sync();
+    };
+    handle.onfocus = sync;
+    return { handle, sync };
+  }
+
+  function resizeSidebar() {
+    const shell = $(".shell"), pref = layout("sidebar", [220]);
+    const min = 200, max = 344;
+    function apply(width) {
+      shell.style.setProperty("--sidebar-width", width + "px");
+      pref.save([width]);
+    }
+    const { handle, sync } = separator("Resize navigation", () => ({
+      min, max, width: $("#sections").getBoundingClientRect().width, apply
+    }), () => apply(220));
+    handle.setAttribute("aria-controls", "sections");
+    $("#sections").after(handle);
+    apply(Math.min(max, Math.max(min, pref.sizes[0])));
+    new ResizeObserver(sync).observe(handle);
+  }
+
+  // The gaps are separate from the clickable cards. Save ratios, so the same layout
+  // adapts to the window and to changes in sidebar width.
+  const columnObserver = new ResizeObserver(entries => {
+    for (const entry of entries) entry.target.syncDivider();
+  });
+  function resizeColumns(row, key, defaults, minimum) {
+    const cells = [...row.children], pref = layout(key, defaults);
+    function render(widths) {
+      row.style.setProperty("--columns", widths.map(w => "minmax(" + minimum + "px," + w + "fr)").join(" 14px "));
+    }
+    function save(widths) { render(widths); pref.save(widths); }
+    render(pref.sizes);
+    cells.slice(0, -1).forEach((cell, i) => {
+      const label = $(".label,h2", cell).textContent;
+      const { handle, sync } = separator("Resize " + label, () => {
+        const widths = cells.map(c => c.getBoundingClientRect().width);
+        const pair = widths[i] + widths[i + 1];
+        return { min: minimum, max: pair - minimum, width: widths[i], apply(width) {
+          widths[i] = width;
+          widths[i + 1] = pair - width;
+          save(widths);
+        } };
+      }, () => save(defaults));
+      cell.after(handle);
+      cell.syncDivider = sync;
+      columnObserver.observe(cell);
+    });
+  }
+
   function setup() {
     // A resumed laptop can wake with a suspended poll or an out-of-date working tree.
     window.addEventListener("focus", () => {
@@ -112,7 +270,10 @@ window.createDesktop = function (L, config, go) {
     }
     actions.prepend(el("button", { class: "nav-item", id: "preferences", type: "button", onclick: preferences },
       icon("settings"), el("span", { class: "lbl" }, "Preferences")));
+    actions.append(el("button", { class: "nav-item", id: "reportIssue", type: "button", onclick: reportIssue },
+      icon("report"), el("span", { class: "lbl" }, "Report an issue")));
     nav.replaceChildren(...buttons, actions, about);
+    resizeSidebar();
     // Preserve the established Ctrl+1…9 assignments when adding library shortcuts.
     config.views.slice(0, 9).forEach((key, i) => {
       const b = key === "library" ? $('[data-tab="saved"]', nav) : $('[data-s="' + key + '"]', nav);
@@ -165,6 +326,10 @@ window.createDesktop = function (L, config, go) {
     if (id !== generation) return false;
     if (!data) setup();
     data = result;
+    for (const [repo, tab] of maps) {
+      const entry = data.repos.find(r => r.repo === repo);
+      if (!entry || entry.branch !== tab.defaultBranch) maps.delete(repo);
+    }
     toolbar();
     return true;
   }
@@ -298,6 +463,41 @@ window.createDesktop = function (L, config, go) {
     setTimeout(() => { if (view === "overview" && generation === id) refresh(); }, 80);
   }
 
+  // Keep small UI snapshots per open repository. The job store owns the actual
+  // report, including its freshness and any refresh currently in progress.
+  const maps = new Map();
+  let lastMap, focusTab = false;
+  function repoTabs(activeRepo, saved) {
+    const repos = openRepos();
+    if (activeRepo && !repos.includes(activeRepo)) repos.unshift(activeRepo);
+    if (activeRepo && repos.length < 2) return null;
+    const tabs = el("nav", { class: "ws-repo-tabs", "aria-label": "Repository maps" });
+    for (const repo of repos) {
+      const active = repo === activeRepo;
+      tabs.append(el("a", { href: hashOf("map", { repo, saved: saved ? "1" : null }),
+        "aria-current": active && "page", title: repo, onclick: event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (active) event.preventDefault();
+          else focusTab = true;
+        } }, icon("repos"), el("span", null, name(repo))));
+    }
+    tabs.onkeydown = event => {
+      const links = [...tabs.children], i = links.indexOf(event.target);
+      const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: links.length - 1 }[event.key];
+      if (typeof next !== "number") return;
+      event.preventDefault();
+      links[(next + links.length) % links.length].focus();
+    };
+    requestAnimationFrame(() => {
+      const current = $("[aria-current]", tabs);
+      if (!tabs.isConnected || !current) return;
+      tabs.scrollLeft = Math.max(0, current.offsetLeft - (tabs.clientWidth - current.offsetWidth) / 2);
+      if (focusTab) current.focus({ preventScroll: true });
+      focusTab = false;
+    });
+    return tabs;
+  }
+
   // Each browser history entry gets its own view state. A new metric click can have
   // exactly the same URL as an earlier filtered list without inheriting its search.
   const positions = new Map();
@@ -305,8 +505,17 @@ window.createDesktop = function (L, config, go) {
   function remember(address) {
     if (!view || !address || address === location.hash) return;
     positions.delete(entryId);
-    positions.set(entryId, { top: $("#main").scrollTop, scope: groupScope(),
-      search: view === "audit" ? params.search : "", state: window.LCViews[view]?.capture?.() });
+    const state = window.LCViews[view]?.capture?.();
+    const snapshot = { top: $("#main").scrollTop, scope: groupScope(),
+      search: view === "audit" ? params.search : "", state };
+    positions.set(entryId, snapshot);
+    if (view === "map" && state && !state.saved) {
+      const entry = data.repos.find(r => r.repo === state.repo);
+      if (entry) {
+        maps.set(state.repo, { ...snapshot, defaultBranch: entry.branch });
+        lastMap = state.repo;
+      }
+    }
     if (positions.size > 32) positions.delete(positions.keys().next().value);
   }
   let back;
@@ -334,10 +543,21 @@ window.createDesktop = function (L, config, go) {
     params = { ...p };
     delete params.explain;
     if (single.includes(view)) {
-      const repo = params.repo || selected();
+      const resume = view === "map" && maps.has(lastMap) && openRepos().includes(lastMap);
+      const repo = params.repo || selected() || (resume ? lastMap : "");
       const entry = data.repos.find(r => r.repo === repo);
       if (entry && (!unavailable(entry) || (view === "map" && params.saved === "1"))) {
-        if (view === "map" && params.working === "1") params.branch = "";
+        if (view === "map") {
+          if (params.working === "1") params.branch = "";
+          const tab = maps.get(repo);
+          // Explicit drill-downs and browser history take priority over tab state.
+          if (!back && tab && !params.saved && !params.q &&
+              (params.branch == null || params.branch === tab.state.branch)) {
+            back = tab;
+            params.branch = tab.state.branch;
+            params.q = tab.state.q;
+          }
+        }
         if (view === "map" || view === "flow") params.branch = params.branch ?? entry.branch;
         params.repo = repo;
         scope.value = repo;
@@ -370,6 +590,7 @@ window.createDesktop = function (L, config, go) {
       return false;
     }
     if (section === "overview" && !data.repos.length) {
+      columnObserver.disconnect();
       host.replaceChildren(el("div", { class: "ws-empty" }, icon("folder"), el("h1", { id: "h-overview" }, "Open a repository"),
         el("p", null, "Review changes and track findings across your local projects. Add another repository at any time."),
         addForm()));
@@ -377,6 +598,11 @@ window.createDesktop = function (L, config, go) {
     }
     if (single.includes(section) && !p.repo) {
       [...host.children].filter(n => !n.classList.contains("head")).forEach(n => n.classList.add("ws-suspended"));
+      if (section === "map" && openRepos().length) {
+        host.append(el("div", { class: "ws-fallback" }, repoTabs(), el("p", { class: "note" },
+          "Choose a repository to open its map. The first visit runs an analysis if no map is saved.")));
+        return false;
+      }
       host.append(el("div", { class: "card ws-fallback" }, el("h2", null, "Choose a repository"),
         el("div", { class: "ws-choice" }, openRepos().map(repo => button([icon("repos"), name(repo)], () => select(repo), "", { title: repo })),
           button([icon("folder"), "Add repo"], () => add()))));
@@ -420,14 +646,15 @@ window.createDesktop = function (L, config, go) {
       el("div", { class: "ws-actions" }, button([icon("refresh"), "Reload"], refresh),
         button(scanLabel, reviewScan, "pri", { disabled: !available.length })));
     const metric = (label, symbol, n, note, section, args) => button([
-      el("div", { class: "label" }, icon(symbol), label), el("div", { class: "val" }, String(n)),
+      el("div", { class: "label" }, icon(symbol), label),
+      el("div", { class: "val" + (n === "—" ? " empty" : n > 0 ? " positive" : "") }, String(n)),
       el("span", { class: "note" }, note)], () => navigate(section, args), "card tile ws-action",
-      { style: "display:block;height:auto;white-space:normal", "data-metric": symbol });
+      { "data-metric": symbol });
     const cards = el("div", { class: "tiles ws-tiles" },
       metric("Critical", "critical", count("🔴"), "Current scans", "audit", { severity: "crit" }),
       metric("High", "high", count("🟠"), "Current scans", "audit", { severity: "high" }),
       metric("New vs base", "impact", comparable.length ? problems.filter(f => f.new).length : "—",
-        comparable.length ? "Compared " + comparable.length + " of " + repos.length : "Choose a base in Repositories",
+        comparable.length ? "Compared " + comparable.length + " of " + repos.length : "Set a base branch",
         "audit", { filter: "new" }),
       metric("Tracked by me", "track", open.length, "Open findings", "tracked"));
     const panel = (label, to, items, empty) => el("section", { class: "card" },
@@ -441,6 +668,7 @@ window.createDesktop = function (L, config, go) {
     const tracked = open.slice(0, 5).map(t => link([icon("track"), el("span", { class: "detail" },
       el("strong", null, t.route || t.rule), el("span", { class: "rmeta" }, name(t.repo) + " · " +
         (t.recheck?.verdict || (t.recheck?.state === "pending" ? "Rechecking…" : "Awaiting recheck"))))], "tracked", {}, "ws-item"));
+    columnObserver.disconnect();
     host.replaceChildren(title, cards, repoTable(repos),
       el("div", { class: "ws-cols" }, panel("Needs attention", "audit", queue,
         current.length ? "No Critical or High findings in current scans." : "Scan a repository to see Critical and High findings here."),
@@ -448,6 +676,8 @@ window.createDesktop = function (L, config, go) {
       watchedPanel(repos),
       el("div", { class: "ws-actions" }, link("Accepted exceptions", "audit", { filter: "accepted" }, ""),
         link("Unknowns", "audit", { filter: "unknown" }, ""), el("span", { class: "ws-flag" }, data.policy_note)));
+    resizeColumns(cards, "metrics", [1, 1, 1, 1], 165);
+    resizeColumns($(".ws-cols", host), "panels", [1.7, 1], 275);
   }
 
   function watchedPanel(repos) {
@@ -484,7 +714,10 @@ window.createDesktop = function (L, config, go) {
       ["Repository", "Branch", "Last scan", "Critical", "High", "Actions"].map(text => el("th", { scope: "col" }, text)))));
     const body = el("tbody");
     for (const r of repos) {
-      const count = sev => r.sha && r.state === "fresh" ? String(r.rows.filter(f => !f.accepted && f.sev === sev).length) : "—";
+      function count(sev) {
+        const n = r.sha && r.state === "fresh" ? r.rows.filter(f => !f.accepted && f.sev === sev).length : "—";
+        return el("td", { class: "num", "data-severity": n > 0 && severities[sev] }, String(n));
+      }
       const badge = r.state === "fresh" ? "ok" : busy(r) ? "gf run" : ["unscanned", "stale"].includes(r.state) ? "none" : "new";
       const selectedRef = el("span", null, ref(r), r.base ? el("span", { class: "rmeta" },
         "vs " + r.base + " · " + (status[r.base_state] || r.base_state)) : null);
@@ -495,7 +728,7 @@ window.createDesktop = function (L, config, go) {
         el("td", null, el("span", { class: "st " + badge }, status[r.state] || r.state),
           r.computed_at ? el("span", { class: "rmeta", title: L.localTime(r.computed_at) }, L.ago(r.computed_at)) : null,
           r.error ? el("span", { class: "rmeta" }, r.error) : null),
-        el("td", { class: "num" }, count("🔴")), el("td", { class: "num" }, count("🟠")),
+        count("🔴"), count("🟠"),
         el("td", null,
           link("Saved APIs", "map", { repo: r.repo, saved: "1" }, "btn ghost"),
           r.sha && r.state !== "fresh" ? link("Last report", "audit", { last: r.repo }) : null,
@@ -578,5 +811,5 @@ window.createDesktop = function (L, config, go) {
       f.known ? el("p", { class: "note" }, "Existing rule exception") : null,
       (f.unknowns || []).map(u => el("div", { class: "note" }, u)), actions));
   }
-  return { load, library, remember, restored, previous: () => back?.state, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
+  return { load, library, repoTabs, remember, restored, previous: () => back?.state, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
 };

@@ -73,12 +73,17 @@
       : MODES.filter(([key]) => key !== "working");
     return L.demoOnly ? demos : demos.concat(modes);
   }
+  function clearPrompt() {
+    if (S.status.textContent === S.prompt) S.status.textContent = "";
+    S.prompt = null;
+  }
   function drawPicker() {
+    clearPrompt();
     const p = S.p, m = S.mode, box = S.pick;
     box.textContent = "";
     const seg = el("div", { class: "seg", role: "group", "aria-label": "What to review", "data-g": "run-mode" },
       modes().map(([k, label]) => el("button", { type: "button", "aria-pressed": String(k === m),
-        onclick: () => { S.mode = k; S.draft = null; drawPicker(); if (k === "merge") loadMerges(); } }, label)));
+        onclick: () => { S.mode = k; S.draft = {}; drawPicker(); if (k === "merge") loadMerges(); } }, label)));
     if (m !== "demo") {
       const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                  autocomplete: "off", value: p.repo || "", "data-g": "repo-path" });
@@ -87,8 +92,8 @@
         if (v === p.repo) return;
         stop();
         S.p = { repo: v };
-        S.refs = null; S.merges = null; S.draft = null; S.shown = null;
-        S.body.textContent = ""; S.status.textContent = "Pick a change above.";
+        S.refs = null; S.merges = null; S.draft = {}; S.shown = null;
+        S.body.textContent = ""; S.status.textContent = "";
         L.setParams("impact", S.p);
         drawPicker(); drawOthers(); loadRefs();
       });
@@ -96,41 +101,38 @@
     }
     box.append(seg);
     const refs = S.refs || {}, branches = refs.branches || [];
-    const pick = (label, value, opts, on) => el("select", { "aria-label": label, onchange: e => on(e.target.value) },
-      el("option", { value: "" }, label + "…"), opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+    // Only explicit edits survive a redraw. Empty controls rendered before refs
+    // arrive must not override the default and current branches returned by Git.
+    const pick = (key, label, fallback, opts) => {
+      const value = S.draft[key] ?? fallback;
+      return el("select", { name: key, "aria-label": label, onchange: e => { S.draft[key] = e.target.value; } },
+        el("option", { value: "" }, label + "…"), opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+    };
     if (m === "demo") {
-      const id = (S.draft && S.draft.demo) || p.demo || ((S.demos || [])[0] || {}).id || "";
-      S.draft = { demo: id };
-      box.append(pick("Example", id, (S.demos || []).map(d => [d.id, d.title || d.id]), v => { S.draft = { demo: v }; }));
+      const id = p.demo || S.demos[0]?.id || "";
+      box.append(pick("demo", "Example", id, S.demos.map(d => [d.id, d.title || d.id])));
     } else if (m === "pr") {
-      const n = el("input", { class: "inp", type: "number", min: "1", placeholder: "PR number", "aria-label": "PR number",
-                              value: p.pr || "", style: "width:120px", "data-g": "mode-pr" });
-      n.addEventListener("input", () => { S.draft = { pr: n.value.trim() }; });
-      n.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+      const n = el("input", { class: "inp", name: "pr", type: "number", min: "1", placeholder: "PR number", "aria-label": "PR number",
+                              value: S.draft.pr ?? p.pr ?? "", style: "width:120px", "data-g": "mode-pr" });
+      n.addEventListener("input", () => { S.draft.pr = n.value.trim(); });
       box.append(n);
     } else if (m === "branches") {
       const names = branches.map(b => [b, b]);
-      const base = (S.draft && S.draft.base) || p.base || refs.default || "";
-      const head = (S.draft && S.draft.head) || p.head || (refs.current !== refs.default && refs.current) || "";   // local: your branch
-      box.append(pick("Base", base, names, v => { S.draft = Object.assign({}, S.draft, { base: v }); }),
-        el("span", { class: "note" }, "→"),
-        pick("Head", head, names, v => { S.draft = Object.assign({}, S.draft, { head: v }); }));
-      S.draft = Object.assign({ base: base, head: head }, S.draft);
+      const head = p.head || (refs.current !== refs.default && refs.current) || "";
+      box.append(pick("base", "Base", p.base || refs.default || "", names),
+        el("span", { class: "note" }, "→"), pick("head", "Head", head, names));
     } else if (m === "merge") {
       const ms = (S.merges || []).map(x => [x.sha, (x.kind === "pr" ? "#" + x.number + " " : "") + (x.title || x.sha).slice(0, 80)]);
-      box.append(pick(S.merges ? "Merge" : "Loading merges", p.merge || "", ms, v => { S.draft = { merge: v }; }));
+      box.append(pick("merge", S.merges ? "Merge" : "Loading merges", p.merge || "", ms));
     } else if (m === "working") {
-      const base = (S.draft && S.draft.base) || p.base || "HEAD";
       const opts = [["HEAD", "HEAD (last commit)"]].concat(branches.map(b => [b, b]),
         (refs.commits || []).map(x => [x.sha, L.shortSha(x.sha) + " " + (x.title || "").slice(0, 80)]));
-      box.append(pick("Base", base, opts, v => { S.draft = { base: v }; }),
-        el("span", { class: "note" }, "→ Working tree"));
-      S.draft = Object.assign({ base: base }, S.draft);
+      box.append(pick("base", "Base", p.base || "HEAD", opts), el("span", { class: "note" }, "→ Working tree"));
     } else {
       const cs = (refs.commits || []).map(x => [x.sha, L.shortSha(x.sha) + " " + (x.title || "").slice(0, 80)]);
-      box.append(pick("Commit", p.commit || "", cs, v => { S.draft = { commit: v }; }));
+      box.append(pick("commit", "Commit", p.commit || "", cs));
     }
-    box.append(el("button", { class: "btn pri", type: "button", onclick: go, "data-g": "run-review" }, "Show report"));
+    box.append(el("button", { class: "btn pri", type: "submit", "data-g": "run-review" }, "Show report"));
     if (m !== "demo" && complete(p)) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"));
   }
 
@@ -153,9 +155,9 @@
 
   function loadRefs() {
     if (!S.p.repo || S.mode === "demo") return;
-    const mine = S;
-    L.refsOf(S.p.repo).then(d => {
-      if (S !== mine) return;
+    const mine = S, repo = S.p.repo;
+    L.refsOf(repo).then(d => {
+      if (S !== mine || S.p.repo !== repo) return;
       S.refs = d;
       if (!d.cloned && L.mode !== "local") S.status.textContent = "Not cloned yet: the first report clones it, which can take a minute.";
       drawPicker();
@@ -169,17 +171,23 @@
     }).catch(() => { if (S === mine) { S.merges = []; drawPicker(); } });
   }
 
-  function go() {
-    const d = S.draft || {}, m = S.mode, p = m === "demo" ? {} : { repo: S.p.repo, others: S.p.others };
-    if (m === "demo") p.demo = d.demo || S.p.demo;
-    else if (m === "pr") p.pr = (d.pr || S.p.pr || "").replace(/^#/, "");
-    else if (m === "merge") p.merge = d.merge || S.p.merge;
-    else if (m === "commit") p.commit = d.commit || S.p.commit;
-    else if (m === "working") { p.working = "1"; p.base = d.base || S.p.base || "HEAD"; }
-    else { p.base = d.base || S.p.base; p.head = d.head || S.p.head; }
-    if (!complete(p) || (m === "demo" && !p.demo)) { S.status.textContent = "Pick a repo and a change first."; return; }
-    if (m === "pr" && !/^[1-9][0-9]*$/.test(p.pr)) { S.status.textContent = "A PR number is digits only."; return; }
-    S.p = p; S.draft = null;
+  function go(event) {
+    event.preventDefault();
+    // Submit the controls on screen, including preselected values that never fired change.
+    const p = Object.fromEntries(new FormData(S.pick));
+    if (S.mode !== "demo") { p.repo = S.p.repo; p.others = S.p.others; }
+    if (S.mode === "working") p.working = "1";
+    function missing(message, field) {
+      S.status.textContent = S.prompt = message;
+      field?.focus();
+    }
+    if (S.mode !== "demo" && !p.repo) return missing("Choose a repository.", S.pick.querySelector("[data-g=repo-path]"));
+    const labels = { base: "a base branch", head: "a head branch", merge: "a merge", commit: "a commit", demo: "an example" };
+    for (const field of S.pick.querySelectorAll("select[name]")) {
+      if (!field.value) return missing("Choose " + (S.mode === "working" ? "a base revision" : labels[field.name]) + ".", field);
+    }
+    if (S.mode === "pr" && !/^[1-9][0-9]*$/.test(p.pr)) return missing("Enter a positive PR number.", S.pick.elements.pr);
+    S.p = p; S.draft = {};
     drawPicker(); drawOthers(); show();
   }
 
@@ -532,10 +540,11 @@
     const mode = L.demoOnly ? "demo" : modeOf(p);     // a public demo server shows its examples only
     S = { host: host, p: mode === "demo" ? { demo: p.demo || "", f: p.f || "" }
             : Object.assign({ repo: L.defaultRepo }, p),
-          mode: mode, stop: null, refs: null, merges: null, repos: null, demos: [], draft: null, shown: null,
+          mode: mode, stop: null, refs: null, merges: null, repos: null, demos: [], draft: {}, shown: null,
           tab: "graph", open: new Set() };
     host.textContent = "";
-    S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Change to review" });
+    S.pick = el("form", { class: "ip-pick", "aria-label": "Change to review", novalidate: true,
+                          onsubmit: go, oninput: clearPrompt, onchange: clearPrompt });
     S.othersBox = el("div", { class: "ip-others" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.body = el("div");
@@ -558,7 +567,7 @@
       if (!S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); }   // known once listed
       S.repos = L.desktop ? L.desktop.openRepos() : list; drawOthers();
       if (complete(S.p)) show();      // after the repo list, so the default "reach into" set is known
-      else S.status.textContent = "Pick a repo and a change above.";
+      else if (!S.p.repo) S.status.textContent = "Choose a repository.";
     });
     loadRefs();
     if (S.mode === "merge") loadMerges();

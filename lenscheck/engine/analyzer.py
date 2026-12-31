@@ -261,6 +261,7 @@ class RepoIndex:
     def __init__(self, root: str, config=None, record=False):
         self.record = record
         self._frame = None
+        self.cache_id = None                       # the checkout a reuse snapshot belongs to (else the root)
         self.reuse = None
         self.reuse_out = {}
         self.reused = 0
@@ -343,6 +344,12 @@ class RepoIndex:
         ep.lc_deps = sorted({_rel(self, f) if os.path.isabs(f) else f for f in files})
 
     def _fingerprint_facts(self):
+        if "_fp_facts" in self.__dict__:
+            return self._fp_facts
+        self._fp_facts = self._fingerprint_facts_now()
+        return self._fp_facts
+
+    def _fingerprint_facts_now(self):
         def rel(p):
             return _rel(self, p) if isinstance(p, str) and os.path.isabs(p) else p
 
@@ -376,7 +383,7 @@ class RepoIndex:
             "instance_consts": entries(self.instance_consts),
             "model_maps": entries(self.model_maps),
             "global_consts": self.global_consts,
-            "perm_consts": {k: sorted(v) for k, v in self.perm_consts.items()},
+            "perm_consts": self.perm_consts,       # in order: the auth note lists the classes as written
             "default_permissions": self.default_permissions,
             "drf_present": self.drf_present,
             "drf_unreadable": self.drf_unreadable,
@@ -402,7 +409,10 @@ class RepoIndex:
         return facts
 
     def fingerprint(self) -> str:
-        return hashlib.sha256(json.dumps(self._fingerprint_facts(), sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        if "_fp" not in self.__dict__:      # once per run: the lazy repo-wide maps are built on the first call
+            self._fp = hashlib.sha256(json.dumps(self._fingerprint_facts(), sort_keys=True, default=str)
+                                      .encode("utf-8")).hexdigest()
+        return self._fp
 
     def source(self, path):
         if path not in self._sources:
@@ -3847,14 +3857,24 @@ def _reuse_or(index, key, compute):
     from lenscheck.engine import incremental
     k = json.dumps(key, sort_keys=True, default=str)
     entry = (index.reuse or {}).get(k)
+    ep = None
     if entry is not None and incremental.valid(index, entry):
-        ep = Endpoint.from_dict(entry["ep"])
+        try:
+            ep = Endpoint.from_dict(entry["ep"])
+        except (TypeError, ValueError, KeyError, AttributeError):
+            ep = None                       # a record that does not rebuild is analyzed again, never dropped
+    if ep is not None:
         ep.lc_deps = sorted(entry["deps"])
         ep.lc_reused = True
         index.reused += 1
+        index.reuse_out[k] = entry
     else:
         ep = compute()
-    index.reuse_out[k] = {"ep": to_dict(ep), "deps": incremental.hashes(index, ep.lc_deps)}
+        deps = incremental.hashes(index, ep.lc_deps)
+        # External views and unavailable files cannot be validated. Rebuild just those
+        # entries on the next scan instead of writing an unusable snapshot for the repo.
+        if deps and all(deps.values()):
+            index.reuse_out[k] = {"ep": to_dict(ep), "deps": deps}
     return ep
 
 

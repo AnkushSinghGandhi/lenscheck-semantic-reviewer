@@ -362,6 +362,16 @@ def make_handler(cfg):
             remember(repo)
             return self._json(200, {"repo": repo})
 
+        def _job_specs(self, kind, params):
+            specs = jobs_mod.job_specs(kind, params, self._repo_id_ok, self._canon())
+            # Both first visits and explicit refreshes use the saved desktop preference.
+            # Never accept an incremental flag from a job request.
+            if developer and kind == "map":
+                spec = specs[0]
+                if not spec["branch"] and not is_url(spec["repo"]):
+                    spec["reuse"] = workspace.read(cfg).get("incremental_analysis") is True
+            return specs
+
         def _job_get(self, path, g):
             """The analysis routes (both modes). A page gets the last saved result at once; a background job
             refreshes it (see jobs.py). True when the path was one of these."""
@@ -371,7 +381,7 @@ def make_handler(cfg):
 
             def specs_for(kind, params):
                 try:
-                    return jobs_mod.job_specs(kind, params, self._repo_id_ok, self._canon())
+                    return self._job_specs(kind, params)
                 except ValueError as e:
                     self._json(400, {"error": str(e)})
 
@@ -379,6 +389,8 @@ def make_handler(cfg):
                 if self._local() and spec.get("repo"):
                     remember(spec["repo"])
                 try:
+                    if developer and spec["kind"] == "map" and g("cached") == "1":
+                        return jobs.view(spec, name, start=False)
                     return jobs.view(spec, name)
                 except ValueError as e:                       # a branch or ref this clone does not have
                     return {"state": "failed", "error": str(e), "data": None, "sha": None, "latest_sha": None,
@@ -815,7 +827,7 @@ def make_handler(cfg):
                     return self._json(403, {"error": "Preview an explanation and send it separately."})
                 if developer and body.get("kind") not in workspace.KINDS:
                     return self._json(403, {"error": "This action is unavailable in the desktop app."})
-                specs = jobs_mod.job_specs(body.get("kind"), body, self._repo_id_ok, self._canon())
+                specs = self._job_specs(body.get("kind"), body)
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             name = who["email"] or who["user"] or ""

@@ -20,7 +20,7 @@ def run(work):
             snapshot = worktree_snapshot(work["path"], tree)
             if snapshot.sha != work["sha"]:
                 raise ValueError("Working tree changed during capture. Scan again.")
-            data = _scan(dict(work, path=tree))
+            data = _scan(dict(work, path=tree, checkout=work["path"]))
         data.update(checked_out=snapshot.branch, commit=snapshot.head)
         data["unread"] = sorted(set(data["unread"]) | {p for p in snapshot.skipped if p.endswith(".py")})
         data["incomplete"] = bool(data["unread"])
@@ -35,7 +35,11 @@ def _scan(work):
     if kind == "map":
         from lenscheck.repo import map as map_repo
         mode = work.get("mode") or "balanced"
-        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"], mode=mode)
+        # Desktop choices override the environment switch used by standalone local jobs.
+        opted_in = work.get("reuse", os.environ.get("LENSCHECK_REUSE") == "1")
+        reuse = opted_in is True and _worktree(work) and bool(work.get("checkout"))
+        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"], mode=mode,
+                                  reuse=reuse, cache=work.get("checkout") if reuse else None)
         data.update(repo=work["repo"], ref=work.get("branch"), sha=work["sha"], mode=mode)
         return data
     if kind == "review":

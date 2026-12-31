@@ -68,7 +68,11 @@ def change(cfg, body, allowed):
         data = read(cfg)
         repos = data["repos"]
         item = next((r for r in repos if r["repo"] == repo), None)
-        if action in ("collection", "remove_collection", "select_collection"):
+        if action == "incremental_analysis":
+            if not isinstance(body.get("enabled"), bool):
+                raise ValueError("Choose whether to enable incremental analysis.")
+            data["incremental_analysis"] = body["enabled"]
+        elif action in ("collection", "remove_collection", "select_collection"):
             groups = data.setdefault("collections", [])
             key = body.get("id")
             group = next((g for g in groups if g["id"] == key), None)
@@ -179,6 +183,7 @@ def summary(cfg, allowed, tracked):
         except Exception:
             warning = "Could not read the local policy. No exceptions were applied."
     data = read(cfg)
+    data["incremental_analysis"] = data.get("incremental_analysis") is True
     runner = cfg["jobs"]
     for entry in data["repos"]:
         repo = entry["repo"]

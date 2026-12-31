@@ -391,6 +391,8 @@ def run_job(ctx, spec):
                                    "desktop": bool(ctx.get("desktop"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
+    if kind == "map" and "reuse" in spec:
+        work["reuse"] = spec["reuse"]
     remote_policy = kind == "audit" and ctx.get("desktop") and (ctx.get("policy") or "").startswith("github:")
     if remote_policy:
         try:
@@ -657,7 +659,10 @@ class Jobs:
         if sha and not force:
             rec = self.store.get(*target(spec))
             if rec and rec["sha"] == sha and not rec["data"].get("outdated"):
-                return self._view(cur), "fresh"
+                # Switching modes must allow a full verification at the exact same revision,
+                # even when a previous manual refresh was less than a minute ago.
+                if "reuse" not in spec or spec["reuse"] == ("run" in rec["data"]):
+                    return self._view(cur), "fresh"
         with self.lock:
             cur = self.by_key.get(key)
             if self._active(cur):
@@ -679,10 +684,10 @@ class Jobs:
         with self.lock:
             return self._view(self.by_key.get(self._key(spec)))
 
-    def view(self, spec, who=""):
+    def view(self, spec, who="", *, start=True):
         """What a page shows now: the saved result (maybe old) and the state of its refresh.
 
-        A missing result starts its first job; an old one waits for someone to press Refresh."""
+        A missing result starts its first job unless start=False. Old results wait for Refresh."""
         kind, repo, name = target(spec)
         sha = self.resolver(self.ctx, spec)             # may raise ValueError (unknown branch / ref)
         rec = self.store.get(kind, repo, name)
@@ -690,7 +695,7 @@ class Jobs:
         with self.lock:
             job = self.by_key.get(key)
         failed_lately = bool(job) and job["state"] == "failed" and time.time() - job["_at"] < RETRY_AFTER
-        if rec is None and not self._active(job) and not failed_lately:
+        if start and rec is None and not self._active(job) and not failed_lately:
             job = self._start_locked(spec, key, who)
         fresh = bool(rec) and rec["sha"] == sha and not rec["data"].get("outdated")
         if self._active(job):

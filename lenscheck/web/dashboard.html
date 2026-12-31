@@ -94,8 +94,48 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ai-detail>*+*{margin-top:6px}
   .ai-settings .ai-check .note{margin:0}
   @media(max-width:460px){.ai-fields{grid-template-columns:1fr;gap:0}.ai-check{flex-wrap:wrap}}
-  [data-profile="desktop"] .ws-tiles button{background:var(--panel);padding:16px 19px}
-  [data-profile="desktop"] .ws-tiles button:hover{border-color:var(--icon)}
+  [data-profile=desktop] .ws-tiles button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;
+    height:auto;gap:0;white-space:normal;background:var(--panel);padding:16px clamp(13px,1.7cqw,19px)}
+  /* Flat report surfaces, rounded controls. Keep navigation on its existing palette. */
+  [data-profile=desktop] main :is(.card,.mv-app,.mv-snippet,.difffile,.blast-row,.xr-repo,.au-row,.locked,.callout){border-radius:0}
+  [data-profile=desktop] #s-overview{container-type:inline-size}
+  .ws-tiles [data-metric=critical]{--metric:var(--crit)}
+  .ws-tiles [data-metric=high]{--metric:var(--high)}
+  .ws-tiles [data-metric=impact]{--metric:#77b6fc}
+  .ws-tiles [data-metric=track]{--metric:#52c9b7}
+  [data-theme=light] .ws-tiles [data-metric=impact]{--metric:#195eae}
+  [data-theme=light] .ws-tiles [data-metric=track]{--metric:#107468}
+  .ws-tiles .tile .label{font-weight:600;font-size:13px;color:var(--fg)}
+  .ws-tiles .tile .ico{color:var(--metric);width:17px;height:17px}
+  .ws-tiles .tile .val{margin-top:9px}
+  .ws-tiles .tile .val.positive{color:var(--metric)}
+  .ws-tiles .tile .val.empty{color:var(--mut)}
+  .ws-repos td[data-severity]{color:var(--crit);font-weight:650}
+  .ws-repos td[data-severity=high],[data-profile=desktop] .mv-chip.risk[data-severity=high] b{color:var(--high)}
+  [data-profile=desktop] .ws-tiles button:hover{border-color:var(--metric);background:var(--hover)}
+  .ws-divider{display:none;cursor:col-resize;touch-action:none;user-select:none;align-items:center;justify-content:center}
+  .ws-divider::before{content:"";width:2px;height:26px;background:var(--line2)}
+  .ws-divider:is(:hover,:focus-visible,.dragging)::before{background:var(--icon);height:100%}
+  @media(min-width:861px){
+    [data-profile=desktop] .shell{position:relative;grid-template-columns:var(--sidebar-width,220px) minmax(0,1fr)}
+    .shell>.ws-divider{display:flex;position:absolute;inset-block:0;left:calc(var(--sidebar-width,220px) - 6px);width:11px;z-index:2}
+    .shell>.ws-divider::before{width:3px;height:42px}
+  }
+  @container (min-width:730px){
+    .tiles.ws-tiles{grid-template-columns:var(--columns);gap:0}
+    .ws-tiles>.ws-divider{display:flex}
+  }
+  @container (width < 730px){
+    .tiles.ws-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    [data-profile=desktop] .ws-tiles button{padding:13px}
+  }
+  @container (min-width:620px){
+    #s-overview .ws-cols{grid-template-columns:var(--columns);gap:0}
+    .ws-cols>.ws-divider{display:flex}
+  }
+  @container (width < 620px){
+    #s-overview .ws-cols{grid-template-columns:minmax(0,1fr)}
+  }
   .ws-suspended{display:none!important}
   [data-profile="desktop"]:not(.workspace-ready) .shell{visibility:hidden}
   [data-profile="desktop"] #scopeSel{min-width:0;max-width:min(32vw,340px)}
@@ -139,8 +179,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-add .inp{flex:1 1 220px;height:36px}
   .ws-add .btn{height:36px}
   .ws-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .ws-tiles button .ico{color:var(--icon);width:17px;height:17px}
-  .ws-tiles button:hover,.ws-action:hover{border-color:var(--icon);background:var(--hover)}
+  .ws-action:hover{border-color:var(--icon);background:var(--hover)}
   .ws-tiles .note{display:block;margin-top:7px}
   .ws-cols{display:grid;gap:14px;grid-template-columns:minmax(0,1.7fr) minmax(265px,1fr);margin-bottom:14px}
   .ws-list{display:grid;gap:0}
@@ -172,6 +211,22 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .lib-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;color:var(--mut)}
   .lib-row:first-child{border-top:0}
   @media(max-width:650px){.lib-row{flex-wrap:wrap}.lib-row .ws-actions{width:100%}}
+  [data-profile=desktop] #mapRoot .filters input[type=search]{width:min(100%,330px)}
+  [data-profile=desktop] #mapRoot .filters .mv-chips{margin:0}
+  @media(max-width:540px){
+    .ws-repo-tabs .ico{display:none}
+    [data-profile=desktop] .ws-repo-tabs a{padding-inline:10px}
+  }
+  .ws-repo-tabs{display:flex;position:sticky;top:0;z-index:3;overflow-x:auto;scrollbar-width:thin;
+    background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:18px}
+  .ws-repo-tabs a{display:flex;flex:none;align-items:center;gap:8px;max-width:min(250px,80%);padding:10px 16px;
+    font-size:13px;font-weight:550;color:var(--mut);border-right:1px solid var(--line);text-decoration:none}
+  .ws-repo-tabs a span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ws-repo-tabs a:hover{background:var(--hover);color:var(--fg)}
+  .ws-repo-tabs a[aria-current]{color:var(--fg);background:var(--panel);box-shadow:inset 0 2px var(--acc)}
+  .ws-repo-tabs a[aria-current] .ico{color:var(--icon)}
+  [data-profile=desktop] .ws-repo-tabs a:focus-visible{outline-offset:-3px}
+  [data-profile=desktop] #mapRoot .mv-ep{scroll-margin-top:50px}
   .ws-tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 18px}
   .ws-tabs a{font-weight:550;color:var(--mut);padding:0 0 10px}
   .ws-tabs [aria-current]{border-bottom:2px solid var(--acc);color:var(--fg)}
@@ -181,7 +236,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   @media(max-width:920px){.ws-tiles{grid-template-columns:1fr 1fr}}
   @media(max-width:540px){[data-profile=desktop] #commands,[data-profile=desktop] .brand .g{display:none}
     [data-profile=desktop] #scopeSel{max-width:45vw}.ws-tiles{gap:8px}.ws-item{gap:8px}}
-  @media(max-width:700px){
+  @container (width < 720px){
     .ranking.ws-repos .tw{max-height:none}
     .ws-repos .t,.ws-repos .t tbody{display:block}
     .ws-repos .t thead{display:none}
@@ -192,6 +247,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     .ws-repos .t td:nth-child(4)::before{content:"Critical  ";color:var(--mut)}
     .ws-repos .t td:nth-child(5)::before{content:"High  ";color:var(--mut)}
     .ws-repos .t td:last-child{text-align:left}
+  }
+  @media(max-width:700px){
     #auditRoot .seg{flex-wrap:wrap}
   }
   .repo-field{display:flex;align-items:stretch;width:340px;max-width:100%;min-width:0}
@@ -247,6 +304,13 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   #commands kbd{margin-left:auto}
   #appActions{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
   #appActions .nav-item{font-size:12.5px}
+  .report-choice{display:flex;align-items:center;gap:12px;margin:10px 0;padding:12px 14px;border:1px solid var(--line);
+    border-radius:8px;background:var(--field);color:var(--fg)}
+  .report-choice:hover{border-color:var(--icon);text-decoration:none;background:var(--hover)}
+  .report-choice .ico{color:var(--icon);width:20px;height:20px}
+  .report-choice .note{display:block;margin-top:2px}
+  .report-email{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;overflow-wrap:anywhere}
+  .report-email span{user-select:all}
   #shortcuts{width:min(460px,calc(100vw - 32px))}
   #keyList{margin:12px 0 0}
   #keyList div{display:flex;align-items:center;justify-content:space-between;min-height:34px;gap:10px}
@@ -733,6 +797,13 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   </symbol>
   <symbol id="ic-alerts" viewBox="0 0 24 24">
     <path d="M12 4a6.5 6.5 0 0 0-6.5 6.5c0 3.5-1.5 4.5-2 6a1 1 0 0 0 1 1.5h15a1 1 0 0 0 1-1.5c-.5-1.5-2-2.5-2-6A6.5 6.5 0 0 0 12 4zM12 2v2m-2 17q2 2 4 0"/>
+  </symbol>
+  <symbol id="ic-report" viewBox="0 0 24 24">
+    <path d="M5 3h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-9l-5.5 3v-3.1A3 3 0 0 1 2 16V6a3 3 0 0 1 3-3Z"/>
+    <path d="M12 7v4m0 3.5v.1" stroke-width="2.3"/>
+  </symbol>
+  <symbol id="ic-mail" viewBox="0 0 24 24">
+    <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>
   </symbol>
   <symbol id="ic-settings" viewBox="0 0 24 24">
     <path d="M10 2h4l.8 2.8 2 .9L19.5 5l2 3.5-2 2.1v2.8l2 2.1-2 3.5-2.7-.7-2 .9L14 22h-4l-.8-2.8-2-.9-2.7.7-2-3.5 2-2.1v-2.8l-2-2.1 2-3.5 2.7.7 2-.9z"/>
@@ -3216,7 +3287,8 @@ document.addEventListener("keydown",e=>{
     toggleSections(false);sectionsBtn.focus();
   }
 });
-window.matchMedia("(max-width:860px)").addEventListener("change",()=>toggleSections(false));
+// A narrow layout can paint before its media event. Keep a menu opened during that frame.
+window.matchMedia("(max-width:860px)").addEventListener("change",e=>{if(!e.matches)toggleSections(false)});
 $("#scoreSearch").addEventListener("input",renderScoreboard);
 segWire("range",v=>{state.range=+v;renderOverview()});
 if(!DESKTOP)$("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
@@ -3319,6 +3391,7 @@ function palCommands(){
             {label:"Keyboard shortcuts",symbol:icon("keys"),key:"?",run:showKeys});
   if(desk)cmds.push({label:"Manage collections",symbol:icon("folder"),run:()=>desk.collections()},
                    {label:"Preferences",symbol:icon("settings"),run:()=>$("#preferences").click()},
+                   {label:"Report an issue",symbol:icon("report"),run:()=>$("#reportIssue").click()},
                    {label:"Add repo",symbol:icon("folder"),run:()=>desk.add()},
                    {label:"Tracked findings",symbol:icon("track"),run:()=>{location.hash="tracked"}});
   if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});

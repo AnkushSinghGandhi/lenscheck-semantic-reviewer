@@ -678,7 +678,7 @@ def test_desktop_restores_open_repositories_and_finds_real_issues(tmp_path, monk
                 assert await b.js("document.querySelector('#auditRoot input[type=search]').value") == ""
                 assert await b.js("document.querySelectorAll('#auditRoot .ws-item').length") == expected
             assert not await b.js("!!document.querySelector('#auditRoot [data-assist]')")
-            await b.js("document.querySelector('#preferences').click();document.querySelector('dialog[open] input').click()")
+            await b.js("document.querySelector('#preferences').click();document.querySelector('#aiAssistant').click()")
             await b.wait("document.querySelector('.ai-settings select')", 10)
             await b.js("const pref=document.querySelector('.ai-settings select');pref.value='codex';pref.onchange();"
                        "const model=document.querySelector('.ai-settings input');model.value='demo';model.oninput();"
@@ -1206,6 +1206,245 @@ def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome)
                 assert await b.js("document.querySelectorAll('.side [aria-current=page]').length===1")
             assert not b.errors, b.errors
     try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
+
+
+def test_desktop_incremental_analysis_beta_is_opt_in(tmp_path, chrome):
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    toggle = "document.querySelector('dialog[open] #incrementalAnalysis')"
+
+    async def check():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            for expected in (False, True):
+                await b.go(url)
+                await b.wait("document.querySelector('#preferences')", 10)
+                await b.js("document.querySelector('#preferences').click()")
+                await b.wait(toggle, 5)
+                assert await b.js(toggle + ".checked") is expected
+                assert "Beta" in await b.js(toggle + ".closest('label').innerText")
+                assert "Critical or High" in await b.js("document.querySelector('#reuseWarning').innerText")
+                await b.js(toggle + ".click()")
+                await b.wait("!" + toggle + ".disabled", 10)
+                assert await b.js(toggle + ".checked") is not expected
+                assert await b.js("fetch('api/workspace').then(r=>r.json()).then(x=>x.incremental_analysis)") is not expected
+                await b.js("document.querySelector('dialog[open] .pri').click()")
+                await b.wait("!document.querySelector('dialog[open]')", 5)
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(check())
+    finally:
+        httpd.shutdown()
+
+
+def test_desktop_issue_report_opens_only_the_selected_destination(tmp_path, chrome, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    opened = []
+    monkeypatch.setattr(serve.webbrowser, "open", lambda url, **opts: opened.append(url) or True)
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    project = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
+    address = "ankushsinghgandhi@gmail.com"
+    dialog = "dialog[aria-label=\"Report an issue\"][open]"
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(f"http://127.0.0.1:{httpd.server_port}/dashboard?app")
+            await b.wait("document.querySelector('#reportIssue')", 10)
+            await b.js("document.querySelector('#reportIssue').click()")
+            await b.wait(f"document.querySelector('{dialog}')", 5)
+            assert not opened
+            assert await b.js(f"document.querySelector('{dialog}').innerText.includes('Public')")
+            mail = urlsplit(await b.js("document.querySelector('.report-choice[href^=mailto]').href"))
+            assert mail.scheme == "mailto" and mail.path == address
+            email = parse_qs(mail.query)
+            assert set(email) == {"subject", "body"} and "Steps to reproduce" in email["body"][0]
+            assert str(tmp_path) not in email["body"][0]
+            await b.js("Object.defineProperty(navigator, 'clipboard', {value:{writeText:async t=>window.copied=t}});"
+                       "document.querySelector('.report-email button').click()")
+            await b.wait("window.copied", 5)
+            assert await b.js("window.copied") == address and not opened
+            await b.js("document.querySelector('.report-choice[href^=https]').click()")
+            await b.wait("performance.getEntriesByType('resource').some(e=>e.name.endsWith('/api/open'))", 10)
+            assert opened == [project + "/issues/new/choose"]
+            await b.js(f"document.querySelector('{dialog} .acts button').click();document.querySelector('#commands').click()")
+            await b.js("const q=document.querySelector('#palQ');q.value='Report an issue';q.dispatchEvent(new Event('input'))")
+            await b.wait("document.querySelector('#palList .cmd')?.innerText.includes('Report an issue')", 5)
+            await b.js("document.querySelector('#palList li').click()")
+            await b.wait(f"document.querySelector('{dialog}')", 5)
+            assert await b.js(f"document.querySelector('{dialog} p a').href") == project + "/security/advisories/new"
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
+
+
+def test_desktop_resizes_layout_and_resumes_repository_maps(tmp_path, chrome, monkeypatch):
+    from test_jobs import _post
+    starts = []
+    start = jobs_mod.Jobs._start
+
+    def record(self, spec, key, who):
+        starts.append((spec["kind"], spec["repo"], spec.get("branch")))
+        return start(self, spec, key, who)
+
+    monkeypatch.setattr(jobs_mod.Jobs, "_start", record)
+    repos = [tmp_path / folder / "shop" for folder in ("backend", "orders")]
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    for repo in repos:
+        _shop(repo)
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "init")
+        assert _post(httpd, "/api/workspace", {"action": "add", "repo": str(repo)})[0] == 200
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url + "#overview")
+            await b.wait("document.querySelector('.ws-tiles .ws-divider')", 10)
+            assert await b.js("new Set([...document.querySelectorAll('.ws-tiles .ico')].map(n=>getComputedStyle(n).color)).size") == 4
+            assert await b.js("getComputedStyle(document.querySelector('.ws-tiles button')).borderRadius==='0px' && "
+                              "getComputedStyle(document.querySelector('#addRepo')).borderRadius!=='0px'")
+            nav = "document.querySelector('#sections').offsetWidth"
+            tile = "document.querySelector('.ws-tiles button').offsetWidth"
+            panel = "document.querySelector('.ws-cols section').offsetWidth"
+
+            async def drag(selector, distance):
+                x, y = await b.js("(()=>{const r=document.querySelector('" + selector +
+                                  "').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()")
+                await b.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", buttons=1, clickCount=1)
+                await b.call("Input.dispatchMouseEvent", type="mouseMoved", x=x+distance, y=y, button="left", buttons=1)
+                await b.call("Input.dispatchMouseEvent", type="mouseReleased", x=x+distance, y=y, button="left", clickCount=1)
+
+            await drag(".shell>.ws-divider", 32)
+            assert await b.js(nav) == 252
+            width = await b.js(tile)
+            await drag(".ws-tiles .ws-divider", 36)
+            assert abs(await b.js(tile) - width - 36) <= 1
+            left = await b.js(panel)
+            await b.js("document.querySelector('.ws-cols .ws-divider').focus()")
+            await b.call("Input.dispatchKeyEvent", type="keyDown", key="ArrowLeft")
+            assert abs(await b.js(panel) - left + 12) <= 1
+            await b.call("Page.reload")
+            await b.wait("document.querySelector('.ws-tiles .ws-divider') && " + nav + "===252", 10)
+            assert abs(await b.js(tile) - width - 36) <= 1
+            await b.js("document.querySelector('.ws-tiles .ws-divider').dispatchEvent(new MouseEvent('dblclick'))")
+            assert abs(await b.js(tile) - width) <= 1
+            await b.call("Emulation.setDeviceMetricsOverride", width=390, height=800, deviceScaleFactor=1, mobile=False)
+            assert await b.js("[...document.querySelectorAll('.ws-divider')].every(n=>!n.offsetWidth)")
+            assert await b.js("document.querySelector('main').scrollWidth===document.querySelector('main').clientWidth")
+            await b.call("Emulation.setDeviceMetricsOverride", width=1300, height=720, deviceScaleFactor=1, mobile=False)
+
+            await b.js("document.querySelector('[data-s=map]').click()")
+            await b.wait("document.querySelectorAll('.ws-fallback .ws-repo-tabs a').length===2", 10)
+            assert not starts
+            await b.js("document.querySelector('.ws-fallback .ws-repo-tabs a').click()")
+            ready = "document.querySelector('#mapRoot details.mv-ep')"
+            current = "document.querySelector('#mapRoot .ws-repo-tabs [aria-current]')?.textContent"
+            await b.wait(ready, 30)
+            assert await b.js(current) == "backend/shop"
+            await b.js("""{
+                document.querySelector('#mapRoot [aria-label=Filter] button:nth-child(2)').click();
+                document.querySelector('#mapRoot [aria-label="Entrypoint kind"] button:last-child').click();
+                const field=document.querySelector('#mapRoot input[type=search]');
+                field.value='orders';field.dispatchEvent(new Event('input'));
+                document.querySelector('#mapRoot .mv-ep').open=true;
+            }""")
+            await b.wait("document.querySelector('#mapRoot [data-pin]')", 8)
+            await b.js("document.querySelector('main').scrollTop=150")
+            await b.js("document.querySelector('#mapRoot .ws-repo-tabs a:last-child').click()")
+            await b.wait(current + "==='orders/shop' && " + ready, 30)
+            assert await b.js("document.querySelector('#mapRoot input[type=search]').value") == ""
+            await b.js("""{const input=document.querySelector('#mapRoot input[aria-label=Branch]');
+                input.value='main';input.dispatchEvent(new Event('change'))}""")
+            await b.wait("location.hash.includes('branch=main') && " + ready, 30)
+            _write(repos[0], "new_module.py", "value = 1\n")
+            await b.js("document.querySelector('#mapRoot .ws-repo-tabs a').click()")
+            await b.wait(current + "==='backend/shop' && document.querySelector('#mapRoot [data-pin]')", 15)
+            assert await b.js("document.querySelector('#mapRoot input[type=search]').value") == "orders"
+            assert await b.js("document.querySelector('#mapRoot [aria-label=Filter] [aria-pressed=true]').textContent") == "Critical"
+            assert await b.js("document.querySelectorAll('#mapRoot [aria-label=\"Entrypoint kind\"] [aria-pressed=true]').length") == 1
+            await b.wait("Math.abs(document.querySelector('main').scrollTop-150)<2", 5)
+            assert await b.js("document.querySelector('#mapRoot [role=status]').textContent.includes('changed')")
+            await b.js("document.querySelector('#mapRoot .ws-repo-tabs a:last-child').click()")
+            await b.wait(current + "==='orders/shop' && location.hash.includes('branch=main') && " + ready, 15)
+            assert await b.js("performance.getEntriesByType('resource').filter(e=>e.name.includes('cached=1')).length") >= 2
+            assert starts == [("map", str(repos[0]), None), ("map", str(repos[1]), None), ("map", str(repos[1]), "main")]
+            assert not b.errors, b.errors
+
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
+
+
+def test_desktop_review_uses_visible_branch_defaults_and_reach(tmp_path, chrome):
+    from test_jobs import _post
+    repos = [tmp_path / name for name in ("store", "billing", "orders")]
+    repo = repos[0]
+    for path in repos:
+        _shop(path)
+        _git(path, "init", "-q", "-b", "master")
+        _git(path, "add", "-A")
+        _git(path, "commit", "-qm", "init")
+    _git(repo, "checkout", "-qb", "task_push_monitor")
+    _write(repo, "orders/views.py", "from .models import Order\ndef create(request):\n    Order.objects.all().delete()\n")
+    _git(repo, "commit", "-qam", "change endpoint")
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app#impact"
+    root = "document.querySelector('#impactRoot')"
+    status = root + ".querySelector('[role=status]').textContent"
+    run_review = root + ".querySelector('[data-g=run-review]').click()"
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url)
+            await b.wait(f"{root}.querySelector('[aria-label=Base]')?.value==='master' && "
+                         f"{root}.querySelector('[aria-label=Head]')?.value==='task_push_monitor' && "
+                         f"{root}.querySelectorAll('.ip-others input').length===2", 10)
+            assert await b.js("document.querySelector('#scopeSel').value") == str(repo)
+            # Neither preselected branch emits a change event when the async refs arrive.
+            await b.js(f"{root}.querySelectorAll('.ip-others input').forEach(box=>box.click())")
+            await b.js(run_review)
+            assert "pick a repo" not in (await b.js(status)).lower()
+            await b.wait(f"{root}.querySelector('.verdict .big')", 30)
+            query = await b.js("Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]))")
+            assert (query["repo"], query["base"], query["head"]) == (str(repo), "master", "task_push_monitor")
+            assert set(query["others"].split(",")) == set(map(str, repos[1:]))
+
+            # Clearing one selector must not reuse the last report's branch.
+            await b.js("""{const head=document.querySelector('#impactRoot [aria-label=Head]');
+                head.value='';head.dispatchEvent(new Event('change'))}""")
+            await b.js(run_review)
+            assert "head branch" in (await b.js(status)).lower()
+            assert await b.js("document.activeElement.name") == "head"
+            await b.js("""{const head=document.activeElement;
+                head.value='task_push_monitor';head.dispatchEvent(new Event('change', {bubbles:true}))}""")
+            assert "head branch" not in (await b.js(status)).lower()
+            assert not b.errors, b.errors
+
+    try:
+        for path in repos:
+            assert _post(httpd, "/api/workspace", {"action": "add", "repo": str(path)})[0] == 200
+        assert _post(httpd, "/api/workspace", {"action": "scope", "repo": str(repo)})[0] == 200
         asyncio.run(run())
     finally:
         httpd.shutdown()

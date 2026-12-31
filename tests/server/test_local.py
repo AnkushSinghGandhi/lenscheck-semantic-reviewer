@@ -848,3 +848,78 @@ def test_desktop_reconnect_preserves_library_and_refuses_to_merge(tmp_path, repo
     assert action("workspace", "add")[0] == 200
     assert action("workspace", "reconnect", path=moved)[0] == 400
     assert action("library", "list")[1]["notes"] == []
+
+
+def test_a_repeat_scan_reuses_the_last_one_only_when_the_switch_is_on(repo, tmp_path, monkeypatch):
+    spec = {"kind": "map", "repo": repo, "branch": None}
+    _sha, plain = jobs_mod.run_job(_ctx(tmp_path), spec)
+    assert "run" not in plain                                        # off by default: today's full scan
+    monkeypatch.setenv("LENSCHECK_REUSE", "1")
+    _sha, first = jobs_mod.run_job(_ctx(tmp_path), spec)
+    assert first["run"]["type"] == "full" and first["run"]["why"] == "no snapshot"
+    _write(repo, "NOTE.md", "a new working-tree state with no code change")
+    _sha, second = jobs_mod.run_job(_ctx(tmp_path), spec)           # analyzed in a fresh temporary copy again
+    assert second["run"]["type"] == "incremental" and second["run"]["reused"] == second["total"] > 0
+    strip = lambda d: {k: v for k, v in d.items() if k not in ("run", "sha")}   # noqa: E731
+    assert strip(second) == strip(first) == strip(plain)
+
+
+def test_desktop_incremental_preference_controls_only_local_working_tree_maps(tmp_path, stop, repo, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", desktop=True, local_owner=True)
+    workspace = "/api/workspace"
+    url = "/api/map?" + urlencode({"repo": repo})
+
+    def change(enabled):
+        return _post(server, workspace, {"action": "incremental_analysis", "enabled": enabled})
+
+    def refresh(kind="map", branch=None):
+        # The user's saved preference wins over any flag in an individual job request.
+        status, response = _post(server, "/api/jobs", {"kind": kind, "repo": repo, "branch": branch, "reuse": True})
+        assert status == 202, response
+        queued = response["jobs"][0]
+        assert not queued["note"], queued
+        assert _settle(runner, queued["job"])["state"] == "done"
+        spec = {"kind": kind, "repo": repo, "branch": branch}
+        return runner.store.get(*jobs_mod.target(spec))["data"]
+
+    assert _post(server, workspace, {"action": "add", "repo": repo})[0] == 200
+    assert json.loads(_get(server, workspace)[1])["incremental_analysis"] is False
+    for invalid in (None, "false", 1, []):
+        assert change(invalid)[0] == 400
+    monkeypatch.setenv("LENSCHECK_REUSE", "1")
+    assert "run" not in refresh()
+    monkeypatch.delenv("LENSCHECK_REUSE")
+    assert change(True)[1]["incremental_analysis"] is True
+    assert refresh()["run"]["why"] == "no snapshot"
+    assert "run" not in refresh(branch="main")
+    assert "run" not in refresh(kind="audit")
+
+    # Start another desktop session at the same workspace with a fresh result store.
+    server, runner = _local(tmp_path / "restart", stop, "", desktop=True, local_owner=True,
+                            workspace_path=str(tmp_path / "workspace.json"))
+    state = json.loads(_get(server, workspace)[1])
+    assert state["incremental_analysis"] is True and state["repos"][0]["repo"] == repo
+    assert not runner.by_id
+    first = json.loads(_get(server, url)[1])
+    assert _settle(runner, first["job"])["state"] == "done"
+    warm = json.loads(_get(server, url)[1])["data"]
+    assert warm["run"]["reused"] == warm["total"] > 0
+    assert refresh()["run"]["type"] == "incremental"
+    assert change(False)[1]["incremental_analysis"] is False
+    # Same revision, within the force-refresh cooldown. Turning off must still allow a full scan.
+    full = refresh()
+    assert "run" not in full and full["apps"] == warm["apps"]
+
+
+def test_desktop_returning_to_map_does_not_start_a_job_on_cache_miss(tmp_path, stop, repo):
+    server, runner = _local(tmp_path, stop, "", desktop=True, local_owner=True)
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    url = "/api/map?" + urlencode({"repo": repo})
+    missing = json.loads(_get(server, url + "&cached=1")[1])
+    assert missing["state"] == "missing" and missing["data"] is None and not runner.by_id
+
+    first = json.loads(_get(server, url)[1])
+    assert _settle(runner, first["job"])["state"] == "done"
+    saved = json.loads(_get(server, url + "&cached=1")[1])
+    assert saved["state"] == "fresh" and saved["data"]["total"] > 0
+    assert len(runner.by_id) == 1

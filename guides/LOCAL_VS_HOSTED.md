@@ -123,6 +123,41 @@ to parse or the checkout changes during a recheck, fix the problem and recheck. 
 reopens a verified finding if it appears again. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
 
+### Adjust the workspace
+
+Drag the right edge of the sidebar, the gaps between **Overview** tiles, or the divider between
+**Needs attention** and **Tracked by me**. To use the keyboard, focus a divider with Tab and press
+the left or right arrow. Double-click a divider or press Enter to reset its row or the sidebar.
+The app saves widths in local browser storage. At narrow widths, the layout stacks automatically.
+
+### Switch repository maps
+
+With several repositories open, choose a tab in **Repo map**. The first visit starts an analysis
+if there is no saved result. Each tab remembers its branch, search, filters, expanded endpoints
+and scroll position for the current session. Switching tabs leaves the scope of **Overview** unchanged.
+When files have changed, the app shows the saved map with a warning. Choose **Refresh** to update it
+or rebuild a cleared result. Switching tabs in **Saved APIs** keeps you in saved snapshots.
+
+### Try incremental analysis
+
+**Preferences → Incremental analysis (Beta)** is off by default. The choice applies to all
+local working-tree maps in this workspace, including watchlist map refreshes. It survives a restart.
+The first scan without a usable snapshot runs in full. Later maps can reuse unchanged endpoints from
+a local cache. The map shows how many entries it reused or why it ran a full analysis.
+
+A missed dependency can leave an outdated graph or hide a Critical or High finding. Reuse can slow
+down some repositories. For a fresh result, turn the option off and select **Refresh** in **Repo map**.
+Changing the preference leaves saved reports and running jobs alone. Findings, tracked rechecks,
+change reviews and scans of named branches keep their full analysis.
+
+### Report an issue
+
+Choose **Report an issue** in the sidebar or search for it with **Ctrl+K**. GitHub opens the public
+issue forms for bugs, incorrect findings and feature requests. **Email the maintainer** opens a draft
+in your email app. If you have no mail app configured, use **Copy email** instead. You decide what to
+include and when to submit. Remove sensitive details before sharing. For security issues, use the
+private reporting link in the dialog.
+
 ### Review your uncommitted changes
 
 In **Review changes**, choose **Working tree**. It compares `HEAD` (or a branch or commit you pick) with your

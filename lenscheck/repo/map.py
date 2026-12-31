@@ -133,7 +133,7 @@ def seed_corpus(eps):
     return inv_mod.corpus(cands)
 
 
-def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced", reuse=False):
+def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced", reuse=False, cache=None):
     """Analyze the whole repo → apps, each with its endpoints ranked worst-first + a risk rollup.
     `ref` (a branch / sha) maps a read-only `git archive` snapshot — the working tree is untouched.
     `eps` reuses an existing analysis instead of re-extracting."""
@@ -148,7 +148,9 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced", 
     load_why = None
     if eps is None:
         if reuse:
-            index = RepoIndex(local, record=True)
+            # one absolute root: every recorded file and every later hash is relative to it, whatever the caller passed
+            index = RepoIndex(os.path.abspath(local), record=True)
+            index.cache_id = os.path.abspath(cache) if cache else None   # a copy of the checkout keeps its snapshot
             load_why = incremental.load(index)
             eps = analyze_repo(local, index=index)
             incremental.save(index)
@@ -184,9 +186,9 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced", 
            "apps": apps, "seed": seed_corpus(eps), "kinds": kinds,
            "unread": index.skipped if index is not None else []}    # files this Python could not parse
     if load_why is not None:
-        out["run"] = {"type": "incremental" if index.reuse is not None else "full",
-                      "reused": min(sum(1 for ep in eps if getattr(ep, "lc_reused", False)), len(eps)),
-                      "total": len(eps), "why": load_why}
+        reused = sum(1 for ep in eps if getattr(ep, "lc_reused", False))
+        out["run"] = {"type": "incremental" if reused else "full", "reused": reused,
+                      "total": len(eps), "why": load_why or ("" if reused else "no reusable entries")}
     return out
 
 

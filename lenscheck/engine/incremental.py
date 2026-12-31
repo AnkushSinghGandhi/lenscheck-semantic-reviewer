@@ -6,7 +6,7 @@ import tempfile
 
 from lenscheck.engine import analyzer as A
 
-SCHEMA = 1
+SCHEMA = 2                     # 2: every path is relative to the absolute analysis root
 
 
 def snapshot_dir(root):
@@ -30,19 +30,48 @@ def _write(d, obj):
 
 
 def hashes(index, files):
+    seen = index.__dict__.setdefault("_digests", {})       # one digest per file per run
     out = {}
     for rel in files:
-        try:
-            text = index.source(os.path.join(index.root, rel))
-        except (OSError, UnicodeDecodeError, ValueError):
-            text = None
-        out[rel] = hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest() if text is not None else ""
+        if rel not in seen:
+            try:
+                text = index.source(os.path.join(index.root, rel))
+            except (OSError, UnicodeDecodeError, ValueError):
+                text = None
+            seen[rel] = hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest() if text is not None else ""
+        out[rel] = seen[rel]
     return out
 
 
+def _sound(entries):
+    """Every record is shaped as save() writes it: an endpoint dict and at least one file with its digest."""
+    if not isinstance(entries, dict):
+        return False
+    for e in entries.values():
+        if not isinstance(e, dict) or not isinstance(e.get("ep"), dict):
+            return False
+        deps = e.get("deps")
+        if not isinstance(deps, dict) or not deps or not all(
+                isinstance(f, str) and f and isinstance(h, str) and h for f, h in deps.items()):
+            return False
+        for field in ("e1_route_handler", "e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
+            v = e["ep"].get(field)
+            if not isinstance(v, dict) or v.get("status") not in (A.VERIFIED, A.POTENTIAL, A.UNKNOWN, A.NA):
+                return False
+            if not isinstance(v.get("items"), list) or not all(isinstance(item, str) for item in v["items"]):
+                return False
+            if not isinstance(v.get("note"), str):
+                return False
+    return True
+
+
 def valid(index, entry):
-    """Every file the endpoint read is still there with the same content."""
-    return all(h and hashes(index, [rel])[rel] == h for rel, h in entry["deps"].items())
+    """Every file the endpoint read is still there with the same content (no files listed: not valid)."""
+    deps = entry.get("deps") if isinstance(entry, dict) else None
+    if not isinstance(deps, dict) or not deps:
+        return False
+    current = hashes(index, list(deps))
+    return all(h and current[rel] == h for rel, h in deps.items())
 
 
 def _fact_digests(facts):
@@ -53,7 +82,7 @@ def _fact_digests(facts):
 def load(index):
     """Sets index.reuse when the last snapshot fits this engine and these repo-wide facts; returns why not ("" if it does)."""
     try:
-        with open(os.path.join(snapshot_dir(index.root), "reuse.json"), encoding="utf-8") as f:
+        with open(os.path.join(snapshot_dir(index.cache_id or index.root), "reuse.json"), encoding="utf-8") as f:
             snap = json.load(f)
     except (OSError, ValueError):
         return "no snapshot"
@@ -66,12 +95,14 @@ def load(index):
         new = _fact_digests(index._fingerprint_facts())
         diff = next((k for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)), "")
         return "repo-wide facts changed: " + diff
-    index.reuse = snap.get("entries") or {}
+    if not _sound(snap.get("entries")):
+        return "snapshot unreadable"
+    index.reuse = snap["entries"]
     return ""
 
 
 def save(index):
     facts = index._fingerprint_facts()
-    _write(snapshot_dir(index.root), {
+    _write(snapshot_dir(index.cache_id or index.root), {
         "schema": SCHEMA, "engine": A._engine_sha1(),
         "fingerprint": index.fingerprint(), "facts": _fact_digests(facts), "entries": index.reuse_out})
