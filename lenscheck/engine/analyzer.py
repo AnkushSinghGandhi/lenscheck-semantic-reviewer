@@ -20,6 +20,7 @@ import os
 import re
 import sys
 from collections import namedtuple
+from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
@@ -998,23 +999,71 @@ def _unwrap_view(node):
 _URL_FUNCS = {"path", "re_path", "url"}
 
 
+def _route_return(fn):
+    body = [n for n in fn.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    if len(body) == 1 and isinstance(body[0], ast.Return):
+        return body[0].value
+
+
 def _route_wrapper(index, name):
     """True when repo function `name` just returns `path(route, …)` / `re_path` / `url` with its own first
-    parameter as the route (zulip's `rest_path("realm", PATCH=update_realm)`). Memoized.
-    shortcut: single-return wrappers only; a wrapper that builds several patterns is not recognized."""
+    parameter as the route (zulip's `rest_path("realm", PATCH=update_realm)`). Memoized."""
     memo = index.__dict__.setdefault("_route_wrapper_memo", {})
     if name not in memo:
         memo[name] = False
         for fn, _f, top in index.funcs.get(name, ()):
-            body = [n for n in fn.body if not (isinstance(n, ast.Expr) and isinstance(getattr(n, "value", None), ast.Constant))]
-            if not top or len(body) != 1 or not isinstance(body[0], ast.Return) or not isinstance(body[0].value, ast.Call):
+            c = _route_return(fn) if top else None
+            if not isinstance(c, ast.Call):
                 continue
-            c = body[0].value
             callee = c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
             first = fn.args.args[0].arg if fn.args.args else None
             if callee in _URL_FUNCS and c.args and isinstance(c.args[0], ast.Name) and c.args[0].id == first:
                 memo[name] = True
     return memo[name]
+
+
+class _BindUrlArgs(ast.NodeTransformer):
+    def __init__(self, fn, call):
+        params = [a.arg for a in fn.args.posonlyargs + fn.args.args]
+        self.args = dict(zip(reversed(params), reversed(fn.args.defaults)))
+        self.args.update((a.arg, v) for a, v in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if v is not None)
+        self.args.update(zip(params, call.args))
+        self.args.update((kw.arg, kw.value) for kw in call.keywords)
+
+    def visit_Name(self, node):
+        return self.args.get(node.id, node)
+
+
+def _url_calls(index, path, tree, str_consts):
+    """Expand URL helpers at the call site, never counting their templates as routes.
+    shortcut: only a single return of a literal list or tuple of path/re_path/url calls."""
+    local = {fn.name: fn for fn in tree.body if isinstance(fn, ast.FunctionDef)}
+    templates = set()
+    for fn in local.values():
+        patterns = _route_return(fn)
+        if isinstance(patterns, (ast.List, ast.Tuple, ast.ListComp)):
+            templates.update(ast.walk(patterns))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or node in templates:
+            continue
+        yield node
+        if not isinstance(node.func, ast.Name) or node.func.id in _URL_FUNCS:
+            continue
+        fn = local.get(node.func.id) or index.find_func_imported(node.func.id, path)[0]
+        patterns = _route_return(fn) if fn else None
+        if not isinstance(patterns, (ast.List, ast.Tuple)) or not all(
+                isinstance(c, ast.Call) and _dotted(c.func).split(".")[-1] in _URL_FUNCS and len(c.args) >= 2
+                for c in patterns.elts):
+            continue
+        if any(isinstance(a, ast.Starred) for a in node.args) or any(kw.arg is None for kw in node.keywords):
+            continue
+        bind = _BindUrlArgs(fn, node)
+        for pattern in patterns.elts:
+            call = bind.visit(deepcopy(pattern))
+            route = _fold_str(call.args[0], str_consts)
+            if route is not None and not _unresolved(route):
+                call.args[0] = ast.Constant(value=route)
+                yield ast.copy_location(call, node)
 
 
 def _decorates_patterns(index, name):
@@ -1079,7 +1128,7 @@ def parse_endpoints(index: RepoIndex) -> list:
                 s = _const_str(n.value)
                 if s is not None:
                     str_consts[n.targets[0].id] = s
-        for node in ast.walk(tree):
+        for node in _url_calls(index, path, tree, str_consts):
             if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
                 fname = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
                 if fname not in _URL_FUNCS and node.args and _route_wrapper(index, fname):
@@ -1155,11 +1204,11 @@ def full_routes(index: RepoIndex) -> dict:
                 s = _const_str(n.value)
                 if s is not None:
                     str_consts[n.targets[0].id] = s
-        for node in ast.walk(tree):
+        for node in _url_calls(index, path, tree, str_consts):
             if not (isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))):
                 continue
             fname = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
-            if fname not in {"path", "re_path", "url"} or len(node.args) < 2:
+            if fname not in _URL_FUNCS or len(node.args) < 2:
                 continue
             route, tgt = _resolve_route(node.args[0], str_consts), node.args[1]
             inc = tgt.func if isinstance(tgt, ast.Call) else None
