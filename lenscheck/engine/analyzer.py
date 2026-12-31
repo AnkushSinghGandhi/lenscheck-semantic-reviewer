@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import hashlib
 import json
 import os
 import re
@@ -187,10 +188,71 @@ def _config_auth(index, name):
 
 # ---- repo index ----------------------------------------------------------------------
 
+class _ByName(dict):
+    """name -> [(node, file, ...)]: while an endpoint is recorded, reading an entry records the files it came from."""
+    __slots__ = ("index",)
+
+    def __getitem__(self, key):
+        value = dict.__getitem__(self, key)
+        self.index._touch_entries(value)
+        return value
+
+    def get(self, key, default=None):
+        value = dict.get(self, key, default)
+        if value is not default:
+            self.index._touch_entries(value)
+        return value
+
+    def items(self):
+        for v in dict.values(self):
+            self.index._touch_entries(v)
+        return dict.items(self)
+
+    def values(self):
+        for v in dict.values(self):
+            self.index._touch_entries(v)
+        return dict.values(self)
+
+
+class _ByFile(dict):
+    """file -> {...}: reading a file's entry records that file."""
+    __slots__ = ("index",)
+
+    def __getitem__(self, key):
+        self.index._touch(key)
+        return dict.__getitem__(self, key)
+
+    def get(self, key, default=None):
+        self.index._touch(key)
+        return dict.get(self, key, default)
+
+
+_ENDPOINT_MEMOS = ("_prop_defs", "_attr_models", "_rel_fields", "_col_maps", "_repo_mod_memo",
+                   "_tops", "_imported_memo", "_instance_const_memo", "_model_map_memo", "_is_model_memo",
+                   "_class_bindings_memo", "_ret_cls_memo", "_ret_memo", "_ret_tuple_memo", "_known_models",
+                   "_http_lib_memo", "_key_check_memo", "_self_attr_memo", "_impl_memo")
+
+_ENGINE_SHA1 = None
+
+
+def _engine_sha1():
+    global _ENGINE_SHA1
+    if _ENGINE_SHA1 is None:
+        h = hashlib.sha1()
+        here = os.path.dirname(__file__)
+        for fn in ("analyzer.py", "frameworks.py"):
+            with open(os.path.join(here, fn), "rb") as f:
+                h.update(f.read())
+        _ENGINE_SHA1 = h.hexdigest()
+    return _ENGINE_SHA1
+
+
 class RepoIndex:
     """Parse every .py once; index class + function defs by name, and url path() calls."""
 
-    def __init__(self, root: str, config=None):
+    def __init__(self, root: str, config=None, record=False):
+        self.record = record
+        self._frame = None
         self.root = root
         # a PR review passes the base's config, so a PR cannot change the rules it is checked by
         self.config = load_config(root) if config is None else config
@@ -228,9 +290,95 @@ class RepoIndex:
         self.signal_connects: list = []            # (handler, signal, sender) from `post_save.connect(h, sender=M)`
         self.instance_consts: dict[str, list] = {}  # NAME -> [(Call, file)] for a module-level `NAME = Cls(...)`
         self.model_maps: dict[str, list] = {}       # NAME -> [(models tuple, file)] for `NAME = {k: Model, …}`
+        if record:
+            for name in ("classes", "funcs", "instance_consts", "model_maps"):
+                m = _ByName()
+                m.index = self
+                setattr(self, name, m)
+            for name in ("module_consts", "module_imports", "import_aliases", "from_imports"):
+                m = _ByFile()
+                m.index = self
+                setattr(self, name, m)
         self._sources: dict[str, str] = {}          # path -> text, and path -> module tree: every pass reads and
         self._trees: dict[str, ast.Module] = {}     # parses a file once per run
         self._build()
+
+    def _touch(self, file):
+        if self._frame is not None and file:
+            self._frame.add(file)
+
+    def _touch_entries(self, entries):
+        if self._frame is not None:
+            for e in entries or ():
+                if isinstance(e, tuple) and len(e) > 1 and isinstance(e[1], str):
+                    self._frame.add(e[1])
+
+    def begin(self, *files):
+        """Start recording one endpoint: the memos of other endpoints are dropped so every lookup is redone, and seen."""
+        if not self.record or self._frame is not None:
+            return False
+        for k in _ENDPOINT_MEMOS:
+            self.__dict__.pop(k, None)
+        self._frame = set()
+        for f in files:
+            self._touch(f)
+        return True
+
+    def end(self, ep):
+        if not self.record or self._frame is None:
+            return
+        files = self._frame | ({ep.file} if ep.file else set())
+        self._frame = None
+        ep.lc_deps = sorted({_rel(self, f) if os.path.isabs(f) else f for f in files})
+
+    def fingerprint(self) -> str:
+        def rel(p):
+            return _rel(self, p) if isinstance(p, str) and os.path.isabs(p) else p
+
+        def entries(m):
+            return {n: sorted({rel(e[1]) for e in v}) for n, v in dict.items(m)}
+
+        def scan(k):
+            v = self.__dict__.get(k)
+            if v is None:
+                return None
+            if k == "_router_auth_map":
+                return {f"{rel(f)}|{recv}": val for (f, recv), val in v.items()}
+            return {str(a): str(b) for a, b in v.items()}
+
+        facts = {
+            "py": sys.version_info[:2],
+            "engine": _engine_sha1(),
+            "config": self.config,
+            "classes": entries(self.classes),
+            "funcs": entries(self.funcs),
+            "instance_consts": entries(self.instance_consts),
+            "model_maps": entries(self.model_maps),
+            "global_consts": self.global_consts,
+            "perm_consts": {k: sorted(v) for k, v in self.perm_consts.items()},
+            "default_permissions": self.default_permissions,
+            "drf_present": self.drf_present,
+            "drf_unreadable": self.drf_unreadable,
+            "login_middleware": self.login_middleware,
+            "uses_es": self.uses_es,
+            "recovered": sorted(rel(p) for p in self.recovered),
+            "overloaded": self.overloaded,
+            "far_imports": {rel(f): {a: rel(p) for a, p in sorted(d.items())}
+                            for f, d in sorted(self.far_imports.items())},
+            "mod_parts": {k: [list(t) for t in v] for k, v in self._mod_parts.items()},
+            "pkg_dirs": sorted([list(t) for t in self._pkg_dirs]),
+            "py_names": sorted(self.py_names),
+            "signal_connects": [list(x) for x in self.signal_connects],
+            "url_files": [rel(p) for p in self.url_files],
+            "class_models": self.class_models,
+            "model_tables": self.model_tables,
+            "model_managers": self.model_managers,
+            "named_managers": {k: sorted(v) for k, v in self.named_managers.items()},
+            "scans": {k: scan(k) for k in ("_router_auth_map", "_dep_alias_map", "_annotated_alias_map")},
+            "reverse_rels": (self.reverse_relation("", ""),
+                             sorted(f"{t}|{n}|{s}|{k}" for (t, n), (s, k) in self._reverse_rels.items()))[1],
+        }
+        return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
     def source(self, path):
         if path not in self._sources:
@@ -394,6 +542,7 @@ class RepoIndex:
 
     def consts_for(self, file: str) -> dict:
         """String constants visible in `file`: the repo-wide table, with this module's own on top."""
+        self._touch(file)
         return {**self.global_consts, **self.module_consts.get(file, {})}
 
     def table_for(self, model: str):
@@ -418,7 +567,8 @@ class RepoIndex:
         if rev is None:
             rev = self.__dict__["_reverse_rels"] = {}
             kinds = {"ForeignKey": "fk", "OneToOneField": "o2o", "ManyToManyField": "m2m"}
-            for src, defs in self.classes.items():
+            # a repo-wide table (in the fingerprint), so building it records no files for the endpoint asking
+            for src, defs in dict.items(self.classes):
                 for node, _path in defs[:1]:
                     for st in getattr(node, "body", []):
                         if not (isinstance(st, ast.Assign) and isinstance(st.value, ast.Call) and st.value.args):
@@ -583,7 +733,9 @@ class RepoIndex:
         return self._tops
 
     def find_class(self, name: str, near: str = ""):
-        return _pick(self._visible(self.classes.get(name)), near)
+        node, file = _pick(self._visible(self.classes.get(name)), near)
+        self._touch(file)
+        return node, file
 
     def is_manager(self, model: str, attr: str, _seen=()) -> bool:
         """Is `Model.<attr>` a manager: `objects`, or a name the model or a repo base class assigns one to
@@ -601,7 +753,9 @@ class RepoIndex:
         cands = self.funcs.get(name)
         if cands:
             cands = [(n, p) for (n, p, tl) in cands if tl or not toplevel_only]
-        return _pick(self._visible(cands), near)
+        node, path = _pick(self._visible(cands), near)
+        self._touch(path)
+        return node, path
 
     def find_func_imported(self, name: str, file: str):
         """The module-level `name` that `file` explicitly imports (`from pkg.mod import name [as x]`), when
@@ -610,11 +764,15 @@ class RepoIndex:
         shortcut: module match is by dotted-path suffix (no sys.path / src-layout resolution), so an
         ambiguous match returns nothing and the caller keeps the nearest-directory pick."""
         if not _EXT and (self.recovered or self.overloaded):   # the older walk sees other defs: never memoized
-            return self._find_func_imported(name, file)
+            res = self._find_func_imported(name, file)
+            self._touch(res[1])
+            return res
         memo = self.__dict__.setdefault("_imported_memo", {})
         if (name, file) not in memo:
             memo[(name, file)] = self._find_func_imported(name, file)
-        return memo[(name, file)]
+        res = memo[(name, file)]
+        self._touch(res[1])
+        return res
 
     def _find_func_imported(self, name: str, file: str):
         found = []
@@ -636,11 +794,13 @@ class RepoIndex:
     def imports_for(self, path: str) -> dict:
         """Return {alias: module_file} for relative module imports in `path` (e.g. `from . import rows`).
         Used to resolve `module.fn()` typed calls where the callee is a sibling module, not a class."""
+        self._touch(path)
         return self.module_imports.get(path, {})
 
     def instance_const(self, name: str, near: str = ""):
         """(Cls, {field: model}) of a module-level `NAME = Cls(...)` config object, else None."""
-        call, _ = _pick(self.instance_consts.get(name), near)
+        call, cfile = _pick(self.instance_consts.get(name), near)
+        self._touch(cfile)
         if call is None:
             return None
         memo = self.__dict__.setdefault("_instance_const_memo", {})
@@ -650,10 +810,12 @@ class RepoIndex:
 
     def model_map(self, name: str, near: str = ""):
         """The repo models a module-level `NAME = {…}` config maps to, sorted; () when none."""
+        entries = self.model_maps.get(name)
+        names, mfile = _pick(entries, near)
+        self._touch(mfile)
         memo = self.__dict__.setdefault("_model_map_memo", {})
         key = (name, near)
         if key not in memo:
-            names, _ = _pick(self.model_maps.get(name), near)
             memo[key] = tuple(sorted({n for n in names if _is_model(self, n)})) if names else ()
         return memo[key]
 
@@ -3654,6 +3816,20 @@ def viewset_endpoints(index, prefix, name, near):
 
 
 def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
+    outer = index.begin(near, *index.url_files)
+    ep = None
+    try:
+        ep = _analyze_handler(name, index, near=near, viewset_actions=viewset_actions, url_decos=url_decos)
+        return ep
+    finally:
+        if outer:
+            if ep is not None:
+                index.end(ep)
+            else:
+                index._frame = None
+
+
+def _analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
     """`viewset_actions`: a router-registered viewset serves these action methods (list, create, …) instead
     of get()/post(). It is a new kind of endpoint, so it has no older output to stay compatible with.
     `url_decos`: wrappers the URLconf puts around the view (`login_required(view)`), read like its decorators."""
@@ -4428,13 +4604,18 @@ def _job_ep(index, kind, route, name, method_nodes, path, trigger, self_type=Non
             line=None, owner_file=None, via="", bindings=None):
     """`path`/`line` is where the entrypoint is declared; `owner_file` is where its code lives, when
     that differs (a command whose handle() is inherited from a base in another module)."""
+    outer = index.begin(path)
     ep = Endpoint(route=route, handler=name, kind=kind)
-    ep.file, ep.line, ep.methods = _rel(index, path), line or method_nodes[0].lineno, [trigger]
-    ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
-    ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
-    build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
-                class_methods=class_methods or {}, bindings=bindings, http=False)
-    return ep
+    try:
+        ep.file, ep.line, ep.methods = _rel(index, path), line or method_nodes[0].lineno, [trigger]
+        ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
+        ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
+        build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
+                    class_methods=class_methods or {}, bindings=bindings, http=False)
+        return ep
+    finally:
+        if outer:
+            index.end(ep)
 
 
 def _inherited_methods(index, cls_name, _stack=(), near="", resolve=False):
