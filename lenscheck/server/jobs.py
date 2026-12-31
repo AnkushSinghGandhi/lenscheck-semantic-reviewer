@@ -567,6 +567,7 @@ class Jobs:
         self.resolver = resolver or local_sha
         self.slots = threading.Semaphore(workers)
         self.lock = threading.Lock()
+        self.on_finished = None
         self.by_key = {}        # result key -> its latest job
         self.by_id = {}
         self.forced = {}        # (who, key) -> when they last forced a refresh
@@ -614,6 +615,12 @@ class Jobs:
                 with self.lock:
                     job.update(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now())
                     job["_at"] = time.time()
+            if self.on_finished:
+                try:
+                    self.on_finished(spec, self._view(job), began)
+                except (OSError, ValueError):
+                    # Optional desktop history cannot change the outcome of an analysis.
+                    print("Could not record scan history.", file=sys.stderr)
 
     def submit(self, spec, who="", force=False):
         """Queue a job for this result. Returns (job view, why): why is "" when queued, else "running" (one is

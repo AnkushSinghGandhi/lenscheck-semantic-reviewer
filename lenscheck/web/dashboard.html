@@ -133,6 +133,16 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-flag{color:var(--mut);font-size:12.5px}
   .ws-error{color:var(--crit);margin:8px 0;overflow-wrap:anywhere}
   .ws-error:empty{display:none}
+  .lib-tabs{overflow-x:auto;white-space:nowrap}
+  .lib-fields{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+  .lib-fields input{min-width:min(210px,100%);flex:1}
+  .lib-fields select{max-width:100%}
+  .lib-members{display:grid;gap:10px;max-height:40vh;overflow:auto;padding:8px 0}
+  .lib-members label{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+  .lib-row .detail .chip{margin-left:8px}
+  .lib-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;color:var(--mut)}
+  .lib-row:first-child{border-top:0}
+  @media(max-width:650px){.lib-row{flex-wrap:wrap}.lib-row .ws-actions{width:100%}}
   .ws-tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 18px}
   .ws-tabs a{font-weight:550;color:var(--mut);padding:0 0 10px}
   .ws-tabs [aria-current]{border-bottom:2px solid var(--acc);color:var(--fg)}
@@ -3226,12 +3236,12 @@ function go(s,p){p=p||{};ROUTED=location.hash;
     p=desk.enter(s,p);
   }
   if(APP&&s!==state.section)scrollTopOfView();
-  if(!SECTIONS.includes(s))s="overview";state.section=s;
+  if(!SECTIONS.includes(s)&&!desk?.valid(s))s="overview";state.section=s;
   if($("#sections").classList.contains("open")){
     toggleSections(false);
     $("#main").focus({preventScroll:true});
   }
-  SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
+  (desk?[...SECTIONS,"library","search"]:SECTIONS).forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
   $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
   if(APP){const l=$('.nav-item[data-s="'+s+'"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
   tip.hide();
@@ -3274,7 +3284,10 @@ function palCommands(){
   cmds.push({label:"Open command palette",symbol:icon("search"),key:"Ctrl+K",run:palOpen},
             {label:"Reload data",symbol:icon("refresh"),key:"Ctrl+R",run:load},
             {label:"Keyboard shortcuts",symbol:icon("keys"),key:"?",run:showKeys});
-  if(desk)cmds.push({label:"Preferences",symbol:icon("settings"),run:()=>$("#preferences").click()},
+  if(desk)cmds.push({label:"Manage collections",symbol:icon("folder"),run:()=>desk.collections()},
+                   {label:"Saved traces",symbol:icon("flow"),run:()=>{location.hash="library?tab=traces"}},
+                   {label:"Scan history",symbol:icon("track"),run:()=>{location.hash="library?tab=runs"}},
+                   {label:"Preferences",symbol:icon("settings"),run:()=>$("#preferences").click()},
                    {label:"Add repo",symbol:icon("folder"),run:()=>desk.add()},
                    {label:"Tracked findings",symbol:icon("track"),run:()=>{location.hash="tracked"}});
   if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});
@@ -3298,6 +3311,8 @@ function showKeys(){
 function palRender(){
   const q=$("#palQ").value.trim().toLowerCase(),ul=$("#palList");
   PAL=palCommands().filter(c=>c.run!==palOpen&&(!q||c.label.toLowerCase().includes(q)));
+  if(desk&&q)PAL.push({label:"Search workspace for “"+q+"”",symbol:icon("search"),hint:"search",
+    run:()=>{location.hash=hashOf("search",{q})}});
   PALI=Math.min(PALI,Math.max(PAL.length-1,0));
   ul.textContent="";
   PAL.forEach((c,i)=>ul.append(el("li",{role:"option",id:"pal-"+i,"aria-selected":String(i===PALI),onclick:()=>palRun(i)},

@@ -108,6 +108,9 @@
   function onView(v) {
     if (!S) return;
     S.result = v;
+    S.opts.querySelector("[data-save-trace]")?.remove();
+    if (L.desktop && v.data?.flow?.steps?.length && !v.data.ambiguous && !S.p.others)
+      S.opts.append(L.desktop.library.saveTrace(S.p, v));
     explainButton();
     S.status.textContent = LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;

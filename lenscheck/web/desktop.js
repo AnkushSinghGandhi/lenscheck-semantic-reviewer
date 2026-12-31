@@ -3,7 +3,7 @@ window.createDesktop = function (L, config, go) {
   "use strict";
   const { el, $, $$, icon, hashOf } = L;
   const labels = { overview: "Overview", impact: "Review changes", audit: "Findings", map: "Repo map",
-    flow: "Trace flow", inv: "Repository rules", crossrepo: "Cross-repo", tracked: "Tracked" };
+    flow: "Trace flow", inv: "Repository rules", crossrepo: "Architecture", search: "Global search", library: "Library", tracked: "Tracked" };
   const subtitles = {
     impact: "Compare branches, commits or merges. Select other repositories to check downstream effects.",
     map: "Explore endpoints, background jobs and the data they touch.",
@@ -36,9 +36,16 @@ window.createDesktop = function (L, config, go) {
       r.repo.split("/").slice(-depth).join("/") === chunks.slice(-depth).join("/"))) depth++;
     return chunks.slice(-depth).join("/");
   }
-  const selected = () => data.scope || (data.repos.length === 1 ? data.repos[0].repo : "");
-  const inScope = row => data.repos.some(r => r.repo === row.repo && (!data.scope || data.scope === r.repo));
-  const openRepos = () => data.repos.filter(r => !unavailable(r)).map(r => r.repo);
+  const library = window.createLibrary(L, { api, name, button, dialog, link, update, navigate });
+  const group = () => data.collections?.find(g => g.id === data.collection);
+  const groupScope = () => group() ? "collection:" + group().id : data.scope;
+  const inGroup = r => !group() || group().members.includes(r.repo);
+  const selected = () => {
+    const repos = data.repos.filter(inGroup);
+    return data.scope || (repos.length === 1 ? repos[0].repo : "");
+  };
+  const inScope = row => data.repos.some(r => r.repo === row.repo && inGroup(r) && (!data.scope || data.scope === r.repo));
+  const openRepos = () => data.repos.filter(r => inGroup(r) && !unavailable(r)).map(r => r.repo);
   const isRemote = repo => !!data.repos.find(r => repo === r.repo && r.remote);
   const ref = r => r.branch || (r.current ? r.current + " · working tree" : "Working tree");
   const valid = s => config.views.includes(s) && Object.hasOwn(labels, s);
@@ -71,6 +78,12 @@ window.createDesktop = function (L, config, go) {
     const buttons = [];
     for (const key of config.views) {
       if (!valid(key)) continue;
+      if (key === "library" || key === "search") {
+        $("#main").append(el("section", { id: "s-" + key, hidden: true, "aria-label": labels[key] }));
+        buttons.push(el("button", { class: "nav-item", type: "button", "data-s": key, onclick: () => navigate(key) },
+          icon(key === "library" ? "folder" : "search"), el("span", { class: "lbl" }, labels[key])));
+        continue;
+      }
       const b = $('.nav-item[data-s="' + key + '"]');
       if (key === "inv") buttons.push(el("div", { class: "grp" }, "More tools"));
       if (key !== "tracked") {
@@ -95,7 +108,14 @@ window.createDesktop = function (L, config, go) {
       head.after(el("div", { class: "ws-tabs" }, link("All findings", "audit", {}, ""),
         link("Tracked by me", "tracked", {}, "")));
     }
-    scope.addEventListener("change", () => select(scope.value));
+    scope.addEventListener("change", () => {
+      if (scope.value === "manage") {
+        scope.value = groupScope();
+        library.collections(data, group());
+      } else if (scope.value.startsWith("collection:")) {
+        update({ action: "select_collection", id: scope.value.slice(11) }, view).catch(fail);
+      } else select(scope.value);
+    });
     scope.after(button([icon("folder"), "Add repo"], () => add(), "", { id: "addRepo" }));
     document.documentElement.classList.add("workspace-ready");
   }
@@ -103,9 +123,12 @@ window.createDesktop = function (L, config, go) {
   function toolbar() {
     scope.replaceChildren(el("option", { value: "" }, "All repos (" + data.repos.length + ")"),
       ...data.repos.map(r => el("option", { value: r.repo }, name(r.repo) + (r.branch || r.current ? " · " + (r.branch || r.current) : ""))));
+    for (const g of data.collections || []) scope.append(el("option", { value: "collection:" + g.id },
+      g.name + " (" + g.members.length + ")"));
+    scope.append(el("option", { value: "manage" }, "Manage collections…"));
     scope.hidden = !data.repos.length;
-    scope.value = data.scope || "";
-    scope.title = data.scope || "All open repositories";
+    scope.value = groupScope() || "";
+    scope.title = group()?.name || data.scope || "All open repositories";
     $("#addRepo").hidden = !data.repos.length;
   }
 
@@ -211,7 +234,7 @@ window.createDesktop = function (L, config, go) {
     const errors = [];
     try {
       try { await load(); } catch (_) {}
-      if (data) repos = repos.map(r => data.repos.find(x => x.repo === r.repo) || r);
+      if (data) repos = repos.map(r => data.repos.find(x => x.repo === r.repo)).filter(Boolean);
       for (const r of repos.filter(r => !unavailable(r) && !busy(r))) {
         if (r.watching) {
           try {
@@ -254,7 +277,7 @@ window.createDesktop = function (L, config, go) {
   function enter(section, p) {
     clearTimeout(timer);
     if (section === "overview" && view && view !== "overview") refreshOnReturn();
-    if (section !== view) $("#assistPanel")?.close();
+    $("#assistPanel")?.close();
     view = section;
     params = { ...p };
     delete params.explain;
@@ -275,7 +298,7 @@ window.createDesktop = function (L, config, go) {
         params = {};
         if (repo) message = "Add or reconnect the repository before opening this report.";
       }
-    } else { scope.value = data.scope; scope.title = data.scope || "All open repositories"; }
+    } else { scope.value = groupScope(); scope.title = group()?.name || data.scope || "All open repositories"; }
     return params;
   }
 
@@ -284,6 +307,15 @@ window.createDesktop = function (L, config, go) {
     const host = $("#s-" + section);
     $$(".ws-fallback").forEach(n => n.remove());
     $$("#main > section > .ws-suspended").forEach(n => n.classList.remove("ws-suspended"));
+    if (section === "library" || section === "search") {
+      const holder = el("div");
+      host.replaceChildren(holder);
+      load().then(ok => {
+        if (ok && holder.isConnected && view === section)
+          return library.render(holder, data.repos.filter(r => inScope(r) && r.state !== "blocked"), p, section === "search");
+      }).catch(fail);
+      return false;
+    }
     if (section === "overview" && !data.repos.length) {
       host.replaceChildren(el("div", { class: "ws-empty" }, icon("folder"), el("h1", { id: "h-overview" }, "Open a repository"),
         el("p", null, "Review changes and track findings across your local projects. Add another repository at any time."),
@@ -321,11 +353,18 @@ window.createDesktop = function (L, config, go) {
     const count = severity => current.length ? problems.filter(f => f.sev === severity).length : "—";
     const comparable = current.filter(r => r.base && r.base_state === "fresh");
     const coverage = current.length + " of " + repos.length + (repos.length === 1 ? " repository current" : " repositories current");
-    const scanLabel = repos.length === 1 ? "Scan repo" : "Scan all";
+    const scanLabel = repos.length === 1 ? "Scan repo" : group() ? "Scan collection" : "Scan all";
+    function reviewScan() {
+      if (!group() || repos.length === 1) return scan(repos);
+      const d = dialog("Scan " + group().name);
+      d.body.append(noteList(), el("div", { class: "acts" }, button("Cancel", d.close),
+        button("Scan selected", () => { d.close(); scan(available); }, "pri")));
+      function noteList() { return el("ul", null, available.map(r => el("li", null, name(r.repo), " · ", ref(r)))); }
+    }
     const title = el("div", { class: "head" }, el("div", null, el("h1", { id: "h-overview" }, "Overview"),
       el("p", { role: "status" }, coverage, repos.some(busy) ? " · Scanning…" : "")),
       el("div", { class: "ws-actions" }, button([icon("refresh"), "Reload"], refresh),
-        button(scanLabel, () => scan(repos), "pri", { disabled: !available.length })));
+        button(scanLabel, reviewScan, "pri", { disabled: !available.length })));
     const metric = (label, symbol, n, note, section, args) => button([
       el("div", { class: "label" }, icon(symbol), label), el("div", { class: "val" }, String(n)),
       el("span", { class: "note" }, note)], () => navigate(section, args), "card tile ws-action",
@@ -476,6 +515,8 @@ window.createDesktop = function (L, config, go) {
       actions.append(button("Ask AI", () => window.previewExplanation({ kind: "audit", repo: f.repo,
         branch: f.branch, sha: f.sha, finding: { kind, route, rule, handler, loc } }), "", { "data-assist": "finding" }));
     }
+    actions.append(button("Add note", () => library.editNote({ kind: "finding", repo: f.repo, branch: f.branch || "",
+      sha: f.sha, title: f.route || f.handler || f.rule, route: f.route || "" })));
     return el("div", { class: "ws-item" }, L.sevBadge(severities[f.sev]), el("div", { class: "detail" },
       el("strong", null, f.route || f.handler || f.rule), f.new ? el("span", { class: "chip acc" }, "New") : null,
       el("div", { class: "rmeta" }, [name(f.repo), f.branch || "Working tree", f.loc, f.rule].filter(Boolean).join(" · ")),
@@ -483,5 +524,5 @@ window.createDesktop = function (L, config, go) {
       f.known ? el("p", { class: "note" }, "Existing rule exception") : null,
       (f.unknowns || []).map(u => el("div", { class: "note" }, u)), actions));
   }
-  return { load, assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
+  return { load, library, collections: () => library.collections(data, group()), assistance: () => enabled, ready: () => !!data, valid, enter, render, selected, add, openRepos, isRemote, inScope };
 };

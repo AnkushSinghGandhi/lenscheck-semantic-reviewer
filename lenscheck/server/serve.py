@@ -45,7 +45,7 @@ from lenscheck.repo import map as map_repo           # noqa: E402
 from lenscheck.rules import policy as policy_mod                           # noqa: E402
 from lenscheck.server import access as access_mod                           # noqa: E402
 from lenscheck.server import jobs as jobs_mod                               # noqa: E402
-from lenscheck.server import assistance, picker, workspace
+from lenscheck.server import assistance, library, picker, workspace
 from lenscheck.server.dashboard import _write_json as dash_write            # noqa: E402
 from lenscheck.gitutil import is_url, git_toplevel, sh, current_branch   # noqa: E402
 
@@ -165,8 +165,13 @@ def make_handler(cfg):
     developer = bool(cfg.get("desktop"))
     if developer and (not local_session or not cfg.get("jobs") or cfg.get("app") == "dashboard"):
         raise ValueError("The desktop profile requires a local, loopback-only server.")
+    if developer:
+        cfg["jobs"].on_finished = lambda spec, job, began: library.record(cfg, spec, job, began)
     chooser = picker.command() if local_session else None
-    assistant = assistance.Assistance() if local_session else None
+    def compare_saved(body, allowed):
+        return workspace.bookmarks(cfg, {**body, "action": "compare"}, allowed)
+
+    assistant = assistance.Assistance(compare_saved if developer else None) if local_session else None
     picker_lock = threading.Lock()
     recent = []   # repos picked or analyzed during this local session
 
@@ -894,10 +899,10 @@ def make_handler(cfg):
                         html = html.replace('<!-- local assistance -->', '<script src="assistance.js"></script>')
                     if developer:
                         html = html.replace('<html lang="en">', '<html lang="en" data-shell="app" data-profile="desktop">')
-                        html = html.replace('<!-- desktop assets -->', '<script src="desktop.js"></script>')
+                        html = html.replace('<!-- desktop assets -->', '<script src="library.js"></script><script src="desktop.js"></script>')
                     return self._send(200, html, "text/html; charset=utf-8")
-                if developer and path == "/desktop.js":
-                    with open(os.path.join(HERE, "web", "desktop.js"), "rb") as f:
+                if developer and path in ("/desktop.js", "/library.js"):
+                    with open(os.path.join(HERE, "web", path[1:]), "rb") as f:
                         return self._send(200, f.read(), "application/javascript; charset=utf-8")
                 if local_session and path == "/assistance.js":
                     with open(os.path.join(HERE, "web", "assistance.js"), "rb") as f:
@@ -1073,7 +1078,7 @@ def make_handler(cfg):
             if bp and path.startswith(bp):
                 path = path[len(bp):] or "/"
             if developer:
-                if path not in ("/api/jobs", "/api/repos/pick", "/api/open", "/api/workspace", "/api/bookmarks", "/api/tracked", "/api/assist"):
+                if path not in ("/api/jobs", "/api/repos/pick", "/api/open", "/api/workspace", "/api/bookmarks", "/api/library", "/api/tracked", "/api/assist"):
                     return self._json(404, {"error": "Action unavailable in desktop mode."})
                 if not self._same_origin() or self.headers.get("X-Lenscheck") != "1":
                     return self._json(403, {"error": "Request must come from the local app."})
@@ -1104,11 +1109,12 @@ def make_handler(cfg):
                         return self._json(200, assistant.handle(cfg["jobs"], json.loads(raw), self._repo_id_ok))
                     except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
                         return self._json(400, {"error": str(exc)})
-                if developer and path in ("/api/workspace", "/api/bookmarks"):
+                if developer and path in ("/api/workspace", "/api/bookmarks", "/api/library"):
                     if self.headers.get_content_type() != "application/json":
                         return self._json(415, {"error": "send application/json"})
                     try:
-                        handle = workspace.bookmarks if path == "/api/bookmarks" else workspace.change
+                        handle = {"/api/workspace": workspace.change, "/api/bookmarks": workspace.bookmarks,
+                                  "/api/library": library.handle}[path]
                         return self._json(200, handle(cfg, json.loads(raw), self._repo_ok))
                     except (ValueError, OSError) as exc:
                         return self._json(400, {"error": str(exc)})

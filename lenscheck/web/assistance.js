@@ -92,12 +92,17 @@
     const { el, desktop } = window.LC;
     const panel = el("dialog", { id: "assistPanel", class: "lc", "aria-label": "Ask AI" });
     const task = el("select", { class: "inp", "aria-label": "Task", onchange: preview },
-      el("option", { value: "explain" }, "Explain this " + (selection.kind === "audit" ? "finding" : "flow")),
+      el("option", { value: "explain" }, "Explain this " + (selection.kind === "comparison" ? "change" : selection.kind === "audit" ? "finding" : "flow")),
       el("option", { value: "verify" }, "What should I verify?"), el("option", { value: "tests" }, "Suggest tests"));
     const snippets = el("input", { type: "checkbox", onchange: preview });
     const settings = el("div"), heading = el("h2", null, "Ask AI");
+    let previous = "";
+    const question = el("textarea", { class: "inp", rows: 2, maxlength: 600, oninput: preview,
+      placeholder: "Optional question about this evidence", "aria-label": "Question" });
+    const include = el("input", { type: "checkbox", onchange: preview });
+    const context = el("label", { class: "ai-enable" }, include, "Include previous answer (up to 4,000 characters)");
     const fields = el("fieldset", { class: "ai-controls" }, settings, el("label", null, "Task", task),
-      el("label", { class: "ai-enable" }, snippets, "Include source snippets"));
+      question, selection.kind === "comparison" ? null : el("label", { class: "ai-enable" }, snippets, "Include source snippets"));
     const payload = el("pre", { tabindex: 0 }), response = el("div", { role: "status" });
     const close = el("button", { class: "btn", onclick: () => panel.close() }, "Cancel");
     const send = el("button", { class: "btn pri", disabled: true, onclick: submit }, "Send");
@@ -127,13 +132,15 @@
       response.textContent = "";
       if (!agent) return;
       send.textContent = "Send to " + agent.name;
-      notice.textContent = (snippets.checked ? "Check snippets for secrets. " : "Source snippets excluded. ") +
+      notice.textContent = (selection.kind === "comparison" ? "Includes change labels and identifiers. " : "") +
+        (snippets.checked ? "Check snippets for secrets. " : "Source snippets excluded. ") +
         (agent.id === "ollama" ? "Sent to local Ollama." : "Your agent processes this prompt. Usage charges may apply.");
       payload.textContent = "Preparing the preview…";
       timer = setTimeout(async () => {
         try {
           const result = await post({ ...selection, action: "preview", task: task.value,
-            agent: agent.id, model, snippets: snippets.checked });
+            agent: agent.id, model, snippets: snippets.checked, question: question.value,
+            previous: include.checked ? previous : "" });
           if (mine !== version || !panel.open) {
             post({ action: "cancel", ticket: result.ticket }).catch(() => {});
             return;
@@ -170,6 +177,18 @@
               payload.scrollTop += range.getBoundingClientRect().top - payload.getBoundingClientRect().top - 12;
             } }, "Evidence " + id))));
         }
+        previous = result.notes.map(n => n.text).join("\n").slice(0, 4000);
+        response.append(el("button", { class: "btn", onclick: () => {
+          fields.disabled = fields.hidden = send.hidden = false;
+          if (manage) manage.hidden = manage.disabled = false;
+          heading.textContent = "Ask a follow-up";
+          question.value = "";
+          snippets.checked = include.checked = false;
+          fields.append(context);
+          close.textContent = "Cancel";
+          preview();
+          question.focus();
+        } }, "Ask a follow-up"));
         heading.textContent = agent.name + " review";
         close.textContent = "Close";
         send.hidden = fields.hidden = true;
@@ -186,6 +205,7 @@
       }
     }
     picker(settings, (choice, value) => {
+      if (agent && choice.id !== agent.id) include.checked = false;
       agent = choice; model = value; preview();
     }).catch(e => { response.textContent = e.message; });
   };

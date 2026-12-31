@@ -159,6 +159,45 @@ Ctrl + wheel, drag to pan); selecting a change highlights both ends of its path;
 how much history is stored, and **Clean up** previews which old automatic versions it would remove (saved,
 baseline, reviewed and latest versions stay) before you confirm.
 
+### Find and keep local evidence
+
+Use **Global search** or type a query into **Ctrl+K** and choose **Search workspace**. Search reads
+the last maps and findings for the configured branches, plus saved APIs, traces and personal notes.
+Results include endpoint handlers, models and tables represented in the map. A missing map is listed
+separately. Search never schedules analysis. Open **Repo map** to build or refresh a missing map.
+
+**Library** brings together saved APIs, watched APIs, saved traces, notes and scan history. Use
+**Save trace** on a single-repository flow to keep its overview, steps and timeline. Reopening a saved
+trace works after the result cache is cleared. Snapshots omit embedded source excerpts and screenshots.
+**Add note** attaches local text to a finding, endpoint, saved API or saved trace. Notes keep the recorded
+revision. A link to the live endpoint or finding can show a newer result. Deleting a saved trace or API
+keeps its notes. Edit or delete notes from the Notes tab.
+
+The desktop app stores notes, trace snapshots and up to 200 recent scan records per checkout in
+`library.db` beside `workspace.json`. Scan history starts with this version and records the outcome,
+duration and available revision. It does not retain full reports. Removing a checkout from the workspace
+hides its records. Add the same path again to see them.
+
+### Group repositories
+
+Choose **Manage collections** in the repository selector. Name a collection, check the repositories
+and save. A checkout can appear in several collections. Use the same menu to rename, duplicate or
+delete a collection. The selected collection filters Overview, Findings, Library and Global search.
+Review the checkout list before a collection scan. Deleting a collection leaves the repositories intact.
+
+### Explore relationships and coverage
+
+In **Architecture**, explicitly add two or more repositories to the comparison. Filter the service graph
+by repository or relationship. Expand a row in the evidence table for the matched locations. Partial
+HTTP and task matches need verification. A shared table alone establishes no direct call between services.
+
+In **Repo map**, expand **Test coverage** and choose a coverage.py JSON report. Supply the exact revision
+of the report if the file lacks `meta.revision`. Only use the displayed working-tree fingerprint when the
+report was collected from that same tree. Lenscheck compares the supplied revision string with the map.
+It cannot independently verify the origin of an imported report. Paths must be repository-relative or
+absolute under the checkout. Measurements describe the handler and graph evidence lines recorded in the
+map. Unmeasured lines are unknown. The report stays in the current view and clears when the map changes.
+
 ### Optional AI Assistant
 
 In **Preferences**, enable **AI Assistant**. Select a default agent and optionally a model.
@@ -166,6 +205,11 @@ Lenscheck remembers your choices for this browser profile and local server addre
 checks the local CLI or lists models on the local Ollama server. It sends no prompt and does not verify
 a provider login. Sign in through your CLI. Lenscheck has no separate AI subscription or API key form.
 Your provider’s usage terms and charges apply.
+
+When comparing two complete saved API versions with changes, choose **Ask about this change**.
+The prompt includes labels from the saved comparison, which may contain project identifiers.
+Use **Ask a follow-up** to ask about the same evidence. Including the previous answer is optional
+and requires a fresh preview. Personal notes are excluded.
 
 Open **Ask AI** on a current Critical or High finding or a single-repository trace. Choose an explanation,
 verification steps or a test suggestion. Switch agents and models for this request without changing your

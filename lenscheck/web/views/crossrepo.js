@@ -89,11 +89,77 @@
     return !q || [t.table, t.database || ""].concat(eps.map(e => e.route + " " + e.handler + " " + e.loc)).join(" ").toLowerCase().includes(q);
   }
 
+  // Table access is a relation to a data store. It does not imply an API call between services.
+  function architecture(data) {
+    const edges = [];
+    for (const [kind, links] of [["HTTP", data.api_links], ["Task", data.task_links]]) {
+      for (const l of links || []) edges.push({ from: l.from_repo, to: l.to_repo, kind,
+        match: l.match === "exact" ? "Exact" : "Partial · verify",
+        via: l.call || l.dispatch, evidence: [l.from.handler, l.from.dispatch_loc || l.from.loc,
+          l.to.handler || l.to.task, l.to.loc || l.to.route].filter(Boolean).join(" · ") });
+    }
+    for (const t of data.shared_tables) {
+      for (const [repo, access] of Object.entries(t.by_repo)) {
+        for (const [kind, eps] of [["Writes", access?.written_by], ["Reads", access?.read_by]]) {
+          if (eps?.length) edges.push({ from: repo, to: [t.database, t.table].filter(Boolean).join("."),
+            kind, match: "Shared table", via: t.table,
+            evidence: eps.map(e => [e.route, e.handler, e.loc].filter(Boolean).join(" ")).join(" · ") });
+        }
+      }
+    }
+    const pick = (label, values) => el("select", { class: "inp", "aria-label": label, onchange: drawLinks },
+      el("option", { value: "" }, label), values.map(value => el("option", { value }, short(value))));
+    const repo = pick("All services", data.repos), kind = pick("All relationships", ["HTTP", "Task", "Writes", "Reads"]);
+    const graph = el("div", { class: "mv-graph" }), list = el("div");
+    function drawLinks() {
+      const visible = edges.filter(e => (!repo.value || [e.from, e.to].includes(repo.value)) &&
+        (!kind.value || e.kind === kind.value));
+      const connections = new Map();
+      for (const edge of visible) {
+        const key = JSON.stringify([edge.from, edge.to, edge.kind, edge.match]);
+        if (!connections.has(key)) connections.set(key, { ...edge, count: 0 });
+        connections.get(key).count++;
+      }
+      const nodes = [], lines = [], ids = new Map();
+      const node = (type, value) => {
+        const key = JSON.stringify([type, value]);
+        if (!ids.has(key)) {
+          const id = "n" + nodes.length;
+          ids.set(key, id);
+          nodes.push({ id, type, label: short(value) });
+        }
+        return ids.get(key);
+      };
+      for (const e of [...connections.values()].slice(0, 30)) {
+        const toType = e.match === "Shared table" ? "table" : "cache";
+        const label = e.kind + (e.match.startsWith("Partial") ? " ?" : "") + (e.count > 1 ? " ×" + e.count : "");
+        // A middle node gives each relation its own row even when the endpoints coincide.
+        const via = "via" + nodes.length;
+        nodes.push({ id: via, type: "handler", label });
+        lines.push({ from: node("route", e.from), to: via }, { from: via, to: node(toType, e.to) });
+      }
+      graph.innerHTML = nodes.length ? LCGraph.draw({ nodes, edges: lines }) : "";
+      graph.querySelectorAll("[data-g]").forEach(n => n.removeAttribute("data-g"));
+      const labels = ["From", "Relationship", "Target", "Evidence"];
+      const table = el("table", { class: "t" }, el("thead", null, el("tr", null,
+        labels.map(t => el("th", { scope: "col" }, t)))), el("tbody", null, visible.map(e =>
+        el("tr", null, el("td", null, short(e.from)), el("td", null, e.kind, el("div", { class: "note" }, e.match)),
+          el("td", null, short(e.to)), el("td", null, el("details", null, el("summary", null, e.via), e.evidence))))));
+      list.replaceChildren(el("p", { class: "note", role: "status" }, visible.length + " relationships · read left to right. " +
+        "A question mark means a partial match." + (connections.size > 30 ? " First 30 groups drawn. Filter to narrow the graph." : "")),
+        el("div", { class: "tw" }, table));
+    }
+    drawLinks();
+    return el("section", { class: "card", "data-architecture": "" }, el("h2", null, "Service relationships"),
+      el("div", { class: "lib-fields" }, repo, kind), graph, list);
+  }
+
   function draw() {
     const D = S.data, b = S.body, sum = D.summary || {};
     b.textContent = "";
     b.append(el("p", { class: "note" }, D.repos.map(short).join(" · ") + " — " + (sum.shared_tables || 0) + " shared tables · " +
       (sum.api_links || 0) + " API calls · " + (sum.task_links || 0) + " task links"));
+    if (L.desktop) b.append(architecture(D));
     if (S.route || S.table) {
       const hits = D.shared_tables.filter(touches).length;
       b.append(el("p", { class: "note" }, "Opened from ", el("code", null, S.route || S.table), ": " + hits + " shared table" +

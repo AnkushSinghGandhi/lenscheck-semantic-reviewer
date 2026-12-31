@@ -1,6 +1,7 @@
 """The desktop workspace. Reading it never queues work, fetches a remote or settles a tracked finding."""
 import json
 import os
+import secrets
 import sqlite3
 import subprocess
 import threading
@@ -12,7 +13,7 @@ from lenscheck.repo import map as repo_map
 from lenscheck.rules import policy
 from lenscheck.server import dashboard, history, jobs
 
-VIEWS = ("overview", "impact", "audit", "map", "flow", "inv", "crossrepo", "tracked")
+VIEWS = ("overview", "impact", "audit", "map", "flow", "crossrepo", "search", "library", "inv", "tracked")
 KINDS = ("audit", "review", "map", "flow", "invariants", "blame", "crossrepo")
 LOCK = threading.Lock()
 RECOVERY = "Saved API history could not be loaded. Showing saved snapshots read-only; reload to retry."
@@ -67,23 +68,55 @@ def change(cfg, body, allowed):
         data = read(cfg)
         repos = data["repos"]
         item = next((r for r in repos if r["repo"] == repo), None)
-        if action == "add":
+        if action in ("collection", "remove_collection", "select_collection"):
+            groups = data.setdefault("collections", [])
+            key = body.get("id")
+            group = next((g for g in groups if g["id"] == key), None)
+            if not group and (key or action != "collection"):
+                raise ValueError("This collection is no longer available.")
+            if action == "remove_collection":
+                groups.remove(group)
+                if data.get("collection") == key:
+                    data["collection"] = ""
+            else:
+                if action == "collection":
+                    name, members = body.get("name"), body.get("members")
+                    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or any(
+                            g is not group and g["name"].casefold() == name.strip().casefold() for g in groups):
+                        raise ValueError("Choose a unique name up to 60 characters.")
+                    valid = {r["repo"] for r in repos if allowed(r["repo"])}
+                    if not isinstance(members, list) or not members or not all(
+                            isinstance(m, str) and m in valid for m in members):
+                        raise ValueError("Select at least one open repository.")
+                    if not group:
+                        group = {"id": secrets.token_hex(10)}
+                        groups.append(group)
+                    group.update(name=name.strip(), members=list(dict.fromkeys(members)))
+                data.update(collection=group["id"], scope="")
+        elif action == "add":
             repo = validate(repo, allowed)
             if not any(r["repo"] == repo for r in repos):
                 repos.append({"repo": repo, "branch": "", "base": ""})
+            data.pop("collection", None)
             data["scope"] = repo if len(repos) == 1 else ""
         elif action == "scope" and (item or repo == ""):
+            data.pop("collection", None)
             data["scope"] = repo
         elif not item:
             raise ValueError("This repository is no longer open.")
         elif action == "remove":
             repos.remove(item)
+            for group in data.get("collections", []):
+                if repo in group["members"]:
+                    group["members"].remove(repo)
             if data.get("scope") == repo:
                 data["scope"] = ""
         elif action == "reconnect":
             replacement = validate(body.get("path"), allowed)
             if any(r != item and r["repo"] == replacement for r in repos):
                 raise ValueError("This repository is already open.")
+            for group in data.get("collections", []):
+                group["members"] = [replacement if m == repo else m for m in group["members"]]
             item.update(repo=replacement, branch="", base="")
             if data.get("scope") == repo:
                 data["scope"] = replacement
@@ -191,6 +224,8 @@ def summary(cfg, allowed, tracked):
                 repo = entry["repo"]
                 history.reconcile(conn, runner.store, repo, entry.get("current") or "")
                 views = history.views(conn, runner.store, repo, _resolver(cfg, repo))
+                entry["bookmarks"] = [{k: v.get(k) for k in ("id", "route", "handler", "methods", "branch",
+                                      "sha", "watch", "state", "computed_at", "stale")} for v in views]
                 entry["watching"] = sum(v["watch"] for v in views)
                 all_views.extend(views)
             data["watched"] = history.inbox(all_views)

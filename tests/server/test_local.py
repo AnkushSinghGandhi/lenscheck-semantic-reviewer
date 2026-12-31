@@ -505,6 +505,13 @@ def test_watched_api_keeps_versions_and_reports_a_new_write_until_reviewed(tmp_p
     assert purge["state"] == "changed" and not purge["watch"] and len(purge["versions"]) == 2
     assert item["endpoint"] == first["endpoint"] and item["status"] == "Changed in latest map"
     assert {i["route"]: i["versions"] for i in request(server, "list")["items"]}["orders/"] == item["versions"]
+    request_ai = dict(action="preview", kind="comparison", id=item["id"], before=item["reviewed_id"],
+                      after=item["latest_id"], repo=repo, task="verify", question="What changed?")
+    code, result = _post(server, "/api/assist", request_ai)
+    assert code == 200 and "write Refund" in result["prompt"] and "What changed?" in result["prompt"]
+    assert repo not in result["prompt"] and "D1" in result["ids"]
+    assert _post(server, "/api/assist", dict(request_ai, before=purge["latest_id"]))[0] == 400
+    assert _post(server, "/api/assist", dict(request_ai, snippets=True))[0] == 400
     diff = request(server, "compare", id=item["id"])
     assert diff["before"]["id"] == item["reviewed_id"] and diff["after"]["id"] == item["latest_id"]
     assert any((c["category"], c["change"], c["label"]) == ("Data", "added", "write Refund")
@@ -692,3 +699,67 @@ def test_a_working_tree_review_needs_a_local_checkout_and_takes_no_head(tmp_path
     with pytest.raises(RuntimeError, match="The working tree needs a local checkout."):
         jobs_mod._run_review(_ctx(tmp_path), {"kind": "review", "repo": "https://github.com/acme/shop",
                                               "base": "HEAD", "worktree": True}, repo)
+
+
+def test_desktop_library_uses_retained_evidence_and_checkout_boundaries(tmp_path, repo, stop, monkeypatch):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+
+    def library(action, **params):
+        return _post(server, "/api/library", {"repo": repo, "action": action, **params})
+
+    assert library("list")[0] == 400
+    assert _post(server, "/api/workspace", {"action": "add", "repo": repo})[0] == 200
+    assert _post(server, "/api/library", {"action": "list", "repo": repo}, {"Origin": "https://example.org"})[0] == 403
+    assert library("index")[1] == {"map": None}
+    for spec in (dict(kind="map", repo=repo), dict(kind="flow", repo=repo, q="purge")):
+        job, _ = runner.submit(spec)
+        assert _settle(runner, job)["state"] == "done"
+    rec = runner.store.get(*jobs_mod.target(spec))
+    fields = dict(spec, sha=rec["sha"], computed_at=rec["computed_at"])
+    assert library("save_trace", **dict(fields, sha="old"))[0] == 400
+    assert library("save_trace", **dict(fields, explain=True))[0] == 400
+    key = library("save_trace", **fields)[1]["id"]
+    assert library("note", kind="trace", title="purge", text=" ", ref=key, sha=rec["sha"])[0] == 400
+    note = library("note", kind="trace", title="purge", text="check access", ref=key, sha=rec["sha"])[1]["id"]
+    assert library("note", id=note, text="verify permissions")[0] == 200
+    path = tmp_path / "library.db"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert any("Order" in row["symbols"] for row in library("index")[1]["map"]["rows"])
+    os.unlink(runner.store._path(*jobs_mod.target(spec)))
+    server, runner = _local(tmp_path / "restart", stop, "", local_owner=True, desktop=True,
+                            workspace_path=str(tmp_path / "workspace.json"))
+    monkeypatch.setattr(runner, "view", lambda *args: pytest.fail("unexpected job view"))
+    monkeypatch.setattr(runner, "submit", lambda *args: pytest.fail("unexpected job"))
+    data = library("open_trace", id=key)[1]["data"]
+    assert data["flow"]["steps"] and "sources" not in data
+    assert not any("screens" in p for p in data["story"])
+    saved = library("list")[1]
+    assert saved["notes"][0]["body"] == "verify permissions"
+    assert {r["kind"] for r in saved["runs"]} == {"flow", "map"}
+    assert library("remove_trace", id=key)[0] == 200
+    assert library("open_trace", id=key)[0] == 400
+    assert library("remove_note", id=note)[0] == 200
+    assert not library("list")[1]["notes"]
+
+
+def test_desktop_collections_share_checkouts(tmp_path, repo, stop):
+    server, runner = _local(tmp_path, stop, "", local_owner=True, desktop=True)
+
+    def change(action, **fields):
+        return _post(server, "/api/workspace", dict(action=action, **fields))
+
+    assert change("add", repo=repo)[0] == 200
+    assert change("collection", name="Unknown", members=["missing"])[0] == 400
+    first = change("collection", name="Checkout", members=[repo, repo])[1]
+    key = first["collection"]
+    assert first["collections"][0]["members"] == [repo]
+    assert change("collection", name="checkout", members=[repo])[0] == 400
+    second = change("collection", name="Payments", members=[repo])[1]
+    assert len(second["collections"]) == 2
+    assert change("collection", id=key, name="Store", members=[repo])[0] == 200
+    assert change("scope", repo=repo)[1]["scope"] == repo
+    assert change("select_collection", id=key)[1]["scope"] == ""
+    assert json.loads(_get(server, "/api/workspace")[1])["collection"] == key
+    final = change("remove_collection", id=key)[1]
+    assert not final["collection"] and len(final["repos"]) == len(final["collections"]) == 1
+    assert not runner.by_key

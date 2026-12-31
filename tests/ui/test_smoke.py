@@ -676,6 +676,13 @@ def test_desktop_restores_open_repositories_and_finds_real_issues(tmp_path, monk
             await b.js("document.querySelector('#assistPanel .pri').click()")
             await b.wait("document.querySelector('#assistPanel').innerText.includes('Verify the controller.')", 10)
             assert prompts == [("gemini", "", prompt)]
+            await b.js("[...document.querySelectorAll('#assistPanel button')].find(b=>b.textContent==='Ask a follow-up').click()")
+            await b.wait(ready, 8)
+            assert "Verify the controller." not in await b.js("document.querySelector('#assistPanel pre').textContent")
+            await b.js("document.querySelector('#assistPanel .ai-controls > label:last-child input[type=checkbox]').click()")
+            await b.wait(ready, 8)
+            assert "Verify the controller." in await b.js("document.querySelector('#assistPanel pre').textContent")
+            assert len(prompts) == 1
             await b.js("document.querySelector('#assistPanel').close()")
             await b.wait("!document.querySelector('#assistPanel')", 5)
             await b.js("document.querySelector('#auditRoot [data-assist]').click()")
@@ -1057,3 +1064,64 @@ def test_desktop_reviews_uncommitted_changes_without_touching_git(tmp_path, monk
     finally:
         httpd.shutdown()
 
+
+
+def test_desktop_library_search_trace_coverage_and_collections(tmp_path, chrome):
+    from test_jobs import _post
+    repos = [tmp_path / "store", tmp_path / "backoffice"]
+    httpd = _serve_local(tmp_path, "", desktop=True)
+    url = f"http://127.0.0.1:{httpd.server_port}/dashboard?app"
+    for repo in repos:
+        _shop(repo)
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "init")
+        assert _post(httpd, "/api/workspace", {"action": "add", "repo": str(repo)})[0] == 200
+
+    async def run():
+        async with websockets.connect(chrome, max_size=None) as ws:
+            b = Browser(ws)
+            await b.call("Runtime.enable")
+            await b.call("Page.enable")
+            await b.go(url + "#map?repo=" + str(repos[0]) + "&q=orders/")
+            await b.wait("document.querySelector('#mapRoot [data-pin]')", 20)
+            await b.js("""const file=document.querySelector('[aria-label="Coverage JSON"]'), dt=new DataTransfer();
+                dt.items.add(new File([JSON.stringify({files:{"orders/views.py":{executed_lines:[4],missing_lines:[5]}}})],
+                    "coverage.json"));file.files=dt.files;
+                const rev=document.querySelector('[aria-label="Coverage revision"]');
+                rev.value='other';file.closest('details').querySelector('button').click()""")
+            await b.wait("document.querySelector('[data-coverage]')?.textContent==='Coverage outdated'", 5)
+            await b.js("""const nextFile=document.querySelector('[aria-label="Coverage JSON"]');
+                nextFile.files=dt.files;
+                document.querySelector('[aria-label="Coverage revision"]').value=nextFile.closest('details').querySelector('code').textContent;
+                nextFile.closest('details').querySelector('button').click()""")
+            await b.wait("document.querySelector('[data-coverage]')?.textContent.includes('measured')", 5)
+            await b.js("document.querySelector('#mapRoot .mv-ep').open=true")
+            await b.wait("document.querySelector('#mapRoot [data-pin]')", 5)
+            await b.js("document.querySelector('#mapRoot [data-pin]').nextElementSibling.click()")
+            await b.js("document.querySelector('dialog[open] textarea').value='Order note';document.querySelector('dialog[open] .pri').click()")
+            await b.wait("!document.querySelector('dialog[open]')", 5)
+            await b.js("document.querySelector('[data-s=search]').click()")
+            await b.wait("document.querySelector('#s-search').innerText.includes('Order note')", 10)
+            assert await b.js("document.querySelector('#s-search').innerText.includes('orders/')")
+            await b.js("const scope=document.querySelector('#scopeSel');scope.value='manage';scope.dispatchEvent(new Event('change'))")
+            await b.js("""document.querySelector('dialog[open] input').value='Checkout';
+                document.querySelector('.lib-members input').click();document.querySelector('dialog[open] .pri').click()""")
+            await b.wait("document.querySelectorAll('.ws-repos tbody tr').length===1 && !document.querySelector('#s-overview').hidden", 8)
+            await b.js("location.hash='flow?repo=" + str(repos[0]) + "&q=create'")
+            await b.wait("document.querySelector('[data-save-trace] button')", 15)
+            await b.js("document.querySelector('[data-save-trace] button').click()")
+            await b.wait("document.querySelector('[data-save-trace] a')", 5)
+            await b.js("performance.clearResourceTimings();document.querySelector('[data-save-trace] a').click()")
+            await b.wait("document.querySelector('#s-library .lcflow')", 10)
+            assert not await b.js(r"performance.getEntriesByType('resource').some(e=>/api\/(flow|map|jobs|source|refs)\b/.test(e.name))")
+            await b.js("location.hash='library?tab=runs'")
+            await b.wait("document.querySelector('#s-library .lib-row')", 5)
+            await b.js("location.hash='crossrepo?repos=" + ",".join(map(str, repos)) + "'")
+            await b.wait("document.querySelector('[data-architecture] svg')", 20)
+            assert await b.js("document.querySelector('[data-architecture] table').innerText.includes('Shared table')")
+            assert not b.errors, b.errors
+    try:
+        asyncio.run(run())
+    finally:
+        httpd.shutdown()
