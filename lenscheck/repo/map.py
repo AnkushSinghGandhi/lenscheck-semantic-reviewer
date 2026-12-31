@@ -14,6 +14,7 @@ import os
 import tempfile
 
 from lenscheck.rules import invariants as inv_mod
+from lenscheck.engine import incremental
 from lenscheck.engine.analyzer import RepoIndex, analyze_repo
 from lenscheck.review.diff import (endpoint_risk, resolve_mode, auth_str, items, ops_of, is_open, unknowns, build_graph,
                      task_enqueues, inline_scripts, CRIT, HIGH, MED, LOW)
@@ -132,7 +133,7 @@ def seed_corpus(eps):
     return inv_mod.corpus(cands)
 
 
-def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced"):
+def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced", reuse=False):
     """Analyze the whole repo → apps, each with its endpoints ranked worst-first + a risk rollup.
     `ref` (a branch / sha) maps a read-only `git archive` snapshot — the working tree is untouched.
     `eps` reuses an existing analysis instead of re-extracting."""
@@ -144,8 +145,18 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced"):
         out.update(repo=repo, ref=ref)
         return out
     apps_index = resolve_apps(local)
-    index = RepoIndex(local) if eps is None else None
-    eps = analyze_repo(local, index=index) if eps is None else eps
+    load_why = None
+    if eps is None:
+        if reuse:
+            index = RepoIndex(local, record=True)
+            load_why = incremental.load(index)
+            eps = analyze_repo(local, index=index)
+            incremental.save(index)
+        else:
+            index = RepoIndex(local)
+            eps = analyze_repo(local, index=index)
+    else:
+        index = None
     enqueues = task_enqueues(eps)       # the blast radius doesn't stop at the async boundary
     buckets = {}
     for ep in eps:
@@ -169,9 +180,14 @@ def build_map(repo, risky=False, app=None, ref=None, eps=None, mode="balanced"):
     kinds = {}
     for ep in eps:
         kinds[ep.kind] = kinds.get(ep.kind, 0) + 1
-    return {"repo": repo, "total": len(eps), "shown": sum(len(a["endpoints"]) for a in apps),
-            "apps": apps, "seed": seed_corpus(eps), "kinds": kinds,
-            "unread": index.skipped if index is not None else []}    # files this Python could not parse
+    out = {"repo": repo, "total": len(eps), "shown": sum(len(a["endpoints"]) for a in apps),
+           "apps": apps, "seed": seed_corpus(eps), "kinds": kinds,
+           "unread": index.skipped if index is not None else []}    # files this Python could not parse
+    if load_why is not None:
+        out["run"] = {"type": "incremental" if index.reuse is not None else "full",
+                      "reused": min(sum(1 for ep in eps if getattr(ep, "lc_reused", False)), len(eps)),
+                      "total": len(eps), "why": load_why}
+    return out
 
 
 def _counts_str(c):

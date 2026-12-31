@@ -134,6 +134,14 @@ class Endpoint:
     task_writes: list = field(default_factory=list)
     money_word: str = ""      # the repo config's money word in its route (a job's: route + handler), severity only
 
+    @classmethod
+    def from_dict(cls, d):
+        d = dict(d)
+        for k in ("e1_route_handler", "e2_auth", "e3_db_tables", "e4_external", "e5_async", "e6_pii", "e7_cache"):
+            if isinstance(d.get(k), dict):
+                d[k] = Edge(**d[k])
+        return cls(**d)
+
 
 # ---- repo config -----------------------------------------------------------------------
 
@@ -253,6 +261,9 @@ class RepoIndex:
     def __init__(self, root: str, config=None, record=False):
         self.record = record
         self._frame = None
+        self.reuse = None
+        self.reuse_out = {}
+        self.reused = 0
         self.root = root
         # a PR review passes the base's config, so a PR cannot change the rules it is checked by
         self.config = load_config(root) if config is None else config
@@ -331,7 +342,7 @@ class RepoIndex:
         self._frame = None
         ep.lc_deps = sorted({_rel(self, f) if os.path.isabs(f) else f for f in files})
 
-    def fingerprint(self) -> str:
+    def _fingerprint_facts(self):
         def rel(p):
             return _rel(self, p) if isinstance(p, str) and os.path.isabs(p) else p
 
@@ -345,6 +356,16 @@ class RepoIndex:
             if k == "_router_auth_map":
                 return {f"{rel(f)}|{recv}": val for (f, recv), val in v.items()}
             return {str(a): str(b) for a, b in v.items()}
+
+        # build the repo-wide lazy tables now so the fingerprint is the same before and after analysis
+        old, self._frame = self._frame, None
+        try:
+            _annotated_aliases(self)
+            from lenscheck.engine import frameworks as F
+            F._router_auth(self)
+            F._dep_aliases(self)
+        finally:
+            self._frame = old
 
         facts = {
             "py": sys.version_info[:2],
@@ -378,7 +399,10 @@ class RepoIndex:
             "reverse_rels": (self.reverse_relation("", ""),
                              sorted(f"{t}|{n}|{s}|{k}" for (t, n), (s, k) in self._reverse_rels.items()))[1],
         }
-        return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        return facts
+
+    def fingerprint(self) -> str:
+        return hashlib.sha256(json.dumps(self._fingerprint_facts(), sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
     def source(self, path):
         if path not in self._sources:
@@ -3815,18 +3839,43 @@ def viewset_endpoints(index, prefix, name, near):
     return eps
 
 
+def _reuse_or(index, key, compute):
+    """In record mode with a loaded snapshot, a still-valid endpoint is rebuilt from it; else it is analyzed.
+    Either way the result is kept for the next snapshot."""
+    if not index.record:
+        return compute()
+    from lenscheck.engine import incremental
+    k = json.dumps(key, sort_keys=True, default=str)
+    entry = (index.reuse or {}).get(k)
+    if entry is not None and incremental.valid(index, entry):
+        ep = Endpoint.from_dict(entry["ep"])
+        ep.lc_deps = sorted(entry["deps"])
+        ep.lc_reused = True
+        index.reused += 1
+    else:
+        ep = compute()
+    index.reuse_out[k] = {"ep": to_dict(ep), "deps": incremental.hashes(index, ep.lc_deps)}
+    return ep
+
+
 def analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
-    outer = index.begin(near, *index.url_files)
-    ep = None
-    try:
-        ep = _analyze_handler(name, index, near=near, viewset_actions=viewset_actions, url_decos=url_decos)
-        return ep
-    finally:
-        if outer:
-            if ep is not None:
-                index.end(ep)
-            else:
-                index._frame = None
+    key = ["h", name, _rel(index, near) if near and os.path.isabs(near) else near,
+           sorted(viewset_actions) if viewset_actions is not None else None,
+           [ast.dump(d) for d in url_decos]]
+
+    def compute():
+        outer = index.begin(near, *index.url_files)
+        ep = None
+        try:
+            ep = _analyze_handler(name, index, near=near, viewset_actions=viewset_actions, url_decos=url_decos)
+            return ep
+        finally:
+            if outer:
+                if ep is not None:
+                    index.end(ep)
+                else:
+                    index._frame = None
+    return _reuse_or(index, key, compute)
 
 
 def _analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_actions=None, url_decos=()) -> Endpoint:
@@ -4604,18 +4653,24 @@ def _job_ep(index, kind, route, name, method_nodes, path, trigger, self_type=Non
             line=None, owner_file=None, via="", bindings=None):
     """`path`/`line` is where the entrypoint is declared; `owner_file` is where its code lives, when
     that differs (a command whose handle() is inherited from a base in another module)."""
-    outer = index.begin(path)
-    ep = Endpoint(route=route, handler=name, kind=kind)
-    try:
-        ep.file, ep.line, ep.methods = _rel(index, path), line or method_nodes[0].lineno, [trigger]
-        ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
-        ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
-        build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
-                    class_methods=class_methods or {}, bindings=bindings, http=False)
-        return ep
-    finally:
-        if outer:
-            index.end(ep)
+    key = ["j", kind, route, name, _rel(index, path), trigger, self_type, line,
+           _rel(index, owner_file) if owner_file else None, via,
+           [m.name for m in method_nodes], sorted(class_methods or {}), repr(bindings)]
+
+    def compute():
+        outer = index.begin(path)
+        ep = Endpoint(route=route, handler=name, kind=kind)
+        try:
+            ep.file, ep.line, ep.methods = _rel(index, path), line or method_nodes[0].lineno, [trigger]
+            ep.e1_route_handler = Edge(VERIFIED, [f"{name} @ {ep.file}:{ep.line}"] + ([via] if via else []))
+            ep.e2_auth = Edge(NA, note=f"not reachable over HTTP — runs as a {kind}")
+            build_edges(ep, method_nodes, index, owner_file or path, self_type=self_type,
+                        class_methods=class_methods or {}, bindings=bindings, http=False)
+            return ep
+        finally:
+            if outer:
+                index.end(ep)
+    return _reuse_or(index, key, compute)
 
 
 def _inherited_methods(index, cls_name, _stack=(), near="", resolve=False):
