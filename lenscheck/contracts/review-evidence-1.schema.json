@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReviewEvidenceV1",
+  "description": "A small, versioned record of what a Lenscheck review analyzed.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema",
+    "version",
+    "producer",
+    "pr",
+    "base",
+    "head",
+    "worktree",
+    "mode",
+    "config_digest",
+    "accepted_digest",
+    "complete",
+    "unread",
+    "ignored",
+    "verdict"
+  ],
+  "properties": {
+    "schema": {
+      "description": "The contract name.",
+      "type": "string",
+      "const": "lenscheck.review-evidence"
+    },
+    "version": {
+      "description": "The contract version, major.minor.",
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "producer": {
+      "description": "The tool and engine that produced this record.",
+      "type": "object",
+      "required": ["name", "version", "engine"],
+      "properties": {
+        "name": {
+          "description": "The producing tool.",
+          "type": "string",
+          "const": "lenscheck"
+        },
+        "version": {
+          "description": "The producing tool's version.",
+          "type": "string"
+        },
+        "engine": {
+          "description": "Fingerprint of the extraction engine.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$"
+        }
+      }
+    },
+    "pr": {
+      "description": "The pull request number, when reviewing a PR.",
+      "type": ["integer", "null"]
+    },
+    "base": {
+      "description": "Full commit id of the base revision.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "head": {
+      "description": "Full commit id of the head revision, or a working-tree id.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64}|wt-[0-9a-f]{32})$"
+    },
+    "worktree": {
+      "description": "Whether the head is the working tree on disk.",
+      "type": "boolean"
+    },
+    "mode": {
+      "description": "How unknown logins are ranked and how much the comment shows.",
+      "type": "string",
+      "enum": ["strict", "balanced", "quiet"]
+    },
+    "config_digest": {
+      "description": "Digest of the repo config the review used (the base branch's), or null.",
+      "type": ["string", "null"],
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "accepted_digest": {
+      "description": "Digest of the accepted findings the review honored, or null.",
+      "type": ["string", "null"],
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "complete": {
+      "description": "Whether every changed file the review had to read was parsed.",
+      "type": "boolean"
+    },
+    "unread": {
+      "description": "Changed files the review could not parse.",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "ignored": {
+      "description": "Changed files skipped by the config's ignore_paths.",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "verdict": {
+      "description": "The review's headline severity and counts per severity.",
+      "type": "object",
+      "required": ["severity", "counts"],
+      "properties": {
+        "severity": {
+          "description": "The worst severity to check.",
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low"]
+        },
+        "counts": {
+          "description": "Number of items to check per severity.",
+          "type": "object",
+          "required": ["critical", "high", "medium", "low"],
+          "properties": {
+            "critical": {"description": "Critical items to check.", "type": "integer", "minimum": 0},
+            "high": {"description": "High items to check.", "type": "integer", "minimum": 0},
+            "medium": {"description": "Medium items to check.", "type": "integer", "minimum": 0},
+            "low": {"description": "Low items to check.", "type": "integer", "minimum": 0}
+          }
+        }
+      }
+    }
+  }
+}

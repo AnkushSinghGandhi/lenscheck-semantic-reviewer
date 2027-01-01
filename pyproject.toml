@@ -29,8 +29,11 @@ lenscheck = "lenscheck.cli:main"
 
 [tool.setuptools]
 packages = ["lenscheck", "lenscheck.engine", "lenscheck.review", "lenscheck.rules", "lenscheck.repo",
-            "lenscheck.server", "lenscheck.web"]
-package-data = { "lenscheck.web" = ["*.html", "*.js", "views/*.js"] }
+            "lenscheck.server", "lenscheck.web", "lenscheck.contracts"]
+
+[tool.setuptools.package-data]
+"lenscheck.web" = ["*.html", "*.js", "views/*.js"]
+"lenscheck.contracts" = ["*.json", "fixtures/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
