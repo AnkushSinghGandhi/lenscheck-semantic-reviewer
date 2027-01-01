@@ -273,9 +273,10 @@ jobs:
     <tr><td><code>mode</code></td><td><code>balanced</code></td><td><code>strict</code> (an unknown login is 🔴, every item listed), <code>balanced</code> (🟠 “verify”), or <code>quiet</code> (the comment shows only 🔴/🟠). A confirmed 🔴 is 🔴 in every mode; the settings file’s mode wins.</td></tr>
     <tr><td><code>invariants</code></td><td>—</td><td>Path to a confirmed invariants JSON to enforce.</td></tr>
     <tr><td><code>comment</code></td><td><code>true</code></td><td>Post the review as a sticky PR comment.</td></tr>
-    <tr><td><code>inline</code></td><td><code>true</code></td><td>Pin each finding on its exact changed line.</td></tr>
+    <tr><td><code>inline</code></td><td><code>false</code></td><td>Pin each finding on its exact changed line.</td></tr>
     <tr><td><code>label</code></td><td><code>true</code></td><td>Apply one <code>lenscheck:*</code> triage label (needs <code>issues: write</code>).</td></tr>
     <tr><td><code>scan_deps</code></td><td><code>true</code></td><td>Scan bumped dependencies for new capabilities via PyPI.</td></tr>
+    <tr><td><code>upload_sarif</code></td><td><code>false</code></td><td>Upload the full report to GitHub code scanning (needs <code>security-events: write</code>, and GitHub Advanced Security on private repos).</td></tr>
     <tr><td><code>policy</code></td><td>—</td><td>Branch rules: <code>github:OWNER/REPO/PATH@REF</code> or a path. Decides, per PR base branch, whether to run and the <code>fail_on</code>.</td></tr>
     <tr><td><code>policy_token</code></td><td><code>github_token</code></td><td>Token that can read the policy repo.</td></tr>
   </table>

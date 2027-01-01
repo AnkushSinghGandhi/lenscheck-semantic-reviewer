@@ -661,9 +661,10 @@ Every input:
 | `fail_on` | `none` | `violation` fails the build on a broken rule; `crit` fails on any 🔴. |
 | `invariants` | *(none)* | Path to a confirmed rules file to enforce. |
 | `comment` | `true` | Post the sticky summary comment. |
-| `inline` | `true` | Also post inline comments on changed lines. ([inline](#the-finding-is-not-next-to-the-code)) |
+| `inline` | `false` | Also post inline comments on changed lines. ([inline](#the-finding-is-not-next-to-the-code)) |
 | `label` | `true` | Apply one `lenscheck:*` label. ([label](#a-queue-of-prs-is-hard-to-triage)) |
 | `scan_deps` | `true` | Scan bumped dependencies against PyPI. Set `false` to skip the network (findings become ⚠). ([deps](#a-dependency-bump-quietly-gains-new-powers)) |
+| `upload_sarif` | `false` | Upload the full report to GitHub code scanning. Needs `security-events: write`, and GitHub Advanced Security on private repos. |
 
 The findings arrive as the PR comment, inline comments and the label, on any repo, public or private, and
 an org-wide roll-up is available via `lenscheck digest` (below).
