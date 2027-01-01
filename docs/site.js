@@ -1,5 +1,5 @@
-// Start the redesigned site in light mode. Only an explicit choice here overrides it.
-// The inline head script applies that choice before the first paint.
+// Follow the system theme until the reader picks one here. Their choice is remembered.
+// The inline head script applies the same rule before the first paint.
 const root = document.documentElement;
 const themeButton = document.querySelector('.lc-theme:not(.menu-toggle)');
 
@@ -22,15 +22,17 @@ themeButton.addEventListener('click', () => {
   try { localStorage.setItem('lc-site-theme', root.dataset.theme || 'light'); } catch {}
 });
 syncTheme();
-// Back/forward navigation can restore a page with the old theme.
-window.addEventListener('pageshow', event => {
-  if (!event.persisted) return;
-  try {
-    if (localStorage.getItem('lc-site-theme') === 'dark') root.dataset.theme = 'dark';
-    else delete root.dataset.theme;
-  } catch {}
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  let choice;
+  try { choice = localStorage.getItem('lc-site-theme'); } catch {}
+  if (choice ? choice === 'dark' : systemDark.matches) root.dataset.theme = 'dark';
+  else delete root.dataset.theme;
   syncTheme();
-});
+}
+systemDark.addEventListener('change', applyTheme);
+// Back/forward navigation can restore a page with the old theme.
+window.addEventListener('pageshow', event => { if (event.persisted) applyTheme(); });
 
 const menu = document.querySelector('.menu-toggle');
 const pages = document.getElementById('pages');
