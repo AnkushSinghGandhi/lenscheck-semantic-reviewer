@@ -57,6 +57,9 @@ outputs:
   review_sarif:
     description: 'Path to the generated SARIF file (GitHub code scanning)'
     value: 'pr_review.sarif'
+  review_evidence:
+    description: 'Path to the review evidence JSON (ReviewEvidenceV1)'
+    value: 'pr_review.evidence.json'
   ran:
     description: "false when the branch rules turned the review off for this PR's base branch"
     value: ${{ steps.policy.outputs.run || 'true' }}
@@ -115,7 +118,7 @@ runs:
         LENSCHECK_MODE: ${{ inputs.mode }}                # the policy's mode, when it sets one, wins
         LENSCHECK_REPORT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --comment pr_comment.md --json pr_review.json --sarif pr_review.sarif"
+        CMD="lenscheck review ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} --pr ${{ github.event.pull_request.number }} --out pr_review.md --comment pr_comment.md --json pr_review.json --sarif pr_review.sarif --evidence pr_review.evidence.json"
         if [ -n "${{ inputs.invariants }}" ]; then CMD="$CMD --invariants ${{ inputs.invariants }}"; fi
         if [ "$FAIL_ON" != "none" ]; then CMD="$CMD --fail-on $FAIL_ON"; fi
         echo "$CMD"; eval "$CMD"
@@ -134,6 +137,7 @@ runs:
           pr_review.md
           pr_review.json
           pr_review.sarif
+          pr_review.evidence.json
         if-no-files-found: ignore
         retention-days: 30
 
