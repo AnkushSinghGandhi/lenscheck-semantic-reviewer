@@ -11,6 +11,7 @@ so a handler rename with unchanged behaviour produces no noise. Emits a ranked s
 review: what changed, how it flows, where to look, and what stayed unknown.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -929,6 +930,58 @@ def build_blast_graph(changes):
     return {"nodes": list(nodes.values()), "edges": edges, "endpoints": len(drawn), "shared": shared}
 
 
+def _canonical(value):
+    """JSON-safe copy: map non-string dict keys (e.g. policy's (rule, route) tuples) to strings."""
+    if isinstance(value, dict):
+        return {k if isinstance(k, str) else json.dumps(k, sort_keys=True, default=str, ensure_ascii=False):
+                _canonical(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(v) for v in value]
+    return value
+
+
+def _digest(value):
+    """sha256 digest of a JSON value, or None when the value is falsy."""
+    if not value:
+        return None
+    return "sha256:" + hashlib.sha256(
+        json.dumps(_canonical(value), sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+
+
+def review_evidence(review, *, repo, base, head, pr=None, worktree=False, config=None, accepted=None):
+    """Build the ReviewEvidenceV1 record: what this review analyzed, with which engine and settings."""
+    from lenscheck.contracts import EVIDENCE_SCHEMA, EVIDENCE_VERSION
+    from lenscheck.repo import crossrepo
+    base_id = sh("git", "-C", repo, "rev-parse", "--verify", base + "^{commit}")
+    head_id = head if worktree else sh("git", "-C", repo, "rev-parse", "--verify", head + "^{commit}")
+    names = {CRIT: "critical", HIGH: "high", MED: "medium", LOW: "low"}
+    verdict = review["verdict"]
+    vcounts = verdict.get("counts") or {}
+    return {
+        "schema": EVIDENCE_SCHEMA,
+        "version": EVIDENCE_VERSION,
+        "producer": {
+            "name": "lenscheck",
+            "version": _lenscheck_version(),
+            "engine": crossrepo._engine_fingerprint(),
+        },
+        "pr": int(pr) if pr is not None else None,
+        "base": base_id,
+        "head": head_id,
+        "worktree": bool(worktree),
+        "mode": review["mode"],
+        "config_digest": _digest(config),
+        "accepted_digest": _digest(accepted),
+        "complete": not review["unread"],
+        "unread": review["unread"],
+        "ignored": review.get("ignored", []),
+        "verdict": {
+            "severity": names[verdict["sev"]],
+            "counts": {name: int(vcounts.get(emoji, 0)) for emoji, name in names.items()},
+        },
+    }
+
+
 def build_review(changes, findings, meta, changed=None):
     """Structured review for the JSON / HTML / web outputs."""
     def cd(c):
@@ -1354,6 +1407,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                 base_eps = head_eps = []
                 guard_findings = []
                 unread = ignored = []
+                config = None
                 config_changed = False
             names = sorted({line[6:] for line in raw.splitlines()
                             if line.startswith(("--- a/", "+++ b/"))})
@@ -1388,7 +1442,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
             shutil.rmtree(th, ignore_errors=True)
     findings, inv_section = [], ""
     if invariants_path and not (worktree and not raw):      # a clean working tree was not analyzed
-        findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps,
+        findings = enforce_mod.enforce(json.load(open(invariants_path, encoding="utf-8")), base_eps, head_eps,
                                        accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
     mode = resolve_mode(mode)
@@ -1456,7 +1510,9 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
                                if ln[:1] in "+-" and not ln.startswith(("+++", "---")))
     return dict(review=review, report=report, comment=comment,
                 findings=findings, changes=changes, n_base=len(base_eps), n_head=len(head_eps),
-                auto_target=auto)
+                auto_target=auto,
+                evidence=review_evidence(review, repo=repo, base=b, head=h, pr=pr,
+                                         worktree=bool(worktree), config=config, accepted=accepted))
 
 
 def crossrepo_impact(repo, head, others, changed, changed_routes=()):
@@ -1522,6 +1578,7 @@ def main():
     ap.add_argument("--json", dest="json_out", help="write structured review JSON")
     ap.add_argument("--html", help="write a self-contained HTML viewer")
     ap.add_argument("--sarif", help="write SARIF 2.1.0 for GitHub code scanning")
+    ap.add_argument("--evidence", help="write ReviewEvidenceV1 JSON: what was reviewed, with which engine and settings")
     ap.add_argument("--crossrepo", nargs="+", metavar="PATH",
                     help="other local repos (sharing a database, or calling each other over HTTP/Celery) "
                          "to show how far this change reaches into them")
@@ -1567,18 +1624,20 @@ def main():
     if res.get("auto_target"):
         b, h = res["auto_target"]
         print(f"[auto-detected target: current branch vs. default — {h} vs. {b}]\n")
-    open(args.out, "w").write(report)
+    open(args.out, "w", encoding="utf-8").write(report)
     print(report)
     if args.comment:
         open(args.comment, "w", encoding="utf-8").write(res["comment"])
 
     if args.json_out:
-        json.dump(review, open(args.json_out, "w"), ensure_ascii=False, indent=2)
+        json.dump(review, open(args.json_out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     if args.html:
         write_html(review, args.html)
     if args.sarif:
-        json.dump(build_sarif(review), open(args.sarif, "w"), ensure_ascii=False, indent=2)
-    outs = ", ".join(x for x in [args.out, args.json_out, args.html, args.sarif] if x)
+        json.dump(build_sarif(review), open(args.sarif, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    if args.evidence:
+        json.dump(res["evidence"], open(args.evidence, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    outs = ", ".join(x for x in [args.out, args.json_out, args.html, args.sarif, args.evidence] if x)
     print(f"\n[analyzed {res['n_base']}→{res['n_head']} endpoints; wrote {outs}]")
 
     # Task 2 — gate CI
