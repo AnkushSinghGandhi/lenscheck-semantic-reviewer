@@ -110,6 +110,7 @@ def test_new_findings_against_the_base_and_low_ones_are_counted_not_listed(tmp_p
         body = json.loads(_get(httpd, "/api/audit?targets=acme/shop@feat:main", ENGINEER)[1])
     new = {r["route"]: r.get("new") for r in body["findings"]}
     assert new == {"orders/": False, "orders/cancel/": True}
+    assert body["targets"][0]["base"]["job"]["id"]
     assert body["totals"] == {CRIT: 2, LOW: 1} and body["targets"][0]["base"]["branch"] == "main"
 
 
