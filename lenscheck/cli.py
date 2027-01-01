@@ -2,11 +2,13 @@
 """
 Lenscheck CLI Entrypoint
 """
+import json
 import os
 import sys
 from importlib import metadata
 
 WORKFLOW_PATH = ".github/workflows/lenscheck.yml"
+AGENT_PATH = ".mcp.json"
 
 WORKFLOW_TEMPLATE = """\
 # Added by `lenscheck init`. Reviews every PR and comments on it.
@@ -32,18 +34,21 @@ def cmd_init(argv):
 
     Writes .github/workflows/lenscheck.yml in advisory mode (comments, never blocks). Refuses to
     clobber an existing file unless --force; --gate starts it blocking on a confirmed-rule violation.
+    --agent also writes .mcp.json for Claude Code. --force replaces entire files.
     """
     if "-h" in argv or "--help" in argv:        # explain only: never write a file for a help request
-        print("usage: lenscheck init [--gate] [--force]\n\n" + cmd_init.__doc__.strip())
+        print("usage: lenscheck init [--gate] [--agent] [--force]\n\n" + cmd_init.__doc__.strip())
         return 0
     force = "--force" in argv
     gate = "--gate" in argv
     fail_on = "violation" if gate else "none"
     path = WORKFLOW_PATH
 
-    if os.path.exists(path) and not force:
-        print(f"{path} already exists — re-run with --force to overwrite.")
-        return 1
+    agent = "--agent" in argv
+    for target in ([path, AGENT_PATH] if agent else [path]):
+        if os.path.lexists(target) and not force:
+            print(f"{target} already exists — re-run with --force to overwrite.")
+            return 1
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -51,8 +56,15 @@ def cmd_init(argv):
 
     mode = "gating (blocks on a confirmed-rule violation)" if gate else "advisory (comments, never blocks)"
     print(f"✓ wrote {path}  —  {mode}")
+    if agent:
+        config = {"mcpServers": {"lenscheck": {"command": "lenscheck", "args": ["mcp"]}}}
+        with open(AGENT_PATH, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2)
+            f.write("\n")
+        print(f"✓ wrote {AGENT_PATH} for Claude Code")
     print("\nNext:")
-    print("  1. commit it:   git add .github/workflows/lenscheck.yml && git commit -m 'add lenscheck'")
+    files = f"{path} {AGENT_PATH}" if agent else path
+    print(f"  1. commit it:   git add {files} && git commit -m 'add lenscheck'")
     print("  2. open a PR    — Lenscheck reviews it and comments automatically.")
     print("  3. (later) confirm your rules, then re-run `lenscheck init --gate` to block new violations.")
     return 0
@@ -73,6 +85,7 @@ def main():
         print("  -V, --version  Show the installed version")
         print("\nCommands:")
         print("  init      Add the GitHub Action to this repo (one-command setup)")
+        print("  mcp       Serve map, provenance and flow over stdio")
         print("  map       Map every endpoint in a repo, grouped by app, worst-first")
         print("  provenance  Table→endpoint code map + data-consistency rules")
         print("  crossrepo Shared DB tables across 2+ repos: who writes, who reads, cross-service calls")
@@ -93,6 +106,9 @@ def main():
 
     if command == "init":
         sys.exit(cmd_init(sys.argv[1:]))
+    elif command == "mcp":
+        from lenscheck import mcp
+        sys.exit(mcp.main())
     elif command == "map":
         from lenscheck.repo import map as map_repo
         map_repo.main()
