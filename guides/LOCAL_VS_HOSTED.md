@@ -5,7 +5,7 @@ Lenscheck has one web UI, the dashboard. You start it in one of two ways:
 - **`lenscheck serve`** on your own machine. It reads the repos on your disk as they are.
 - **`lenscheck dashboard serve`** on a server for your team. It keeps its own clones of your GitHub repos.
 
-The pages are the same code: Review changes, Findings, Repo map, Flow, Cross-repo and the rules work the same
+The pages are the same code: Review changes, Findings, Repo map, Trace flow, Architecture and Repository rules work the same
 way in both. What differs is where the repos come from and who can open the page.
 
 ```
@@ -22,7 +22,7 @@ way in both. What differs is where the repos come from and who can open the page
 | A repo is | a path on this machine, or a git URL (cloned once into a cache) | `owner/name`, cloned by the server |
 | Before an analysis | nothing: your working copy is never fetched, reset or checked out | its clone is fetched |
 | An empty branch means | your working tree, uncommitted changes included | the default branch |
-| Overview, PR feed and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
+| Overview, Pull requests and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file you started the server with | opens a pull request on the repo's `.lenscheck/invariants.json` |
 | **Ask AI** on a trace | yes (optional agent) | no |
 | Who can open it | this machine only, unless you add a token or an SSO proxy | your team through SSO; the data is trimmed per role on the server |
@@ -79,7 +79,7 @@ an agent. **Repo map** and **Findings** read the working tree the same way.
 lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
 ```
 
-Reload the page: the Overview, Repositories, Shared tables, PII inventory and Invariants appear next to the tools.
+Reload the page: the Overview, Architecture, Personal data and Repository rules appear next to the tools.
 Run `refresh` again to update the numbers. Your working copies stay as they are.
 
 **5. Make a discovered rule a team rule (optional).** Start the server with the rules file it may write:
@@ -88,7 +88,7 @@ Run `refresh` again to update the numbers. Your working copies stay as they are.
 lenscheck serve --invariants .lenscheck/invariants.json
 ```
 
-In **Invariants**, **Find its rules** walks the repo's history (a rule needs some history to show up). **Confirm →**
+In **Repository rules**, **Find its rules** walks the repo's history (a rule needs some history to show up). **Confirm →**
 adds the rule to that file. Commit it: a review checks the rules of its base branch, so the rule is enforced once
 the commit is merged.
 

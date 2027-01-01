@@ -48,7 +48,7 @@ def _page():
 def test_the_page_has_a_repo_scope_and_search_everywhere():
     page = _page()
     for s in ('id="scopeSel"', 'id="crumb"', "function scopedData", "function setScope", "function matchQ",
-              'id="repoQ"', 'id="tableQ"', 'id="piiQ"', 'id="invQ"', 'id="setRepoQ"', 'id="accQ"', 'id="monQ"',
+              'id="scoreSearch"', 'id="tableQ"', 'id="piiQ"', 'id="invQ"', 'id="setRepoQ"', 'id="accQ"', 'id="monQ"',
               "RAW"):
         assert s in page, s
 

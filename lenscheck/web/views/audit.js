@@ -215,6 +215,9 @@
     S = { host: host, targets: p.targets ? parse(p.targets) : remembered.map(t => ({ repo: t.repo, branch: t.branch || "", base: t.base || "" })),
           cross: p.cross === "1", med: p.med === "1", sev: "all", q: "", onlyNew: false, view: null, refs: {}, stop: null, err: "",
           tracked: null };
+    // nothing chosen yet: start with the repos the dashboard already watches (the server takes at most 20)
+    // shortcut: they are remembered like a manual choice, so a repo monitored later is not added; removing them all reseeds
+    if (!S.targets.length) S.targets = (L.monitored || []).slice(0, 20).map(repo => ({ repo: repo, branch: "", base: "" }));
     if (!S.targets.length && L.defaultRepo) S.targets = [{ repo: L.defaultRepo, branch: "", base: "" }];
     L.repos();
     load();

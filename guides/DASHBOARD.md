@@ -1,7 +1,7 @@
 # Lenscheck dashboard
 
 One page for every repo you own, or just the one you're in: the risk trend, unauthenticated
-writes, the PII inventory, shared tables, invariants, the flow catalog, the PR feed,
+writes, personal data, shared tables, repository rules, every entrypoint to trace, pull requests,
 and a weekly Slack digest. The numbers come from the same engine as `lenscheck review`, so the page
 and the PR check never disagree.
 
@@ -42,7 +42,7 @@ The page and its tools are the same everywhere; what differs is where the repos 
 | A repo is | a path on this machine, or a git URL (cloned once into a cache) | `owner/name`, cloned by the server |
 | Before an analysis | nothing: your working copy is never fetched, reset or checked out | its clone is fetched |
 | An empty branch means | your working tree, uncommitted changes included | the default branch |
-| The data pages (Overview, PR feed…) | shown once `lenscheck dashboard refresh` has written data; re-run it to update | kept fresh by the worker, and **Refresh** on the Overview |
+| The data pages (Overview, Pull requests…) | shown once `lenscheck dashboard refresh` has written data; re-run it to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file the server was started with | opens a pull request on the repo's `.lenscheck/invariants.json` |
 | Settings → **Repo config** | shows the repo's `.lenscheck/config.json`; you edit the file and commit it | shows it, and a lead or admin proposes a change as a pull request |
 | **Tracked** findings | your list, in `~/.cache/lenscheck/tracked.json`; **Recheck** reads the working tree | the team's list, in `<out>/tracked.json`; **Recheck** fetches the newest commits |
@@ -56,31 +56,29 @@ Step by step, with screenshots of both: [LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md)
 
 ## What's on the page
 
-The sidebar is grouped by the two questions people ask: **Change: is it safe?** (Review changes) and
-**Risk now** (Findings). Everything under **Explore** is evidence those two drill into.
+The top bar holds search (**Ctrl K**), **Alerts**, **Settings** and **Help**. Alerts and Settings appear only for the
+roles that have them. The sidebar has three groups: **Team** (what is risky and what changed), **Code** (one repo up
+close) and **Across repos**.
 
 | Section | Shows | Comes from |
 |---|---|---|
-| Overview | endpoints, 🔴/🟠 with week-over-week change, open writes, PII count, trend, worst-first, recent PRs; **Refresh** rebuilds it | `map` + snapshots |
-| PR feed | recent PRs with Lenscheck's label and whether its gate blocked them; **Review →** opens a PR's review | GitHub (`--prs N`) |
+| Overview | 🔴/🟠 endpoints with the change since the last snapshot, open writes, personal data, every repo (or app, for one repo) worst first, and the critical and high trend. A repo's **⋯** opens its map, findings and rules; **Refresh** rebuilds the page | `map` + snapshots |
+| Pull requests | recent PRs with Lenscheck's label and whether its gate blocked them; **Review →** opens a PR's review | GitHub (`--prs N`) |
 | Review changes | one change (PR number, two branches, a merge or a commit): verdict, what changed, team rules broken, other repos reached, blast radius | `review`, saved per commit |
-| Repositories / Apps | one card per repo (or per app for a single repo) | `map` |
-| Shared tables | which repos (or apps) write and read the same table | `crossrepo` / `provenance` |
-| PII inventory | every endpoint that handles personal data, and where it leaves | the PII edge |
-| Invariants | each confirmed rule × repo: held, or how many endpoints break it; also the rules a repo already follows, with **Blame** and **Confirm →** | `.lenscheck/invariants.json`, `invariants --discover` |
-| Flow catalog | every route, task, command and signal; **Trace →** traces it in place | `flow --catalog`, `flow` |
-| Findings | what is risky on a branch now: every endpoint and team-rule break of any repo and branch, NEW against a base branch, shared tables, a trend line | `map` + team rules, saved per commit |
-| Tracked | the findings someone is working on: open, resolved, verified, and **Recheck** to confirm a fix | Findings, re-run on the newest code |
+| Findings | what is risky on a branch now: every endpoint and team-rule break, NEW against a base branch, shared tables, a trend line. It starts with every monitored repo. The **Tracked by me** tab lists the findings someone is working on, with **Recheck** to confirm a fix | `map` + team rules, saved per commit |
 | Repo map | every endpoint of any repo and branch with its graph and source. **Map →** on a row opens it | `map`, saved per commit |
-| Cross-repo | the tables several repos share, and the API calls and tasks between them | `crossrepo`, saved per commit |
-| Digest & alerts | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
-| Settings | how each repo is reviewed (Actions / server bot / both), gate, its repo config, access, GitHub, health | repo workflows, `bot-reviews.json`, `.lenscheck/config.json`, serve |
+| Trace flow | every route, task, command and signal; **Trace →** traces it in place | `flow --catalog`, `flow` |
+| Repository rules | each confirmed rule × repo: held, or how many endpoints break it; also the rules a repo already follows, with **Blame** and **Confirm →** | `.lenscheck/invariants.json`, `invariants --discover` |
+| Architecture | **Shared tables**: which repos (or apps) write and read the same table, and where data leaves. **Service calls**: the API calls and tasks between repos | `crossrepo` / `provenance`, saved per commit |
+| Personal data | every endpoint that handles personal data, and where it leaves | the PII edge |
+| Alerts (top bar) | the weekly Slack message and recent alerts | `dashboard digest`, `refresh --alert-webhook` |
+| Settings (top bar) | how each repo is reviewed (Actions / server bot / both), gate, its repo config, access, GitHub, health | repo workflows, `bot-reviews.json`, `.lenscheck/config.json`, serve |
 
-With two or more repos, pick one in the top bar (or **Open →** on its card) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
+With two or more repos, pick one in the top bar (or press its name in the Overview table) to see that repo the way a single-repo dashboard looks: its apps, its app-level shared tables, its PII, flows and PRs. The link is shareable (`?repo=<name>`). Every long list has a search box.
 
-![Every repo worst first, each with Open → for its apps and Map → for every endpoint](../docs/images/readme/dashboard-drill.png)
+![Every repo worst first; its ⋯ menu opens the repo map, findings and rules](../docs/images/readme/dashboard-drill.png)
 
-| Shared tables | PII inventory |
+| Architecture: shared tables | Personal data |
 |---|---|
 | ![Shared tables across repos, and egress destinations](../docs/images/readme/dashboard-shared.png) | ![Every endpoint that handles personal data](../docs/images/readme/dashboard-pii.png) |
 
@@ -196,7 +194,7 @@ Settings has these editors, all reading and writing the policy file through `GET
 | Branch rules: runner, ordered branch rules, "Test a branch" | `lead`, `admin` |
 | Monitored repos: the optional top-level `"monitor": ["owner/name", …]` list | `admin` |
 | Roles: the groups in each role | `admin` |
-| Accepted findings: Invariants → `viol:N` → **Accept** / **Revoke** ([details](../RULES.md#accepting-a-finding)) | `lead`, `security`, `admin` |
+| Accepted findings: Repository rules → `viol:N` → **Accept** / **Revoke** ([details](../RULES.md#accepting-a-finding)) | `lead`, `security`, `admin` |
 
 - With a `github:` source, **Save opens a pull request** on the policy file; it applies once merged (the
   bot on its next poll, Actions on the next push). With a `file:` source it saves the file directly.
@@ -255,22 +253,22 @@ URL. These sections are shown to engineer, security, lead and admin:
 - **Repo map**: every endpoint of a repo and branch, grouped by app, with filters, search and posture chips. Open one
   for its graph, its enqueued tasks and **where to look**: a fact (or a node of the graph) opens its source at the
   exact commit that was analyzed. **⚖ Invariant seed** downloads a starter team-rules file.
-- **Cross-repo**: pick several repos (a branch each): the tables they share (who writes, who reads, columns both
+- **Architecture → Service calls**: pick several repos (a branch each): the tables they share (who writes, who reads, columns both
   write), the API calls and the Celery tasks between them, with filters. How one change reaches other repos is in
   its review, not here.
-- **Invariants**: **Find its rules** discovers the rules a repo's history already follows (a saved job), each with
+- **Repository rules**: **Find its rules** discovers the rules a repo's history already follows (a saved job), each with
   how often it holds and its known exceptions; **Blame** finds the commit that first broke it; **Confirm →** (lead or
   admin) opens a pull request in that repo adding the rule to `.lenscheck/invariants.json`, today's breaks kept as
   known exceptions so only new ones fire. Confirm needs `LENSCHECK_REPO_WRITE_TOKEN`; without it the page says so.
-- **Flow**: **Trace →** in the Flow catalog (or on any finding) traces that entrypoint in place: the overview, story
+- **Trace flow**: **Trace →** in its list of entrypoints (or on any finding) traces that entrypoint in place: the overview, story
   lanes, table timeline and every step with its source, the same page `flow --html` exports. The hosted server
   takes the repo as `owner/name` only and traces a clean export of the commit, never a path on the server.
   Several matching entrypoints come back as choices. **Ask AI** is offered by `lenscheck serve` on
   your own machine only.
 
 Every row of Review changes and Findings has **Look closer** buttons: **Map →** (the repo map, searched for
-that route), **Trace →** (the Flow catalog, filtered to it), **Shared with →** (cross-repo, with the other repos)
-and **Rule →** (the Invariants table, filtered to the rule). Each view keeps its state in the address, so any
+that route), **Trace →** (Trace flow, filtered to it), **Shared with →** (Service calls, with the other repos)
+and **Rule →** (Repository rules, filtered to the rule). Each view keeps its state in the address, so any
 view is a link you can share: `#impact?repo=acme/shop&pr=12` (or `&base=main&head=feat`, `&merge=<sha>`,
 `&commit=<sha>`, plus `&others=acme/billing`), `#audit?targets=acme/shop@feat:main,acme/billing&cross=1`,
 `#map?repo=acme/shop&branch=dev&q=orders/`, `#crossrepo?repos=acme/shop,acme/billing&route=orders/`,

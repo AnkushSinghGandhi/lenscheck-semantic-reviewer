@@ -271,8 +271,8 @@ Full deployment guide — Kubernetes, cron, scheduled Actions, every env var: **
 
 | | |
 |---|---|
-| **Every repo, worst first** — open one for its apps, or its map<br>![Every repo worst first, each with Open → and Map →](../docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](../docs/images/readme/dashboard-shared.png) |
-| **PII inventory** — every endpoint that touches personal data, and where it goes<br>![PII inventory](../docs/images/readme/dashboard-pii.png) | **Invariants** — each confirmed rule × repo, with accepted findings<br>![Invariants by repo](../docs/images/readme/dashboard-inv.png) |
+| **Every repo, worst first** — its ⋯ opens the map, findings and rules<br>![Every repo worst first, with its ⋯ menu](../docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](../docs/images/readme/dashboard-shared.png) |
+| **Personal data** — every endpoint that touches personal data, and where it goes<br>![Personal data](../docs/images/readme/dashboard-pii.png) | **Repository rules** — each confirmed rule × repo, with accepted findings<br>![Repository rules by repo](../docs/images/readme/dashboard-inv.png) |
 
 **Settings** — how each repo is reviewed, branch rules, monitored repos, roles and accepted findings,
 all editable from the page (with a `github:` settings file, saving opens a pull request):
@@ -384,7 +384,7 @@ The same dashboard the team server runs, on your own machine: a repo is a path (
 branch means your working tree, uncommitted changes included. **Review changes** takes a PR, two branches, a
 merge or a commit; every change opens into its flow graph (`route → handler → tables / external / jobs`, PII
 flagged), its lines in the diff and **Where to look**, with filters and a link per change. **Repo map**,
-**Flow** (with optional *Ask AI*), **Cross-repo**, **Findings** and rule discovery sit in the sidebar. Each
+**Trace flow** (with optional *Ask AI*), **Architecture**, **Findings** and **Repository rules** sit in the sidebar. Each
 result is saved for the commit it read and refreshed in the background. Options: `--repo <path-or-url>` ·
 `--port 8765` · `--invariants <file>` (where **Confirm →** adds a discovered rule) · `--demo-dir <dir>` ·
 `--host` · `--no-open`. Old links to `/app`, `/map`, `/crossrepo` and `/flow` open the matching view.
