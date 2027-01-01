@@ -2,8 +2,10 @@
 import errno
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.request
 import webbrowser
@@ -37,6 +39,70 @@ def _bind(port, handler):
         return ThreadingHTTPServer(("127.0.0.1", 0), handler)
 
 
+def _browser() -> "str | None":
+    names = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")
+    for name in names:
+        path = shutil.which(name)
+        if path:
+            return path
+    if sys.platform == "darwin":
+        for root in ("/Applications", os.path.expanduser("~/Applications")):
+            for app in ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"):
+                path = os.path.join(root, app + ".app", "Contents", "MacOS", app)
+                if os.path.isfile(path):
+                    return path
+    if sys.platform == "win32":
+        for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"),
+                     os.environ.get("LOCALAPPDATA")):
+            if not base:
+                continue
+            for sub in ("Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe",
+                        "BraveSoftware\\Brave-Browser\\Application\\brave.exe"):
+                path = os.path.join(base, sub)
+                if os.path.isfile(path):
+                    return path
+    return None
+
+
+def prepare_env() -> None:
+    """Read app.env like the Linux launcher does, then reuse the gh login for a github: policy."""
+    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                        "lenscheck", "app.env")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):]
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if not sep or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            continue
+        value = value.strip()
+        quote = None
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            quote, value = value[0], value[1:-1]
+        if quote != "'":
+            value = os.path.expanduser(os.path.expandvars(value))
+        os.environ.setdefault(key, value)
+    if (os.environ.get("LENSCHECK_POLICY", "").startswith("github:")
+            and not os.environ.get("LENSCHECK_POLICY_TOKEN") and not os.environ.get("GITHUB_TOKEN")):
+        gh = shutil.which("gh")
+        if gh:
+            try:
+                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=10)
+                token = result.stdout.strip()
+                if result.returncode == 0 and token:
+                    os.environ["GITHUB_TOKEN"] = token
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
 def launch(cfg, port, handler):
     directory = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "lenscheck")
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -52,8 +118,7 @@ def launch(cfg, port, handler):
     url += "dashboard?app"
     if cfg["token"]:
         url += "&" + urlencode({"token": cfg["token"]})
-    names = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")
-    browser = next((shutil.which(name) for name in names if shutil.which(name)), None)
+    browser = _browser()
     try:
         if browser:
             subprocess.run([browser, "--window-size=1340,980", "--app=" + url, "--class=Lenscheck",
