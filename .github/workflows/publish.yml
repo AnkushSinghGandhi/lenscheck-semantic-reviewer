@@ -130,8 +130,11 @@ jobs:
         include:
           - os: macos-latest
             suffix: macos-arm64.dmg
+            release: true
+          # shortcut: Windows builds and smoke-tests but is not released until local repositories open there; then set release: true
           - os: windows-latest
             suffix: windows-x64.zip
+            release: false
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write        # attach the apps to the release
@@ -171,9 +174,9 @@ jobs:
           cp "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}" "dist/Lenscheck-latest-${{ matrix.suffix }}"
           ls -l dist
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && matrix.release
       - name: Attach to the release, signed
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && matrix.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
