@@ -2,9 +2,12 @@
 results, the job table (one job per result, throttled refresh), the request rules, the engineer-only routes,
 and one real run through a child process against local bare repos."""
 import json
+import shutil
+import subprocess
 import threading
 import time
 from http.client import HTTPConnection
+from pathlib import Path
 
 import pytest
 
@@ -267,6 +270,44 @@ def test_refresh_is_a_post_with_the_guards_and_is_throttled(tmp_path, stop):
     job_id = out["jobs"][0]["job"]["id"]
     assert json.loads(_get(httpd, f"/api/jobs/{job_id}", ENGINEER)[1])["state"] == "done"
     assert _get(httpd, "/api/jobs/nope", ENGINEER)[0] == 404
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_poll_status_until_all_jobs_finish():
+    """Drive the real page helper without sleeping through the backoff."""
+    js = """
+    global.window = {};
+    global.location = {search: "?token=demo"};
+    require("./lenscheck/web/jobs.js");
+    const running = id => ({state: "running", job: {id}});
+    const calls = [], delays = [], renders = [];
+    const replies = [
+      {targets: [{...running("a"), base: running("b")}], cross: running("c")},
+      {state: "done"}, {state: "queued"}, {state: "running"},
+      {state: "failed"}, {state: "running"},
+      {state: "running"}, {state: "done"},
+      {targets: [{state: "fresh", base: {state: "failed", error: "bad ref"}}], cross: {state: "fresh"}}
+    ];
+    global.fetch = async path => {
+      calls.push(path);
+      return {ok: true, json: async () => replies.shift()};
+    };
+    global.setTimeout = (fn, ms) => { delays.push(ms); return setImmediate(fn); };
+    window.LCJobs.show("api/audit", view => renders.push(view), err => { throw err; });
+    process.on("beforeExit", () => console.log(JSON.stringify({calls, delays, renders})));
+    """
+    result = subprocess.run(["node", "-e", js], cwd=Path(__file__).resolve().parents[2],
+                            capture_output=True, text=True, check=True, timeout=10)
+    got = json.loads(result.stdout)
+    # Once a job finishes, even with an error, only its unfinished siblings are polled.
+    polls = ["a", "b", "c", "b", "c", "c", "c"]
+    paths = ["api/audit"] + ["api/jobs/" + job for job in polls] + ["api/audit"]
+    assert got["calls"] == [path + "?token=demo" for path in paths]
+    assert got["delays"] == [2500, 5000, 10000, 10000]
+    first, last = got["renders"]
+    assert first["targets"][0]["state"] == "running"
+    assert last["targets"][0]["base"]["error"] == "bad ref"
+    assert last["cross"]["state"] == "fresh"
 
 
 def test_the_hosted_app_serves_the_tool_pages_and_nothing_that_writes_files(tmp_path, stop):
