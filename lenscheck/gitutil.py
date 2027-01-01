@@ -16,7 +16,7 @@ os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
 
 def sh(*args, check=False, timeout=GIT_TIMEOUT):
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"git command timed out after {timeout}s: {' '.join(args)}")
     if check and r.returncode != 0:
@@ -31,7 +31,9 @@ def is_url(s):
 def git_toplevel(path="."):
     """Return the root of the git repo containing `path`, or '' if not inside a repo."""
     try:
-        return sh("git", "-C", path, "rev-parse", "--show-toplevel")
+        out = sh("git", "-C", path, "rev-parse", "--show-toplevel")
+        # git prints C:/x on Windows; callers compare with os.path.realpath
+        return os.path.normpath(out) if out else ""
     except Exception:
         return ""
 
@@ -89,7 +91,7 @@ def ensure_local(repo, update=True):
         try:
             # "--": a repo string like `--upload-pack=…x.git` passes is_url() — never let it parse as an option
             r = subprocess.run(["git", "clone", "--quiet", "--depth=1", "--",
-                                repo, dest], capture_output=True, text=True, timeout=GIT_TIMEOUT)
+                                repo, dest], capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT)
         except subprocess.TimeoutExpired:
             last_err = RuntimeError(f"git clone timed out after {GIT_TIMEOUT}s for {repo}")
             continue

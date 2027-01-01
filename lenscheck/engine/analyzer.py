@@ -146,7 +146,7 @@ class Endpoint:
 
 # ---- repo config -----------------------------------------------------------------------
 
-CONFIG_PATH = os.path.join(".lenscheck", "config.json")
+CONFIG_PATH = ".lenscheck/config.json"   # "/" works as a path on Windows too, and reads the same in messages
 AUTH_KINDS = ("login", "app-key")
 CONFIG_LOGIN = "login per your config"       # the note on an endpoint whose login only the config vouches for
 CONFIG_SKIPPED = "its code is in a file your config skips: "   # + the file (ignore_paths)
@@ -4634,7 +4634,7 @@ def _score_pii(agg) -> Edge:
 
 
 def _rel(index, path):
-    return os.path.relpath(path, index.root) if path else ""
+    return os.path.relpath(path, index.root).replace(os.sep, "/") if path else ""
 
 
 # ---- top-level -----------------------------------------------------------------------

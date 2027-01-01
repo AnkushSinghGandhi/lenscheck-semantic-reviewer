@@ -95,7 +95,7 @@ def prepare_env() -> None:
         gh = shutil.which("gh")
         if gh:
             try:
-                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=10)
+                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, encoding="utf-8", timeout=10)
                 token = result.stdout.strip()
                 if result.returncode == 0 and token:
                     os.environ["GITHUB_TOKEN"] = token

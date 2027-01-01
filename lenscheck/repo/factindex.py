@@ -65,7 +65,7 @@ def _snapshot(repo):
             st = os.stat(p)
         except OSError:
             continue
-        cur[os.path.relpath(p, repo)] = (st.st_mtime_ns, st.st_size)
+        cur[os.path.relpath(p, repo).replace(os.sep, "/")] = (st.st_mtime_ns, st.st_size)
     return cur
 
 

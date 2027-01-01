@@ -45,6 +45,11 @@ def _type_key(t):
 
 
 def main(argv=None):
+    # Windows pipes default to the ANSI code page, which cannot print → or 🔴.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure") and \
+                (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Score labels on a Lenscheck sample.")
     ap.add_argument("sample", help="sample.jsonl")
     ap.add_argument("labels", help="labels.json")

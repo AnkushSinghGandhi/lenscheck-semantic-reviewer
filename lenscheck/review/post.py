@@ -35,7 +35,7 @@ _SEV_ORDER = ["🔴", "🟠", "🟡", "🟢"]
 
 
 def gh_api(args, input_text=None):
-    return subprocess.run(["gh", "api", *args], input=input_text, text=True,
+    return subprocess.run(["gh", "api", *args], input=input_text, text=True, encoding="utf-8",
                           capture_output=True)
 
 

@@ -118,7 +118,7 @@ def target(spec):
 # ---- what is on disk right now (no network) --------------------------------------------------------------
 
 def _git(path, *args):
-    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -300,7 +300,7 @@ def _analyze(ctx, work):
             json.dump(work, f)
         try:
             r = subprocess.run([sys.executable, "-m", "lenscheck.server.jobrun", spec_file, out_file],
-                               capture_output=True, text=True, env=env, cwd=pkg_parent, timeout=ctx["timeout"])
+                               capture_output=True, text=True, encoding="utf-8", env=env, cwd=pkg_parent, timeout=ctx["timeout"])
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"analysis timed out after {ctx['timeout']}s")
         if r.returncode != 0:
@@ -315,7 +315,7 @@ def fetch_pr(ctx, path, slug, n):
     with dash.repo_lock(path):
         r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", "origin",
                             f"+pull/{n}/head:{PR_REF.format(n)}"], env=dash.git_env(ctx.get("token")),
-                           capture_output=True, text=True, timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
+                           capture_output=True, text=True, encoding="utf-8", timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
     if r.returncode != 0:
         raise RuntimeError(f"could not fetch PR #{n}: " + dash._err_tail(r))
     head = rev(path, PR_REF.format(n))

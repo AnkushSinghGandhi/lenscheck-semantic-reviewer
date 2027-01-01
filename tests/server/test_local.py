@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from urllib.parse import urlencode
 
 import pytest
@@ -397,6 +398,7 @@ def test_assistant_needs_a_current_preview_and_never_changes_the_result(tmp_path
     assert runner.store.get(*jobs_mod.target(spec)) == report
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs shell-script stand-ins as executables")
 def test_assistance_cli_is_isolated_and_receives_only_the_preview(tmp_path, monkeypatch):
     from lenscheck.server import agents
     import threading
