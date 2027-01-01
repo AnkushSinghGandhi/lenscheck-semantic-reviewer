@@ -14,19 +14,41 @@ BLAME_SNAPSHOTS = 8
 
 def run(work):
     kind = work["kind"]
+    if kind in ("map", "audit") and _worktree(work):
+        from lenscheck.gitutil import worktree_snapshot
+        with tempfile.TemporaryDirectory(prefix="lc_tree_") as tree:
+            snapshot = worktree_snapshot(work["path"], tree)
+            if snapshot.sha != work["sha"]:
+                raise ValueError("Working tree changed during capture. Scan again.")
+            data = _scan(dict(work, path=tree, checkout=work["path"]))
+        for d in filter(None, (data, data.get("_map"))):    # an audit's map is the same snapshot: say so on both
+            d.update(checked_out=snapshot.branch, commit=snapshot.head)
+            d["unread"] = sorted(set(d["unread"]) | {p for p in snapshot.skipped if p.endswith(".py")})
+            d["incomplete"] = bool(d["unread"])
+        return data
+    return _scan(work)
+
+
+def _scan(work):
+    kind = work["kind"]
     if kind == "audit":
         return _audit(work)
     if kind == "map":
         from lenscheck.repo import map as map_repo
         mode = work.get("mode") or "balanced"
-        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"], mode=mode)
+        # Desktop choices override the environment switch used by standalone local jobs.
+        opted_in = work.get("reuse", os.environ.get("LENSCHECK_REUSE") == "1")
+        reuse = opted_in is True and _worktree(work) and bool(work.get("checkout"))
+        data = map_repo.build_map(work["path"], ref=None if _worktree(work) else work["sha"], mode=mode,
+                                  reuse=reuse, cache=work.get("checkout") if reuse else None)
         data.update(repo=work["repo"], ref=work.get("branch"), sha=work["sha"], mode=mode)
         return data
     if kind == "review":
         from lenscheck.review import diff
         from lenscheck.rules import policy
         refs = work["refs"]
-        base, head = _ends(refs)
+        head = work.get("worktree") or _ends(refs)[1]
+        base = refs["base"] if work.get("worktree") else _ends(refs)[0]
         # the rules the team already agreed to (the base's), so a change cannot loosen the rules it is checked by;
         # the server bot checks against the default branch's file too
         rules, new_rules = _rules_text(work["path"], base), _rules_text(work["path"], head)
@@ -40,7 +62,10 @@ def run(work):
                                      merge=refs.get("merge"), commit=refs.get("commit"), invariants_path=inv,
                                      crossrepo=work.get("others") or None,
                                      accepted=policy.accepted_for({"accepted": work.get("accepted") or []},
-                                                                  work["repo"]), mode=work.get("mode"))["review"]
+                                                                  work["repo"]), mode=work.get("mode"),
+                                     worktree=work.get("worktree"), verify_worktree=True)["review"]
+        review["head_revision"] = review["head"] if work.get("worktree") else head
+        review["base_revision"] = base
         review["rules_file"] = inv is not None
         review["rules_changed"] = rules != new_rules
         if work.get("pr"):
@@ -70,7 +95,7 @@ def run(work):
                 "text": invariants.render_blame(res, work["id"], work.get("route"))}
     if kind == "crossrepo":
         from lenscheck.repo import crossrepo, xrepo_graph
-        data = crossrepo.build(work["repos"], writes_only=bool(work.get("writes_only")))
+        data = crossrepo.build(work["repos"], writes_only=bool(work.get("writes_only")), desktop=work.get("desktop", False))
         graph = xrepo_graph.build(data)
         data["graph"] = {"nodes": graph["nodes"], "edges": graph["edges"]}
         return data
@@ -88,8 +113,15 @@ def _audit(work):
     from lenscheck.rules import enforce
     with tempfile.TemporaryDirectory(prefix="lc_audit_") as snap:
         tree = _snapshot(work, snap)
-        eps = analyze_repo(tree)
+        index = map_repo.RepoIndex(tree)
+        eps = analyze_repo(tree, index=index)
         m = map_repo.build_map(tree, eps=eps, mode=work.get("mode") or "balanced")
+        # desktop: this analysis is also the repo map (a map job takes the same mode), so a scan never leaves
+        # Repo map on an older snapshot than Overview
+        full_map = None
+        if work.get("with_map"):
+            full_map = dict(m, unread=index.skipped, ignored=sorted(index.ignored), repo=work["repo"],
+                            ref=work.get("branch"), sha=work["sha"], mode=work.get("mode") or "balanced")
     rows, app_of = [], {}
     for a in m["apps"]:
         for r in a["endpoints"]:
@@ -112,8 +144,9 @@ def _audit(work):
             rows.append({"kind": "rule", "rule": rid, "app": app_of.get(route, ""), "route": route, "sev":
                          enforce.SEV.get(inv.get("severity"), enforce.MED), "why": f"{title}: {why}" if why else title,
                          "loc": loc, "known": route in known, "tables": [], "tags": []})
-    return {"rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus),
-            "mode": work.get("mode") or "balanced"}
+    return {"unread": index.skipped, "incomplete": bool(index.skipped), "ignored": sorted(index.ignored),
+            "rows": rows, "total": m["total"], "kinds": m["kinds"], "rules_file": isinstance(corpus, list) and bool(corpus),
+            "mode": work.get("mode") or "balanced", **({"_map": full_map} if full_map else {})}
 
 
 def _flow(work):

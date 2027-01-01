@@ -44,13 +44,31 @@
     };
     repo.addEventListener("change", () => { const v = repo.value.trim(); if (v !== S.p.repo) { S.p = Object.assign({}, S.p, { repo: v }); loadCands(); } });
     [repo, q, branch, others].forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") go(); }));
-    box.append(...[L.tools ? null : el("a", { class: "btn", href: "#flow" }, "← All entrypoints"),   // no catalog without data
+    S.opts.textContent = "";
+    if (L.desktop) {
+      // one toolbar row like Repo map's; the repo comes from the scope, other repos are ticked below like Review's reach
+      q.placeholder = "Route, handler or command:name";
+      box.append(seg, q, S.entries, S.journey, el("label", { class: "mv-branch" }, "Branch", branch),
+        el("button", { class: "btn pri", type: "button", onclick: go }, "Trace"),
+        el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"));
+      branch.placeholder = "working tree";
+      const on = new Set((S.p.others || "").split(",").filter(Boolean));
+      const cands = (L.desktop.ready() ? L.desktop.openRepos() : []).filter(r => r !== S.p.repo);
+      if (cands.length) S.opts.append(el("span", null, "Also follow its calls into"), ...cands.map(r => {
+        const cb = el("input", { type: "checkbox", checked: on.has(r) });
+        cb.addEventListener("change", () => {
+          if (cb.checked) on.add(r); else on.delete(r);
+          others.value = [...on].sort().join(",");
+          if (traceable()) go();
+        });
+        return el("label", { title: r }, cb, L.desktop.name(r));
+      }));
+    } else box.append(...[L.tools ? null : el("a", { class: "btn", href: "#flow" }, "← All entrypoints"),   // no catalog without data
       L.repoField(repo), seg, q, S.entries, S.journey, branch, L.repoField(others, { multiple: true }),
       el("button", { class: "btn pri", type: "button", onclick: go }, "Trace"),
       el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh")].filter(Boolean));
     fillCands();
 
-    S.opts.textContent = "";
     if (window.previewExplanation && !L.desktop) {
       const ex = el("input", { type: "checkbox", checked: S.assistance });
       ex.addEventListener("change", () => { S.assistance = ex.checked; explainButton(); });
@@ -108,6 +126,9 @@
   function onView(v) {
     if (!S) return;
     S.result = v;
+    S.opts.querySelector("[data-save-trace]")?.remove();
+    if (L.desktop && v.data?.flow?.steps?.length && !v.data.ambiguous && !S.p.others)
+      S.opts.append(L.desktop.library.saveTrace(S.p, v));
     explainButton();
     S.status.textContent = LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;
@@ -122,6 +143,7 @@
       return;
     }
     LCFlow.render(S.out, v.data);
+    L.desktop?.restored();
   }
 
   function mount(host, p) {

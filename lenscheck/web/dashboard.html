@@ -62,6 +62,30 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .iconbtn{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:6px;border:1px solid transparent;
     background:none;color:var(--mut);cursor:pointer}
   .iconbtn:hover{background:var(--hover);color:var(--fg)}
+  /* app actions beside the theme switch: scan activity, preferences, help */
+  #activityBtn,#preferences,#helpBtn{position:relative;flex:none;width:36px;height:36px;border-radius:8px}
+  #activityBtn .ico,#preferences .ico{width:18px;height:18px}
+  #activityBtn .badge{position:absolute;top:2px;right:1px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
+    background:var(--acc);color:var(--onacc);font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
+  #helpBtn .q{font-size:16px;font-weight:650;line-height:1}
+  .help-wrap{position:relative;flex:none}
+  .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:224px;padding:6px;border:1px solid var(--line);
+    border-radius:10px;background:var(--panel);box-shadow:var(--shadow)}
+  .menu-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:6px;background:none;
+    color:var(--fg);font-size:13px;text-align:left;cursor:pointer}
+  .menu-item:hover,.menu-item:focus-visible{background:var(--hover)}
+  .menu-item .ico{color:var(--mut)}
+  .lib-show{margin:14px 0 2px}
+  /* Repo map header: the branch, refresh and a quiet coverage toggle on one line, then one row of counting filters */
+  .mv-branch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mut)}
+  .mv-branch .inp{width:min(240px,48vw)}
+  .mv-saved-line{margin:0 0 14px;font-size:13px}
+  .mv-saved-line:empty{display:none}
+  [data-profile=desktop] details.mv-coverage:not([open]){padding:0;border:0;background:none;margin:0 0 10px}
+  [data-profile=desktop] details.mv-coverage:not([open])>summary{color:var(--link);font-size:13px;cursor:pointer;width:max-content}
+  .mv-chip b{font-variant-numeric:tabular-nums;font-weight:650;margin-left:2px}
+  @media(max-width:600px){[data-profile=desktop] #addRepo{display:none}
+    [data-profile=desktop] #scopeSel{flex:1 1 auto;min-width:0;max-width:none}}
   .ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
   .nav-item .ico,#themeBtn .ico,#sectionsBtn .ico{width:18px;height:18px}
   .nav-item:hover .ico,#themeBtn:hover .ico,#palList .ico{color:var(--icon)}
@@ -94,13 +118,81 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ai-detail>*+*{margin-top:6px}
   .ai-settings .ai-check .note{margin:0}
   @media(max-width:460px){.ai-fields{grid-template-columns:1fr;gap:0}.ai-check{flex-wrap:wrap}}
-  [data-profile="desktop"] .ws-tiles button{background:var(--panel);padding:16px 19px}
-  [data-profile="desktop"] .ws-tiles button:hover{border-color:var(--icon)}
+  /* Overview: one signal strip. A framed instrument with square segments and hairline joins; a severity colour shows
+     only when its count is above zero. */
+  .tiles.ws-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin:0 0 18px;
+    background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  [data-profile=desktop] .ws-tiles button{position:relative;display:flex;flex-direction:column;align-items:flex-start;
+    justify-content:flex-start;height:auto;gap:0;padding:15px 18px 14px;border:0;border-radius:0;background:var(--panel);
+    white-space:normal;text-align:left}
+  [data-profile=desktop] .ws-tiles button.hot:is([data-metric=critical],[data-metric=high])::before{content:"";position:absolute;
+    inset:0 0 auto;height:3px;background:var(--metric)}
+  .ws-tiles .tile .val{font-size:30px;line-height:34px;font-weight:650;margin-top:8px}
+  [data-profile=desktop] #s-overview{container-type:inline-size}
+  .ws-tiles [data-metric=critical]{--metric:var(--crit)}
+  .ws-tiles [data-metric=high]{--metric:var(--high)}
+  .ws-tiles [data-metric=impact]{--metric:#77b6fc}
+  .ws-tiles [data-metric=track]{--metric:#52c9b7}
+  [data-theme=light] .ws-tiles [data-metric=impact]{--metric:#195eae}
+  [data-theme=light] .ws-tiles [data-metric=track]{--metric:#107468}
+  .ws-tiles .tile .label{font-weight:600;font-size:13px;color:var(--fg)}
+  .ws-tiles .tile .ico{color:var(--metric);width:17px;height:17px}
+  .ws-tiles .tile .val{margin-top:9px}
+  .ws-tiles .tile .val.positive{color:var(--metric)}
+  .ws-tiles .tile .val.empty{color:var(--mut)}
+  .ws-repos td[data-severity]{color:var(--crit);font-weight:650}
+  .ws-repos td[data-severity=high],[data-profile=desktop] .mv-chip.risk[data-severity=high] b{color:var(--high)}
+  [data-profile=desktop] .ws-tiles button:hover{background:color-mix(in srgb,var(--panel) 94%,var(--fg))}
+  .ws-divider{display:none;cursor:col-resize;touch-action:none;user-select:none;align-items:center;justify-content:center}
+  .ws-divider::before{content:"";width:2px;height:26px;background:var(--line2)}
+  .ws-divider:is(:hover,:focus-visible,.dragging)::before{background:var(--icon);height:100%}
+  @media(min-width:861px){
+    [data-profile=desktop] .shell{position:relative;grid-template-columns:var(--sidebar-width,220px) minmax(0,1fr)}
+    .shell>.ws-divider{display:flex;position:absolute;inset-block:0;left:calc(var(--sidebar-width,220px) - 6px);width:11px;z-index:2}
+    .shell>.ws-divider::before{width:3px;height:42px;opacity:0;transition:opacity .12s}
+    .shell>.ws-divider:is(:hover,:focus-visible,.dragging)::before{opacity:1}
+  }
+  @container (width < 730px){
+    .tiles.ws-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+    [data-profile=desktop] .ws-tiles button{padding:13px 14px}
+  }
+  @container (width < 860px){
+    #s-overview .ws-cols{grid-template-columns:minmax(0,1fr)}
+  }
   .ws-suspended{display:none!important}
   [data-profile="desktop"]:not(.workspace-ready) .shell{visibility:hidden}
   [data-profile="desktop"] #scopeSel{min-width:0;max-width:min(32vw,340px)}
   [data-profile="desktop"] #orgName{font-size:12px}
-  [data-profile="desktop"] .side .grp{margin-top:22px}
+  [data-profile="desktop"] .side .grp{margin:6px 0 0;padding-top:8px}
+  [data-profile="desktop"] .side .grp:first-child{margin:0;padding-top:0}
+  [data-profile="desktop"] #appActions{margin-top:0;padding-top:0;border-top:0}
+  [data-profile="desktop"] :focus-visible{outline:2px solid var(--link);outline-offset:2px}
+  [data-profile="desktop"] summary{cursor:pointer}
+  [data-profile="desktop"] .nav-item{flex-shrink:0}
+  @media(min-width:861px) and (max-height:815px){
+    [data-profile="desktop"] .side{gap:1px;padding:10px}
+    [data-profile="desktop"] .side .nav-item{min-height:32px}
+    [data-profile="desktop"] .side .grp{margin:2px 0 0;padding:5px 12px 2px}
+  }
+  .lib-facts{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+  .lib-facts summary{font-weight:600}
+  .lib-fields.ai-evidence{max-height:140px;overflow:auto}
+  .lib-fields.ai-evidence input{min-width:0}
+  .lib-fields.ai-evidence label{white-space:nowrap}
+  .arch-list details,.arch-list summary{white-space:normal;overflow-wrap:anywhere}
+  @media(max-width:700px){
+    .arch-list .t,.arch-list tbody,.arch-list tr,.arch-list td{display:block;min-width:0;white-space:normal;overflow-wrap:anywhere}
+    .arch-list thead{position:absolute;clip-path:inset(100%)}
+    .arch-list .t td{border:0;padding:4px}
+    .arch-list tr{padding:12px 0;border-top:1px solid var(--line)}
+    .arch-list td:first-child:before{content:"From "}
+    .arch-list td:nth-child(3):before{content:"To "}
+    [data-profile="desktop"] [data-architecture] .mv-graph{display:none}
+    [data-profile="desktop"] .lib-fields input{max-width:100%}
+    [data-profile="desktop"] .ws-item{flex-wrap:wrap}
+    [data-profile="desktop"] .ws-item .ws-actions{flex-basis:100%}
+    [data-profile="desktop"] .ws-item .detail{min-width:120px}
+  }
   [data-profile="desktop"] #s-overview .head{margin-bottom:20px}
   .ws-empty{margin:clamp(32px,13vh,150px) auto 0;max-width:590px}
   .ws-empty h1{font-size:28px;letter-spacing:-.04em;margin:12px 0 4px}
@@ -109,11 +201,25 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-add{display:flex;gap:8px;flex-wrap:wrap}
   .ws-add .inp{flex:1 1 220px;height:36px}
   .ws-add .btn{height:36px}
-  .ws-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .ws-tiles button .ico{color:var(--icon);width:17px;height:17px}
-  .ws-tiles button:hover,.ws-action:hover{border-color:var(--icon);background:var(--hover)}
-  .ws-tiles .note{display:block;margin-top:7px}
-  .ws-cols{display:grid;gap:14px;grid-template-columns:minmax(0,1.7fr) minmax(265px,1fr);margin-bottom:14px}
+  .ws-action:hover{border-color:var(--icon);background:var(--hover)}
+  .ws-tiles .note{display:block;margin-top:5px;font-size:12px}
+  .ws-cols{display:grid;gap:14px;grid-template-columns:minmax(0,1.55fr) minmax(330px,1fr);align-items:start;margin-bottom:14px}
+  .ws-side{display:grid;gap:14px;align-content:start;min-width:0}
+  .ws-attention .ws-item .why{color:var(--fg);margin-top:2px}
+  .ws-foot{margin:4px 0 0}
+  .ws-side .ranking{margin:0}
+  .ranking.ws-repos .tw{max-height:none}
+  .ws-repos .t .rmeta.err>summary{color:var(--link);cursor:pointer;width:max-content}
+  .ws-repos .t .rmeta.err .btn{margin-top:6px}
+  .ws-paths{margin:8px 0;padding:0;list-style:none;max-height:40vh;overflow:auto}
+  .ws-paths li{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0;overflow-wrap:anywhere}
+  .ws-sub{margin:12px 0 4px;font-size:12px;font-weight:600;color:var(--mut)}
+  .ws-repos .when{white-space:nowrap}
+  [data-profile=desktop] .t th{text-transform:none;letter-spacing:0;font-size:12px}
+  @media(min-width:601px){.ws-add-narrow{display:none}}
+  .ws-foot .ws-flag{margin-left:10px}
+  .more-wrap{position:relative;display:inline-block}
+  .iconbtn.more{font-size:17px;line-height:1;vertical-align:middle}
   .ws-list{display:grid;gap:0}
   .ws-item{display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line);color:inherit}
   .ws-item:hover{text-decoration:none;color:var(--link)}
@@ -121,7 +227,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-item .rmeta{display:block;margin-top:3px}
   .ws-item strong{font-size:13.5px;font-weight:600}
   .ws-repos .tw{overflow-x:auto}
-  .ws-repos .t td:first-child{min-width:155px;overflow-wrap:anywhere}
+  .ws-repos .t td:first-child{min-width:140px;overflow-wrap:anywhere}
+  .ws-repos .t .rmeta .st{margin-right:2px}
   .ws-repos .t td:last-child{white-space:nowrap;text-align:right}
   .ws-repos .t .btn{margin:2px;height:27px}
   .ws-repos .t .rmeta{display:block;margin:3px 0}
@@ -133,26 +240,54 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .ws-flag{color:var(--mut);font-size:12.5px}
   .ws-error{color:var(--crit);margin:8px 0;overflow-wrap:anywhere}
   .ws-error:empty{display:none}
+  .lib-tabs{overflow-x:auto;white-space:nowrap}
+  .lib-fields{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+  .lib-fields input{min-width:min(210px,100%);flex:1}
+  .lib-fields select{max-width:100%}
+  .lib-members{display:grid;gap:10px;max-height:40vh;overflow:auto;padding:8px 0}
+  .lib-members label{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+  .lib-row .detail .chip{margin-left:8px}
+  .lib-row>.chip{min-width:72px;text-align:center}
+  .lib-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;color:var(--mut)}
+  .lib-row:first-child{border-top:0}
+  @media(max-width:650px){.lib-row{flex-wrap:wrap}.lib-row .ws-actions{width:100%}}
+  [data-profile=desktop] #mapRoot .filters input[type=search]{width:min(100%,330px)}
+  [data-profile=desktop] #mapRoot .filters .mv-chips{margin:0}
+  @media(max-width:540px){
+    .ws-repo-tabs .ico{display:none}
+    [data-profile=desktop] .ws-repo-tabs a{padding-inline:10px}
+  }
+  .ws-repo-tabs{display:flex;position:sticky;top:0;z-index:3;overflow-x:auto;scrollbar-width:thin;
+    background:var(--bg);border-bottom:1px solid var(--line);margin-bottom:18px}
+  .ws-repo-tabs a{display:flex;flex:none;align-items:center;gap:8px;max-width:min(250px,80%);padding:10px 16px;
+    font-size:13px;font-weight:550;color:var(--mut);border-right:1px solid var(--line);text-decoration:none}
+  .ws-repo-tabs a span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ws-repo-tabs a:hover{background:var(--hover);color:var(--fg)}
+  .ws-repo-tabs a[aria-current]{color:var(--fg);background:var(--panel);box-shadow:inset 0 2px var(--acc)}
+  .ws-repo-tabs a[aria-current] .ico{color:var(--icon)}
+  [data-profile=desktop] .ws-repo-tabs a:focus-visible{outline-offset:-3px}
+  [data-profile=desktop] #mapRoot .mv-ep{scroll-margin-top:50px}
   .ws-tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 18px}
   .ws-tabs a{font-weight:550;color:var(--mut);padding:0 0 10px}
   .ws-tabs [aria-current]{border-bottom:2px solid var(--acc);color:var(--fg)}
   .ws-choice{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}
   [data-profile=desktop] .ws-choice .btn{height:auto;padding:10px 12px;white-space:normal;overflow-wrap:anywhere}
-  @media(max-width:1040px){.ws-cols{grid-template-columns:minmax(0,1fr)}}
-  @media(max-width:920px){.ws-tiles{grid-template-columns:1fr 1fr}}
+
   @media(max-width:540px){[data-profile=desktop] #commands,[data-profile=desktop] .brand .g{display:none}
-    [data-profile=desktop] #scopeSel{max-width:45vw}.ws-tiles{gap:8px}.ws-item{gap:8px}}
-  @media(max-width:700px){
+    [data-profile=desktop] #scopeSel{max-width:45vw}.ws-item{gap:8px}}
+  @container (width < 720px){
     .ranking.ws-repos .tw{max-height:none}
     .ws-repos .t,.ws-repos .t tbody{display:block}
     .ws-repos .t thead{display:none}
-    .ws-repos .t tbody tr{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;padding:12px 14px;border-top:1px solid var(--line)}
+    .ws-repos .t tbody tr{display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px 16px;padding:12px 14px;
+      border-top:1px solid var(--line)}
     .ws-repos .t tbody td{border:0;text-align:left;padding:0}
-    .ws-repos .t td:first-child,.ws-repos .t td:last-child,.ws-repos .t td:nth-child(2){grid-column:1/-1}
-    .ws-repos .t td:nth-child(3){grid-row:3/5;grid-column:1}
-    .ws-repos .t td:nth-child(4)::before{content:"Critical  ";color:var(--mut)}
-    .ws-repos .t td:nth-child(5)::before{content:"High  ";color:var(--mut)}
-    .ws-repos .t td:last-child{text-align:left}
+    .ws-repos .t td:first-child{grid-column:1/-1}
+    .ws-repos .t td:nth-child(2)::before{content:"Critical ";color:var(--mut);font-weight:400}
+    .ws-repos .t td:nth-child(3)::before{content:"High ";color:var(--mut);font-weight:400}
+    .ws-repos .t td:last-child{text-align:right}
+  }
+  @media(max-width:700px){
     #auditRoot .seg{flex-wrap:wrap}
   }
   .repo-field{display:flex;align-items:stretch;width:340px;max-width:100%;min-width:0}
@@ -197,6 +332,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   /* The launcher owns its viewport. Keep the content pane's scrollbar at the window edge on wide screens. */
   html[data-shell="app"],[data-shell="app"] body{height:100vh;height:100dvh;min-height:0;overflow:hidden}
   [data-shell="app"] .shell{height:calc(100% - var(--top));min-height:0;grid-template-rows:minmax(0,1fr)}
+  /* main scrolls here and a sticky child stops at its padding edge: pull the repo tabs up to the top bar */
+  [data-shell="app"] .ws-repo-tabs{top:calc(-1 * var(--main-pt))}
   [data-shell="app"] main{overflow:auto;overscroll-behavior:contain;min-height:0;max-width:none;scroll-padding-top:16px}
   [data-shell="app"] main>*{max-width:1420px;margin-inline:auto}
   [data-shell="app"] .side{overscroll-behavior:contain}
@@ -208,6 +345,13 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   #commands kbd{margin-left:auto}
   #appActions{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
   #appActions .nav-item{font-size:12.5px}
+  .report-choice{display:flex;align-items:center;gap:12px;margin:10px 0;padding:12px 14px;border:1px solid var(--line);
+    border-radius:8px;background:var(--field);color:var(--fg)}
+  .report-choice:hover{border-color:var(--icon);text-decoration:none;background:var(--hover)}
+  .report-choice .ico{color:var(--icon);width:20px;height:20px}
+  .report-choice .note{display:block;margin-top:2px}
+  .report-email{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;overflow-wrap:anywhere}
+  .report-email span{user-select:all}
   #shortcuts{width:min(460px,calc(100vw - 32px))}
   #keyList{margin:12px 0 0}
   #keyList div{display:flex;align-items:center;justify-content:space-between;min-height:34px;gap:10px}
@@ -254,7 +398,27 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .xr-eps{margin:4px 0 8px;padding-left:18px}.xr-eps li{margin:2px 0;overflow-wrap:anywhere}
   .xr-eps li.hit code{outline:2px solid var(--acc);border-radius:3px}
   .xr-links{padding-left:18px}.xr-links li{margin:4px 0;overflow-wrap:anywhere}
-  .ip-others{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 14px;font-size:12.5px;color:var(--mut)}
+  .ip-others label{display:inline-flex;align-items:center;gap:6px}
+  /* desktop Trace flow: one toolbar row, the trace's own title is the banner, no upper-case labels */
+  [data-profile=desktop] #flowRoot .ip-pick>input[aria-label=Entrypoint]{flex:1 1 240px}
+  [data-profile=desktop] #flowRoot .ip-others [data-save-trace],[data-profile=desktop] #flowRoot .ip-others [data-assist]{margin-left:auto}
+  [data-profile=desktop] #flowRoot .lcflow h1[data-f=title]{display:none}
+  [data-profile=desktop] #flowRoot .lcflow .ov-src:has(code){display:none}
+  [data-profile=desktop] #flowRoot .lcflow :is(.lane-head,.ov-box h3,.ov-bl){text-transform:none;letter-spacing:0}
+  /* desktop Repository rules: the toolbar sits on the page, the table is the card */
+  [data-profile=desktop] #invRoot{background:none;border:0;padding:0}
+  [data-profile=desktop] #invRoot .tw{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+  /* desktop Review: a section with nothing to show is one line, not a table header over an empty row */
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty){display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:14px 20px}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty) .ch{margin:0;flex:0 0 260px}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty)>div:empty{display:none}
+  /* consecutive one-line sections read as one list */
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty)+section.card:has(.ip-empty){margin-top:-15px;border-top-left-radius:0;border-top-right-radius:0}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty):has(+section.card .ip-empty){border-bottom-left-radius:0;border-bottom-right-radius:0}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty) .ch h2{font-size:14px;margin:0}
+  [data-profile=desktop] #impactRoot section.card:has(.ip-empty) .sub{display:none}
+  [data-profile=desktop] #impactRoot .ip-empty{margin:0}
+  .ip-others{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:0 0 14px;font-size:12.5px;color:var(--mut)}
   #impactRoot section.card{margin:0 0 14px}
   /* repo map view (views/map.js) */
   .mv-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
@@ -281,6 +445,14 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .mv-graph{overflow-x:auto}
   .mv-graph svg text{fill:var(--fg);font:12px ui-monospace,Menlo,monospace}
   .mv-graph svg .elabel{fill:var(--mut);font-size:10.5px}
+  .mv-side{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .mv-side>div{min-width:0;overflow-x:auto}
+  @media (max-width:700px){.mv-side{grid-template-columns:1fr}}
+  .mv-before [data-diff=added],.mv-after [data-diff=removed]{visibility:hidden}
+  .lc-graph g.lc-hl rect{stroke:var(--link);stroke-width:3.2px}
+  .lc-graph path.lc-hl{stroke:var(--link);stroke-width:3px;opacity:1}
+  .mv-changes .mv-fact button{font:inherit;color:inherit;background:none;border:0;padding:1px 4px;margin:0 -4px;border-radius:4px;cursor:pointer;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .mv-changes .mv-fact button[aria-pressed=true]{outline:2px solid var(--link)}
   .mv-fact{display:block;width:100%;text-align:left;font:12.5px ui-monospace,Menlo,monospace;padding:2px 0;color:var(--fg);background:none;border:0}
   .mv-fact.clk{cursor:pointer}.mv-fact.clk:hover .mv-loc{text-decoration:underline}
   .mv-loc{color:var(--link);margin-right:10px}
@@ -335,7 +507,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .chip.lock{color:var(--high);background:color-mix(in srgb,var(--high) 12%,transparent)}
   .who{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 
-  main{padding:26px clamp(20px,2.4vw,40px) 64px;min-width:0;width:100%;max-width:1500px;margin-inline:auto}
+  main{--main-pt:26px;padding:var(--main-pt) clamp(20px,2.4vw,40px) 64px;min-width:0;width:100%;max-width:1500px;margin-inline:auto}
   [hidden]{display:none!important}  /* class display rules (.seg, .card…) must not resurrect hidden nodes */
   .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px}
   .head h1{margin:0;font-size:26px;font-weight:700;line-height:1.25;letter-spacing:-.035em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -488,7 +660,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
       width:min(320px,95vw);z-index:25;box-shadow:var(--shadow);border-bottom:1px solid var(--line);border-radius:0 0 12px 0}
     .side:not(.open){display:none}
     .nav-item{min-height:40px}
-    main{padding:20px 16px 56px}
+    main{--main-pt:20px;padding:var(--main-pt) 16px 56px}
     .g2,.dgrid,.tiles.t3{grid-template-columns:1fr}
     .domain,.brand small,#crumb{display:none}
     nav.top{padding:0 12px;gap:8px}
@@ -507,7 +679,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     .brand .lensmark{width:21px;height:21px}
     .seg{max-width:100%;overflow:auto}
     .filters>*,.ip-pick>*,.acts>*{max-width:100%;min-width:0}
-    main{padding:16px 12px 48px}
+    main{--main-pt:16px;padding:var(--main-pt) 12px 48px}
     .card{padding:14px;overflow-wrap:anywhere}
     .card .sub{font-size:12px}
     .tiles.t4{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -652,6 +824,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4.5z" fill="currentColor" fill-opacity=".1"/>
     <path d="M9 8h6"/>
   </symbol>
+  <symbol id="ic-history" viewBox="0 0 24 24"><path d="M3 4v6h6M3.4 10a9 9 0 1 1 1.8 8M12 7v5l3 2"/></symbol>
+  <symbol id="ic-notes" viewBox="0 0 24 24"><path d="M5 3h14a1 1 0 0 1 1 1v11l-6 6H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM14 21v-6h6M8 8h8m-8 4h4"/></symbol>
   <symbol id="ic-folder" viewBox="0 0 24 24">
     <path d="M3 18V6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v1M3 18l2.5-7H23l-2.7 7.5A2.2 2.2 0 0 1 18 20H5a2 2 0 0 1-2-2Z"/>
   </symbol>
@@ -684,6 +858,13 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   </symbol>
   <symbol id="ic-alerts" viewBox="0 0 24 24">
     <path d="M12 4a6.5 6.5 0 0 0-6.5 6.5c0 3.5-1.5 4.5-2 6a1 1 0 0 0 1 1.5h15a1 1 0 0 0 1-1.5c-.5-1.5-2-2.5-2-6A6.5 6.5 0 0 0 12 4zM12 2v2m-2 17q2 2 4 0"/>
+  </symbol>
+  <symbol id="ic-report" viewBox="0 0 24 24">
+    <path d="M5 3h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-9l-5.5 3v-3.1A3 3 0 0 1 2 16V6a3 3 0 0 1 3-3Z"/>
+    <path d="M12 7v4m0 3.5v.1" stroke-width="2.3"/>
+  </symbol>
+  <symbol id="ic-mail" viewBox="0 0 24 24">
+    <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>
   </symbol>
   <symbol id="ic-settings" viewBox="0 0 24 24">
     <path d="M10 2h4l.8 2.8 2 .9L19.5 5l2 3.5-2 2.1v2.8l2 2.1-2 3.5-2.7-.7-2 .9L14 22h-4l-.8-2.8-2-.9-2.7.7-2-3.5 2-2.1v-2.8l-2-2.1 2-3.5 2.7.7 2-.9z"/>
@@ -909,6 +1090,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
           <option value="blocked">Blocked</option>
           <option value="pass">Passed</option>
           <option value="running">Running</option>
+          <option value="skipped">Not run</option>
           <option value="none">— No check</option>
         </select>
         <div id="prStateWrap" style="display:flex;align-items:center;gap:10px">
@@ -1620,6 +1802,7 @@ function prBadge(check){
   if(check==="blocked")return el("span",{class:"st new"},"Blocked");
   if(check==="pass")return el("span",{class:"st ok"},"Passed");
   if(check==="running")return el("span",{class:"st gf run"},"Running");
+  if(check==="skipped")return el("span",{class:"st gf"},"Not run");
   return el("span",{class:"rmeta"},"—");
 }
 function prSevCell(sev){return sev?sevBadge(sev):el("span",{class:"rmeta"},"—")}
@@ -2744,8 +2927,10 @@ function renderSetRepos(){
 let CFGEDIT=null;         // {ok, note} from api/config: may this viewer propose a config here
 function cfgSummary(c){
   if(!c)return "none";
-  const x=c.config,n=Object.keys(x.auth||{}).length,p=(x.pii_fields||[]).length,m=(x.money_words||[]).length;
-  return [n&&n+" auth",p&&p+" PII field"+(p>1?"s":""),m&&m+" money word"+(m>1?"s":"")].filter(Boolean).join(" · ")||"empty";
+  const x=c.config,n=Object.keys(x.auth||{}).length,p=(x.pii_fields||[]).length,m=(x.money_words||[]).length,
+    s=(x.ignore_paths||[]).length;
+  return [n&&n+" auth",p&&p+" PII field"+(p>1?"s":""),m&&m+" money word"+(m>1?"s":""),
+    s&&s+" skipped path"+(s>1?"s":"")].filter(Boolean).join(" · ")||"empty";
 }
 function renderRepoConfig(){
   const R=RAW||D,sel=$("#cfgRepo"),body=$("#cfgBody");
@@ -2883,6 +3068,15 @@ function repoOptions(){
 function auRepoList(){return repoOptions().then(()=>REPOS).catch(()=>REPOS)}
 
 /* Keep path/URL entry and the datalist. The explicit chooser also works when the field is already filled. */
+/* a source line that cannot be shown: a working tree is not kept per scan, so once its files change only a
+   refresh can show them; say that instead of a bare "unavailable" */
+function noSource(file,line,ref,refresh){
+  const head=el("div",{class:"mv-snhead"},file+":"+line+" — ");
+  if(!/(^|\.\.)wt-/.test(ref||"")){head.append("Source unavailable for this revision");return head}
+  head.append("the files changed since this scan, and only the current working tree can be read. ",
+    el("button",{type:"button",class:"btn ghost",onclick:refresh},"Refresh to read it"));
+  return head;
+}
 function repoField(input,{multiple=false,onPick}={}){
   if(desk&&!multiple&&["impact","flow","map","inv"].includes(state.section)){
     input.hidden=true;
@@ -3167,7 +3361,8 @@ document.addEventListener("keydown",e=>{
     toggleSections(false);sectionsBtn.focus();
   }
 });
-window.matchMedia("(max-width:860px)").addEventListener("change",()=>toggleSections(false));
+// A narrow layout can paint before its media event. Keep a menu opened during that frame.
+window.matchMedia("(max-width:860px)").addEventListener("change",e=>{if(!e.matches)toggleSections(false)});
 $("#scoreSearch").addEventListener("input",renderScoreboard);
 segWire("range",v=>{state.range=+v;renderOverview()});
 if(!DESKTOP)$("#scopeSel").addEventListener("change",e=>setScope(e.target.value));
@@ -3205,12 +3400,12 @@ function hashOf(s,p){const q=new URLSearchParams();for(const k in p||{})if(p[k]!
 let ROUTED=null;   // the address go() last showed
 function setParams(s,p){   // no re-route; and while a navigation is pending, a late view must not pull the address back
   if(location.hash!==ROUTED)return;
-  history.replaceState(null,"",location.pathname+location.search+hashOf(s,p));ROUTED=location.hash}
+  history.replaceState(history.state,"",location.pathname+location.search+hashOf(s,p));ROUTED=location.hash}
 function invRule(id){   // a rule id → the statement the Invariants table is keyed by
   for(const r of OK_REPOS)for(const f of (r.invariants&&r.invariants.findings)||[])if(f.id===id&&f.stmt)return f.stmt;
   return id;
 }
-function go(s,p){p=p||{};ROUTED=location.hash;
+function go(s,p){p=p||{};desk?.remember(ROUTED);ROUTED=location.hash;
   $("#repoPicker")?.close();
   if(DESKTOP){
     if(!desk||!desk.ready())return;
@@ -3218,14 +3413,16 @@ function go(s,p){p=p||{};ROUTED=location.hash;
     p=desk.enter(s,p);
   }
   if(APP&&s!==state.section)scrollTopOfView();
-  if(!SECTIONS.includes(s))s="overview";state.section=s;
+  if(!SECTIONS.includes(s)&&!desk?.valid(s))s="overview";state.section=s;
   if($("#sections").classList.contains("open")){
     toggleSections(false);
     $("#main").focus({preventScroll:true});
   }
-  SECTIONS.forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
-  $$(".nav-item").forEach(b=>{if(b.dataset.s===s)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});
-  if(APP){const l=$('.nav-item[data-s="'+s+'"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
+  (desk?[...SECTIONS,"library","search"]:SECTIONS).forEach(x=>{const sec=$("#s-"+x);if(sec)sec.hidden=x!==s});
+  $$(".nav-item").forEach(b=>{
+    if(b.dataset.s===s&&(!b.dataset.tab||b.dataset.tab===({watching:"saved",runs:""}[p.tab]??(p.tab||"saved"))))b.setAttribute("aria-current","page");
+    else b.removeAttribute("aria-current")});
+  if(APP){const l=$('.nav-item[aria-current="page"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
   tip.hide();
   if(desk){
     if(s==="tracked")$('.nav-item[data-s="audit"]').setAttribute("aria-current","page");
@@ -3249,7 +3446,7 @@ function go(s,p){p=p||{};ROUTED=location.hash;
   if(tracing)mountView("flow",$("#flowRoot"),p);else unmountView("flow");
   if(s==="flow"&&p.q&&!tracing&&!TOOLS){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
 }
-$$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);scrollTopOfView()}));
+$$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);if(!desk)scrollTopOfView()}));
 window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
 /* The palette, shortcut list and key handler all use the same commands and visible view order. */
@@ -3257,7 +3454,7 @@ let PAL=[],PALI=0;
 function palCommands(){
   const cmds=$$(".nav-item[data-s]").filter(b=>!b.hidden)
     .map((b,i)=>({label:b.querySelector(".lbl").textContent,symbol:b.querySelector(".ico"),view:true,
-      key:i<9?"Ctrl+"+(i+1):null,hint:"view",run:()=>b.click()}));
+      key:desk?b.dataset.shortcut:i<9?"Ctrl+"+(i+1):null,hint:"view",run:()=>b.click()}));
   if(RAW&&RAW.unit==="repo"){
     const repoIcon=icon("repos");
     cmds.push({label:"All repos",symbol:repoIcon,hint:"scope",run:()=>setScope("all")});
@@ -3266,7 +3463,9 @@ function palCommands(){
   cmds.push({label:"Open command palette",symbol:icon("search"),key:"Ctrl+K",run:palOpen},
             {label:"Reload data",symbol:icon("refresh"),key:"Ctrl+R",run:load},
             {label:"Keyboard shortcuts",symbol:icon("keys"),key:"?",run:showKeys});
-  if(desk)cmds.push({label:"Preferences",symbol:icon("settings"),run:()=>$("#preferences").click()},
+  if(desk)cmds.push({label:"Manage collections",symbol:icon("folder"),run:()=>desk.collections()},
+                   {label:"Preferences",symbol:icon("settings"),run:()=>$("#preferences").click()},
+                   {label:"Report an issue",symbol:icon("report"),run:()=>$("#reportIssue").click()},
                    {label:"Add repo",symbol:icon("folder"),run:()=>desk.add()},
                    {label:"Tracked findings",symbol:icon("track"),run:()=>{location.hash="tracked"}});
   if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});
@@ -3290,6 +3489,8 @@ function showKeys(){
 function palRender(){
   const q=$("#palQ").value.trim().toLowerCase(),ul=$("#palList");
   PAL=palCommands().filter(c=>c.run!==palOpen&&(!q||c.label.toLowerCase().includes(q)));
+  if(desk&&q)PAL.push({label:"Search workspace for “"+q+"”",symbol:icon("search"),hint:"search",
+    run:()=>{location.hash=hashOf("search",{q})}});
   PALI=Math.min(PALI,Math.max(PAL.length-1,0));
   ul.textContent="";
   PAL.forEach((c,i)=>ul.append(el("li",{role:"option",id:"pal-"+i,"aria-selected":String(i===PALI),onclick:()=>palRun(i)},
@@ -3358,7 +3559,7 @@ window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setPara
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},
-  repos:auRepoList,repoField,refsOf,mapOn,route};
+  repos:auRepoList,repoField,noSource,refsOf,mapOn,route};
 
 let rt;window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(()=>{if(state.section==="overview"&&D&&$("#tiles"))renderOverview()},150)});
 

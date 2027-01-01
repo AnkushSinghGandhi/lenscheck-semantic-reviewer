@@ -15,7 +15,7 @@
   const L = window.LC, el = L.el;
   const ORDER = { "🔴": 0, "🟠": 1, "🟡": 2, "🟢": 3 };
   const KEY = { "🔴": "crit", "🟠": "high", "🟡": "med", "🟢": "low" };
-  const MODES = [["pr", "PR"], ["branches", "Branches"], ["merge", "Merge"], ["commit", "Commit"]];
+  const MODES = [["pr", "PR"], ["branches", "Branches"], ["working", "Working tree"], ["merge", "Merge"], ["commit", "Commit"]];
   const KINDS = [["NEW", "New"], ["CHANGED", "Changed"], ["REMOVED", "Removed"], ["REFACTOR", "Refactor"]];
   const G_CH = { NEW: "ch-new", CHANGED: "ch-changed", REMOVED: "ch-removed", REFACTOR: "ch-refactor" };
   const TABS = [["graph", "Flow graph", "tabs-graph"], ["diff", "Diff", "tabs-diff"], ["where", "Where to look", "tabs-where"]];
@@ -39,11 +39,11 @@
   const kindKey = k => String(k || "").split(" ")[0];
   const code = t => el("code", null, t || "");
 
-  function modeOf(p) { return p.demo ? "demo" : p.pr ? "pr" : p.merge ? "merge" : p.commit ? "commit" : "branches"; }
+  function modeOf(p) { return p.demo ? "demo" : p.pr ? "pr" : p.merge ? "merge" : p.commit ? "commit" : p.working ? "working" : "branches"; }
   function complete(p) {
     const m = modeOf(p);
     if (m === "demo") return true;
-    return !!p.repo && (m === "pr" ? !!p.pr : m === "merge" ? !!p.merge : m === "commit" ? !!p.commit : !!(p.base && p.head));
+    return !!p.repo && (m === "pr" ? !!p.pr : m === "merge" ? !!p.merge : m === "commit" ? !!p.commit : m === "working" ? true : !!(p.base && p.head));
   }
   function others() {         // the repos whose reach is checked: chosen, else the other cloned repos
     if (S.p.demo || S.p.others === "none" || (L.mode === "local" && !S.p.others)) return [];   // local: only the repos you pick
@@ -55,6 +55,7 @@
     if (m === "pr") o.pr = p.pr;
     else if (m === "merge") o.merge = p.merge;
     else if (m === "commit") o.commit = p.commit;
+    else if (m === "working") { o.base = p.base || "HEAD"; o.worktree = "1"; }
     else { o.base = p.base; o.head = p.head; }
     return o;
   }
@@ -68,15 +69,21 @@
   /* ---- the picker ---- */
   function modes() {
     const demos = (S.demos || []).length ? [["demo", "Example"]] : [];
-    const modes = L.desktop && !L.desktop.isRemote(S.p.repo) ? MODES.filter(([key]) => key !== "pr") : MODES;
+    const modes = L.desktop && !L.desktop.isRemote(S.p.repo) ? MODES.filter(([key]) => key !== "pr")
+      : MODES.filter(([key]) => key !== "working");
     return L.demoOnly ? demos : demos.concat(modes);
   }
+  function clearPrompt() {
+    if (S.status.textContent === S.prompt) S.status.textContent = "";
+    S.prompt = null;
+  }
   function drawPicker() {
+    clearPrompt();
     const p = S.p, m = S.mode, box = S.pick;
     box.textContent = "";
     const seg = el("div", { class: "seg", role: "group", "aria-label": "What to review", "data-g": "run-mode" },
       modes().map(([k, label]) => el("button", { type: "button", "aria-pressed": String(k === m),
-        onclick: () => { S.mode = k; S.draft = null; drawPicker(); if (k === "merge") loadMerges(); } }, label)));
+        onclick: () => { S.mode = k; S.draft = {}; drawPicker(); if (k === "merge") loadMerges(); } }, label)));
     if (m !== "demo") {
       const repo = el("input", { class: "inp", list: "auRepos", placeholder: L.repoHint, "aria-label": "Repository",
                                  autocomplete: "off", value: p.repo || "", "data-g": "repo-path" });
@@ -85,8 +92,8 @@
         if (v === p.repo) return;
         stop();
         S.p = { repo: v };
-        S.refs = null; S.merges = null; S.draft = null; S.shown = null;
-        S.body.textContent = ""; S.status.textContent = "Pick a change above.";
+        S.refs = null; S.merges = null; S.draft = {}; S.shown = null;
+        S.body.textContent = ""; S.status.textContent = "";
         L.setParams("impact", S.p);
         drawPicker(); drawOthers(); loadRefs();
       });
@@ -94,34 +101,38 @@
     }
     box.append(seg);
     const refs = S.refs || {}, branches = refs.branches || [];
-    const pick = (label, value, opts, on) => el("select", { "aria-label": label, onchange: e => on(e.target.value) },
-      el("option", { value: "" }, label + "…"), opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+    // Only explicit edits survive a redraw. Empty controls rendered before refs
+    // arrive must not override the default and current branches returned by Git.
+    const pick = (key, label, fallback, opts) => {
+      const value = S.draft[key] ?? fallback;
+      return el("select", { name: key, "aria-label": label, onchange: e => { S.draft[key] = e.target.value; } },
+        el("option", { value: "" }, label + "…"), opts.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
+    };
     if (m === "demo") {
-      const id = (S.draft && S.draft.demo) || p.demo || ((S.demos || [])[0] || {}).id || "";
-      S.draft = { demo: id };
-      box.append(pick("Example", id, (S.demos || []).map(d => [d.id, d.title || d.id]), v => { S.draft = { demo: v }; }));
+      const id = p.demo || S.demos[0]?.id || "";
+      box.append(pick("demo", "Example", id, S.demos.map(d => [d.id, d.title || d.id])));
     } else if (m === "pr") {
-      const n = el("input", { class: "inp", type: "number", min: "1", placeholder: "PR number", "aria-label": "PR number",
-                              value: p.pr || "", style: "width:120px", "data-g": "mode-pr" });
-      n.addEventListener("input", () => { S.draft = { pr: n.value.trim() }; });
-      n.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+      const n = el("input", { class: "inp", name: "pr", type: "number", min: "1", placeholder: "PR number", "aria-label": "PR number",
+                              value: S.draft.pr ?? p.pr ?? "", style: "width:120px", "data-g": "mode-pr" });
+      n.addEventListener("input", () => { S.draft.pr = n.value.trim(); });
       box.append(n);
     } else if (m === "branches") {
       const names = branches.map(b => [b, b]);
-      const base = (S.draft && S.draft.base) || p.base || refs.default || "";
-      const head = (S.draft && S.draft.head) || p.head || (refs.current !== refs.default && refs.current) || "";   // local: your branch
-      box.append(pick("Base", base, names, v => { S.draft = Object.assign({}, S.draft, { base: v }); }),
-        el("span", { class: "note" }, "→"),
-        pick("Head", head, names, v => { S.draft = Object.assign({}, S.draft, { head: v }); }));
-      S.draft = Object.assign({ base: base, head: head }, S.draft);
+      const head = p.head || (refs.current !== refs.default && refs.current) || "";
+      box.append(pick("base", "Base", p.base || refs.default || "", names),
+        el("span", { class: "note" }, "→"), pick("head", "Head", head, names));
     } else if (m === "merge") {
       const ms = (S.merges || []).map(x => [x.sha, (x.kind === "pr" ? "#" + x.number + " " : "") + (x.title || x.sha).slice(0, 80)]);
-      box.append(pick(S.merges ? "Merge" : "Loading merges", p.merge || "", ms, v => { S.draft = { merge: v }; }));
+      box.append(pick("merge", S.merges ? "Merge" : "Loading merges", p.merge || "", ms));
+    } else if (m === "working") {
+      const opts = [["HEAD", "HEAD (last commit)"]].concat(branches.map(b => [b, b]),
+        (refs.commits || []).map(x => [x.sha, L.shortSha(x.sha) + " " + (x.title || "").slice(0, 80)]));
+      box.append(pick("base", "Base", p.base || "HEAD", opts), el("span", { class: "note" }, "→ Working tree"));
     } else {
       const cs = (refs.commits || []).map(x => [x.sha, L.shortSha(x.sha) + " " + (x.title || "").slice(0, 80)]);
-      box.append(pick("Commit", p.commit || "", cs, v => { S.draft = { commit: v }; }));
+      box.append(pick("commit", "Commit", p.commit || "", cs));
     }
-    box.append(el("button", { class: "btn pri", type: "button", onclick: go, "data-g": "run-review" }, "Show report"));
+    box.append(el("button", { class: "btn pri", type: "submit", "data-g": "run-review" }, "Show report"));
     if (m !== "demo" && complete(p)) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"));
   }
 
@@ -130,7 +141,7 @@
     box.textContent = "";
     if (S.mode === "demo" || !S.p.repo || !cands.length) return;
     const on = new Set(others());
-    box.append(el("span", null, "Reach into:"));
+    box.append(el("span", null, "Also check its reach into"));
     cands.forEach(r => {
       const cb = el("input", { type: "checkbox", checked: on.has(r) });
       cb.addEventListener("change", () => {
@@ -138,15 +149,15 @@
         S.p.others = on.size ? [...on].sort().join(",") : "none";
         if (complete(S.p)) show();
       });
-      box.append(el("label", null, cb, " " + r));
+      box.append(el("label", { title: r }, cb, " " + (L.desktop ? L.desktop.name(r) : r)));     // the name, not the path
     });
   }
 
   function loadRefs() {
     if (!S.p.repo || S.mode === "demo") return;
-    const mine = S;
-    L.refsOf(S.p.repo).then(d => {
-      if (S !== mine) return;
+    const mine = S, repo = S.p.repo;
+    L.refsOf(repo).then(d => {
+      if (S !== mine || S.p.repo !== repo) return;
       S.refs = d;
       if (!d.cloned && L.mode !== "local") S.status.textContent = "Not cloned yet: the first report clones it, which can take a minute.";
       drawPicker();
@@ -160,16 +171,23 @@
     }).catch(() => { if (S === mine) { S.merges = []; drawPicker(); } });
   }
 
-  function go() {
-    const d = S.draft || {}, m = S.mode, p = m === "demo" ? {} : { repo: S.p.repo, others: S.p.others };
-    if (m === "demo") p.demo = d.demo || S.p.demo;
-    else if (m === "pr") p.pr = (d.pr || S.p.pr || "").replace(/^#/, "");
-    else if (m === "merge") p.merge = d.merge || S.p.merge;
-    else if (m === "commit") p.commit = d.commit || S.p.commit;
-    else { p.base = d.base || S.p.base; p.head = d.head || S.p.head; }
-    if (!complete(p) || (m === "demo" && !p.demo)) { S.status.textContent = "Pick a repo and a change first."; return; }
-    if (m === "pr" && !/^[1-9][0-9]*$/.test(p.pr)) { S.status.textContent = "A PR number is digits only."; return; }
-    S.p = p; S.draft = null;
+  function go(event) {
+    event.preventDefault();
+    // Submit the controls on screen, including preselected values that never fired change.
+    const p = Object.fromEntries(new FormData(S.pick));
+    if (S.mode !== "demo") { p.repo = S.p.repo; p.others = S.p.others; }
+    if (S.mode === "working") p.working = "1";
+    function missing(message, field) {
+      S.status.textContent = S.prompt = message;
+      field?.focus();
+    }
+    if (S.mode !== "demo" && !p.repo) return missing("Choose a repository.", S.pick.querySelector("[data-g=repo-path]"));
+    const labels = { base: "a base branch", head: "a head branch", merge: "a merge", commit: "a commit", demo: "an example" };
+    for (const field of S.pick.querySelectorAll("select[name]")) {
+      if (!field.value) return missing("Choose " + (S.mode === "working" ? "a base revision" : labels[field.name]) + ".", field);
+    }
+    if (S.mode === "pr" && !/^[1-9][0-9]*$/.test(p.pr)) return missing("Enter a positive PR number.", S.pick.elements.pr);
+    S.p = p; S.draft = {};
     drawPicker(); drawOthers(); show();
   }
 
@@ -207,7 +225,7 @@
     const R = v.data;
     S.status.textContent = LCJobs.note(v) + (R && R.pr ? " · base: " + R.pr.base_from : "");
     const key = v.sha + "|" + v.computed_at;          // a Refresh at the same commit is new data too
-    if (R && key !== S.shown) { S.shown = key; draw(R); }
+    if (R && key !== S.shown) { S.shown = key; S.coverage = null; draw(R); }
     else if (!R) S.body.textContent = "";
   }
 
@@ -220,6 +238,7 @@
     if (S.p.demo && head[head.length - 1] === "Look closer") {   // an example has nothing on this server to open
       head = head.slice(0, -1); rows = rows.map(r => r.slice(0, -1));
     }
+    if (!rows.length && L.desktop) return el("p", { class: "note ip-empty" }, empty);     // no header row over nothing
     const t = el("table", { class: "t" });
     t.append(el("thead", null, el("tr", null, head.map(h => el("th", { scope: "col" }, h)))));
     const tb = el("tbody");
@@ -232,7 +251,7 @@
   // (a removed endpoint only exists at the base)
   function rowOf(route, tables, removed) {
     if (S.p.demo) return {};                          // an example: nothing on this server to open
-    const R = S.R || {}, at = removed ? R.base : R.head;
+    const R = S.R || {}, at = removed ? R.base : R.worktree ? "" : R.head;
     return { repo: S.p.repo, branch: at || "", route: route, tables: tables || [], others: others(),
              at: at ? S.p.repo + "@" + at : "" };
   }
@@ -250,10 +269,23 @@
     b.textContent = "";
     S.R = R;
     S.files = R.raw_diff ? LCDiff.parse(R.raw_diff) : [];
-    S.open = new Set();
+    const prior = L.desktop?.previous();
+    S.back = prior && prior.key === S.shown ? prior : null;
+    if (S.back) S.tab = S.back.tab;
+    S.open = new Set(S.back?.open);
     LCGraph.onNode = (loc, node) => source(loc, node.closest(".ip-detail"));
-    b.append(headline(R), changed(R), rules(R), reach(R), blast(R), egress(R), unseen(R), files(R));
-    if (S.p.f) focus(S.p.f);
+    b.append(headline(R));
+    if (L.desktop && !S.p.demo && R.head && R.changes?.length) {
+      const overlay = () => L.desktop.library.coverageControls(S, R.head_revision || R.head, () => {
+        controls.replaceWith(controls = overlay());
+        drawChanges();
+      });
+      let controls = overlay();
+      b.append(controls);
+    }
+    b.append(changed(R), rules(R), reach(R), blast(R), egress(R), unseen(R), files(R));
+    if (S.back) L.desktop.restored();
+    else if (S.p.f) focus(S.p.f);
   }
 
   function headline(R) {
@@ -265,20 +297,28 @@
       el("span", { class: "big" }, plain(v.headline).replace(/^(🔴|🟠|🟡|🟢)\s*/u, "")), tally));
     else if (S.p.demo) top.append(el("div", { class: "verdict" }, tally));   // an example baked before verdicts
     else top.append(el("p", { class: "note" }, "Saved by an older version, without a verdict: press Refresh."));
-    const range = R.base && R.head ? R.base + ".." + R.head : "";
+    const range = R.worktree ? "" : R.base && R.head ? R.base + ".." + R.head : "";
     top.append(el("p", { class: "sub" }, [R.title, (R.shortstat || "").trim(), R.title === range ? "" : range]
       .filter(Boolean).join(" · ")));
     if ((R.unread || []).length)          // changed files this Python could not parse: not reviewed, not "unchanged"
       top.append(el("div", { class: "callout" }, "Not read: " + R.unread.length + " changed file" +
         (R.unread.length > 1 ? "s" : "") + " could not be parsed, so " + (R.unread.length > 1 ? "their" : "its") +
         " changes are not reviewed: ", el("code", null, R.unread.slice(0, 5).join(", "))));
+    if (R.worktree && (R.skipped || []).length) {
+      const n = R.skipped.length;
+      top.append(el("div", { class: "callout" }, "Not analyzed: " + n + " untracked file" + (n > 1 ? "s" : "") +
+        " the analyzer does not read (not Python, under tests or migrations, or over 1 MB): ",
+        el("code", null, R.skipped.slice(0, 5).join(", "))));
+    }
+    if (R.worktree && !(R.changes || []).length && !R.raw_diff)
+      top.append(el("p", { class: "note", "data-empty": "" }, "No changes against " + R.base + "."));
     return top;
   }
 
   /* what changed: filters, and each row opens into its graph, diff and places to read */
   function changed(R) {
     S.cs = (R.changes || []).slice().sort(worst);
-    S.filt = { sev: new Set(Object.keys(ORDER)), kind: new Set(KINDS.map(k => k[0])), q: "" };
+    S.filt = S.back?.filters || { sev: new Set(Object.keys(ORDER)), kind: new Set(KINDS.map(k => k[0])), q: "" };
     S.list = el("div");
     S.filtBox = S.cs.length ? filters() : null;
     const c = card("What changed", "Endpoints and jobs whose behaviour changed, worst first. Open one for its flow " +
@@ -289,7 +329,7 @@
   function filters() {
     const box = el("div", { class: "filters", "data-g": "filters" });
     const n = (pred) => S.cs.filter(pred).length;
-    const q = el("input", { class: "inp", type: "search", placeholder: "Search route or reason", "aria-label": "Search changes",
+    const q = el("input", { class: "inp", type: "search", placeholder: "Search route or reason", "aria-label": "Search changes", value: S.filt.q,
                             style: "min-width:220px", "data-g": "search" });
     q.addEventListener("input", () => { S.filt.q = q.value.trim().toLowerCase(); drawChanges(); });
     const chip = (set, k, label, count, g) => {
@@ -315,6 +355,8 @@
   }
   function drawChanges() {
     const list = S.cs.filter(pass), look = !S.p.demo, cols = look ? "7" : "6";   // an example has nothing here to open
+    S.list.textContent = "";
+    if (!S.cs.length && L.desktop) return S.list.append(el("p", { class: "note ip-empty" }, "No endpoint changed behaviour."));
     const t = el("table", { class: "t" });
     t.append(el("thead", null, el("tr", null, ["", "Severity", "Change", "Endpoint", "Auth", "Why", look ? "Look closer" : null]
       .filter(h => h != null).map(h => el("th", { scope: "col" }, h)))));
@@ -326,7 +368,8 @@
       const row = el("tr", { class: "ip-row", "data-route": c.route },
         el("td", null, x), el("td", null, sev(c.sev)),
         el("td", { "data-g": G_CH[kindKey(c.kind)], style: "white-space:nowrap" }, String(c.kind || "").toLowerCase()),
-        el("td", null, code(c.route)), el("td", { "data-g": "auth" }, c.auth || ""), el("td", { "data-g": "why" }, md(c.why)),
+        el("td", null, code(c.route), S.coverage ? el("div", null, L.desktop.library.coverage(S.coverage, c)) : null),
+        el("td", { "data-g": "auth" }, c.auth || ""), el("td", { "data-g": "why" }, md(c.why)),
         look ? el("td", null, L.drillBtns(rowOf(c.route, c.tables, c.kind === "REMOVED ENDPOINT"), ["map", "trace", "shared"])) : null);
       x.addEventListener("click", () => toggle(c));
       tb.append(row);
@@ -335,7 +378,6 @@
     if (!list.length) tb.append(el("tr", null, el("td", { colspan: cols, class: "note" },
       S.cs.length ? "Nothing matches these filters." : "No endpoint changed behaviour.")));
     t.append(tb);
-    S.list.textContent = "";
     S.list.append(el("div", { class: "tw" }, t));
   }
   function toggle(c) {
@@ -361,11 +403,13 @@
   }
 
   function detail(c) {
-    const R = S.R || {}, box = el("div", { class: "ip-detail", "data-ref": (c.kind === "REMOVED ENDPOINT" ? R.base : R.head) || "" });
+    const R = S.R || {}, box = el("div", { class: "ip-detail", "data-ref":
+      (c.kind === "REMOVED ENDPOINT" ? R.base_revision || R.base : R.head_revision || R.head) || "" });
     const body = el("div");
     const tabs = el("div", { class: "seg", role: "group", "aria-label": "Show" }, TABS.map(([k, label, g]) =>
       el("button", { type: "button", "aria-pressed": String(S.tab === k), "data-g": g,
         onclick: () => { S.tab = k; drawChanges(); } }, label)));
+    if (S.coverage) box.append(L.desktop.library.coverage(S.coverage, c, true));
     if (c.detail) box.append(el("p", { class: "note" }, md(c.detail)));
     box.append(tabs, body);
     if (S.tab === "diff") {
@@ -401,7 +445,7 @@
     LCJobs.request("api/source?repo=" + encodeURIComponent(S.p.repo) + "&ref=" + encodeURIComponent(ref) +
       "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
       box.textContent = "";
-      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — not found at " + ref)); return; }
+      if (!d.found) { box.append(L.noSource(file, line, ref, refresh)); box.scrollIntoView({ block: "nearest" }); return; }
       box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + ref),
         el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
           el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));
@@ -437,7 +481,7 @@
   }
   function reach(R) {
     const imp = R.crossrepo_impact;
-    if (!imp) return card("Other repos affected", null, "x-impact", el("p", { class: "note" },
+    if (!imp) return card("Other repos affected", null, "x-impact", el("p", { class: "note ip-empty" },
       S.p.demo ? "Not part of this example." :
       others().length ? "Not checked in this saved report: press Refresh." : "Pick other repos above to check the reach."));
     const as = (imp.affected || []).slice().sort((a, b) => worst(a, b) || a.depth - b.depth);
@@ -483,7 +527,7 @@
 
   /* the whole change's diff, each file badged with the findings on it (a badge opens that change) */
   function files(R) {
-    if (!S.files.length) return card("Files changed", null, "raw-diff", el("p", { class: "note" }, "No file changes in this range."));
+    if (!S.files.length) return card("Files changed", null, "raw-diff", el("p", { class: "note ip-empty" }, "No file changes in this range."));
     const marks = {};
     (R.changes || []).forEach(c => LCDiff.filesOf(c).forEach(p => (marks[p] = marks[p] || []).push({ sev: c.sev, route: c.route })));
     const body = el("div");
@@ -498,10 +542,11 @@
     const mode = L.demoOnly ? "demo" : modeOf(p);     // a public demo server shows its examples only
     S = { host: host, p: mode === "demo" ? { demo: p.demo || "", f: p.f || "" }
             : Object.assign({ repo: L.defaultRepo }, p),
-          mode: mode, stop: null, refs: null, merges: null, repos: null, demos: [], draft: null, shown: null,
+          mode: mode, stop: null, refs: null, merges: null, repos: null, demos: [], draft: {}, shown: null,
           tab: "graph", open: new Set() };
     host.textContent = "";
-    S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Change to review" });
+    S.pick = el("form", { class: "ip-pick", "aria-label": "Change to review", novalidate: true,
+                          onsubmit: go, oninput: clearPrompt, onchange: clearPrompt });
     S.othersBox = el("div", { class: "ip-others" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.body = el("div");
@@ -524,7 +569,7 @@
       if (!S.p.repo && L.defaultRepo) { S.p.repo = L.defaultRepo; drawPicker(); loadRefs(); }   // known once listed
       S.repos = L.desktop ? L.desktop.openRepos() : list; drawOthers();
       if (complete(S.p)) show();      // after the repo list, so the default "reach into" set is known
-      else S.status.textContent = "Pick a repo and a change above.";
+      else if (!S.p.repo) S.status.textContent = "Choose a repository.";
     });
     loadRefs();
     if (S.mode === "merge") loadMerges();
@@ -532,5 +577,6 @@
   function unmount() { stop(); S = null; }
 
   window.LCViews = window.LCViews || {};
-  window.LCViews.impact = { mount: mount, unmount: unmount };
+  window.LCViews.impact = { mount, unmount, capture: () => S?.R ? {
+    key: S.shown, filters: S.filt, open: [...S.open], tab: S.tab } : null };
 })();

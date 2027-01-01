@@ -33,9 +33,11 @@ OLLAMA = "127.0.0.1:11434"
 
 
 def agent_id(agent):
-    if not isinstance(agent, str) or agent not in NAMES:
+    # the allow-list's own string, not the request's: nothing a request sends reaches a command line
+    known = next((name for name in NAMES if name == agent), None) if isinstance(agent, str) else None
+    if known is None:
         raise ValueError("Choose a supported agent.")
-    return agent
+    return known
 
 
 def selection(body):
