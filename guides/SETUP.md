@@ -139,7 +139,8 @@ Say it in `.lenscheck/config.json`:
 ```json
 {"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"},
  "pii_fields": ["roll_number", "guardian_mobile"],
- "money_words": ["wallet", "payout"]}
+ "money_words": ["wallet", "payout"],
+ "ignore_paths": ["legacy/*", "* copy.py"]}
 ```
 
 - `"app-key"`: the class or decorator only checks a key the client carries. An endpoint guarded by nothing else is
@@ -151,6 +152,11 @@ Say it in `.lenscheck/config.json`:
   not `code`).
 - `money_words`: route words that mean money in your app, ranked 🟠 like `payment` or `order`; the finding names the
   word. Both lists only add findings, never remove one.
+- `ignore_paths`: files Lenscheck must not read, as globs from the repo root (`*` also crosses folders); a folder
+  name covers everything under it. Use it for code Python cannot parse (old Python 2 files, stray copies) that would
+  otherwise mark every scan incomplete. It can hide a finding, so it is never silent: a scan lists the skipped files,
+  an endpoint whose code is in one says so (its login stays unknown, never safe), and a PR that changes a skipped
+  file gets a "Partial review" verdict naming it.
 
 The dashboard's Settings page shows each repo's config, and on a team server a lead can propose a change there as a
 pull request ([DASHBOARD.md](DASHBOARD.md#changing-it-from-the-dashboard)). A PR is always reviewed with its base
@@ -377,7 +383,7 @@ The same dashboard the team server runs, on your own machine: a repo is a path (
 branch means your working tree, uncommitted changes included. The **Impact report** takes a PR, two branches, a
 merge or a commit; every change opens into its flow graph (`route → handler → tables / external / jobs`, PII
 flagged), its lines in the diff and **Where to look**, with filters and a link per change. **Repo map**,
-**Flow** (with *Explain with Claude*), **Cross-repo**, **Audit** and rule discovery sit in the sidebar. Each
+**Flow** (with optional *Ask AI*), **Cross-repo**, **Audit** and rule discovery sit in the sidebar. Each
 result is saved for the commit it read and refreshed in the background. Options: `--repo <path-or-url>` ·
 `--port 8765` · `--invariants <file>` (where **Confirm →** adds a discovered rule) · `--demo-dir <dir>` ·
 `--host` · `--no-open`. Old links to `/app`, `/map`, `/crossrepo` and `/flow` open the matching view.

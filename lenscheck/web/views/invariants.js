@@ -22,7 +22,9 @@
       S.repo = r; S.rule = ""; show();
     };
     repo.addEventListener("change", go);
-    box.append(repo, el("button", { class: "btn pri", type: "button", onclick: go }, "Find its rules"));
+    // desktop: the scope picks the repo and opening the page finds its rules, so only a rerun is left to offer
+    if (L.desktop) { if (S.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh")); return; }
+    box.append(L.repoField(repo), el("button", { class: "btn pri", type: "button", onclick: go }, "Find its rules"));
     if (S.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"));
   }
 
@@ -60,7 +62,7 @@
   function draw(d) {
     const b = S.body, done = new Set(d.confirmed_ids || []);
     b.textContent = "";
-    if (!S.confirm.ok) b.append(el("div", { class: "callout" }, S.confirm.note));
+    if (!S.confirm.ok) b.append(el(L.desktop ? "p" : "div", { class: L.desktop ? "note" : "callout" }, S.confirm.note));
     const cands = d.candidates || [];
     if (!cands.length) { b.append(el("p", { class: "note" }, "No rule holds across this repo's history yet.")); return; }
     const t = el("table", { class: "t" });
@@ -117,10 +119,10 @@
     S.pick = el("div", { class: "ip-pick", role: "group", "aria-label": "Repository" });
     S.status = el("p", { class: "note", role: "status", "aria-live": "polite" });
     S.body = el("div");
-    host.append(el("h2", null, "Find the rules a repo already follows"),
+    host.append(...(L.desktop ? [] : [el("h2", null, "Find the rules a repo already follows"),     // the page head says it
       el("p", { class: "sub" }, "Discovered from its history. Confirm one to make it a team rule (" +
         (L.mode === "local" ? "added to this server's rules file" : "a pull request on .lenscheck/invariants.json") +
-        "); today's breaks stay as known exceptions, so only new ones fire."),
+        "); today's breaks stay as known exceptions, so only new ones fire.")]),
       S.pick, S.status, S.body);
     L.repos().then(() => { if (S && !S.repo) S.repo = L.defaultRepo; if (S) show(); });
   }

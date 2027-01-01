@@ -22,8 +22,9 @@ import urllib.request
 
 from lenscheck.engine import analyze_repo, to_dict    # noqa: E402
 from lenscheck.engine.analyzer import allows_anyone, enqueued_task, SECRET_KEYS   # noqa: E402
-from lenscheck.engine.analyzer import CONFIG_LOGIN, RepoIndex, load_config   # noqa: E402
-from lenscheck.gitutil import (sh, export, ensure_local, git_toplevel,   # noqa: E402
+from lenscheck.engine.analyzer import CONFIG_LOGIN, CONFIG_SKIPPED, RepoIndex, load_config   # noqa: E402
+from lenscheck.engine.analyzer import SKIP_DIRS   # noqa: E402
+from lenscheck.gitutil import (sh, export, worktree_snapshot, ensure_local, git_toplevel,   # noqa: E402
                      current_branch, default_branch, is_url)
 from lenscheck.rules import enforce as enforce_mod                  # noqa: E402
 from lenscheck.review import deps as deps_mod                        # noqa: E402
@@ -196,7 +197,40 @@ def parse_changed_lines(diff_text):
 
 def changed_lines(repo, base, head):
     """{file: [head-side line numbers touched]} for `base..head` (see parse_changed_lines)."""
-    return parse_changed_lines(sh("git", "-C", repo, "diff", "--no-color", base, head))
+    return parse_changed_lines(sh("git", "-C", repo, "-c", "core.quotePath=false", "diff", "--no-color", base, head))
+
+
+def _dir_diff(root, *flags):
+    """`git diff` of `<root>/a` (the base) against `<root>/b` (the working tree), paths shown as in the repo."""
+    out = sh("git", "-C", root, "-c", "core.quotePath=false", "diff", "--no-index", "--no-color", "--no-renames", "--src-prefix=",
+             "--dst-prefix=", *flags, "a", "b")
+    lines = []
+    for line in out.splitlines():
+        if line.startswith("diff --git "):
+            rest = line[len("diff --git "):]
+            path = rest[2:(len(rest) - 1) // 2]      # "a/p b/p", "a/p a/p" or "b/p b/p": one path twice
+            line = f"diff --git a/{path} b/{path}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _dep_findings(names, old, new):
+    provider = None if os.environ.get("LENSCHECK_SCAN_DEPS") == "0" else deps_mod.pypi_source_provider
+    findings = []
+    for path in names:
+        old_map = deps_mod.parse_manifest(path, old(path))
+        new_map = deps_mod.parse_manifest(path, new(path))
+        for f in deps_mod.analyze_dependency_changes(old_map, new_map, source_provider=provider):
+            findings.append(dict(f, manifest=path))
+    return findings
 
 
 def dependency_findings(repo, base, head):
@@ -209,14 +243,9 @@ def dependency_findings(repo, base, head):
              if deps_mod.is_manifest(p)]
     if not names:
         return []
-    provider = None if os.environ.get("LENSCHECK_SCAN_DEPS") == "0" else deps_mod.pypi_source_provider
-    findings = []
-    for path in names:
-        old_map = deps_mod.parse_manifest(path, sh("git", "-C", repo, "show", f"{base}:{path}"))
-        new_map = deps_mod.parse_manifest(path, sh("git", "-C", repo, "show", f"{head}:{path}"))
-        for f in deps_mod.analyze_dependency_changes(old_map, new_map, source_provider=provider):
-            findings.append(dict(f, manifest=path))
-    return findings
+    return _dep_findings(names,
+                         lambda p: sh("git", "-C", repo, "show", f"{base}:{p}"),
+                         lambda p: sh("git", "-C", repo, "show", f"{head}:{p}"))
 
 
 def _open_item(x):
@@ -370,6 +399,9 @@ def endpoint_risk(ep, mode="balanced"):
     unread = ep.e2_auth.status == "?"
     open_ = is_open(ep) and not unread
     if not resolved:
+        note = ep.e1_route_handler.note or ""
+        if note.startswith(CONFIG_SKIPPED):          # unknown because the team chose not to read it: say whose choice
+            return MED, f"new endpoint — its code is in {note[len(CONFIG_SKIPPED):]}, which ignore_paths from your config skips"
         return MED, "new endpoint — handler not resolved in repo (library/external view)"
     secret = _secret_out(items(ep, "e6_pii"))
     if secret:                                       # whoever asks gets the code: a login does not help
@@ -836,8 +868,12 @@ def _state_all(g, state):
 
 def build_diff_graph(base_ep, head_ep):
     """Before/after graph: each node/edge tagged added / removed / same."""
-    base = build_graph(base_ep) if base_ep else {"nodes": [], "edges": []}
-    head = build_graph(head_ep) if head_ep else {"nodes": [], "edges": []}
+    return diff_graphs(build_graph(base_ep) if base_ep else {"nodes": [], "edges": []},
+                       build_graph(head_ep) if head_ep else {"nodes": [], "edges": []})
+
+
+def diff_graphs(base, head):
+    """Before/after graph: each node/edge tagged added / removed / same."""
     bn = {n["id"] for n in base["nodes"]}
     hn = {n["id"] for n in head["nodes"]}
 
@@ -916,6 +952,7 @@ def build_review(changes, findings, meta, changed=None):
                 "investigate": investigate, "unknowns": unknowns(ep), "graph": graph}
     return {"title": meta["title"], "base": meta["base"], "head": meta["head"],
             "shortstat": meta["shortstat"], "summary": meta.get("summary", ""), "unread": meta.get("unread", []),
+            "ignored": meta.get("ignored", []),
             "invariants": findings or [], "contradictions": meta.get("contradictions", []),
             "dependencies": meta.get("dependencies", []), "egress": meta.get("egress", []),
             "blast_graph": build_blast_graph(changes),
@@ -1249,7 +1286,8 @@ def gate_counts(res):
 
 
 def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, invariants_path=None,
-               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None):
+               crossrepo=None, runtime=None, accepted=None, report_url=None, mode=None, worktree=None,
+               verify_worktree=False):
     """Full review pipeline as a function (used by the CLI and the web service).
 
     `repo` may be a local path or a git URL (cloned/cached automatically). `pr` reviews a real
@@ -1258,60 +1296,111 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     `runtime` = a JSON file of runtime observations (lenscheck-contract record output, or route-keyed).
     `report_url` = where the comment's "Full report" link points (default: LENSCHECK_REPORT_URL).
     `mode` = strict | balanced | quiet (see MODES; default: LENSCHECK_MODE, else balanced).
+    `worktree` = a label for the working tree: compare `base` (default HEAD) with the files on disk.
     """
     from lenscheck.review.report import (render, render_comment, render_egress_section,   # lazy: report
                                        render_intent_section, comment_items, verdict)   # imports this module
+    if worktree and (pr or commit or merge):
+        raise RuntimeError("a working-tree review compares one base with the files on disk")
     url = repo
     repo = ensure_local(repo, update=not pr)
     title, body, auto = None, "", None                # body: PR description (GitHub PRs only)
-    if not (pr or commit or merge or base or head):   # no target → current branch vs. default
-        head, base = current_branch(repo), default_branch(repo)
-        if not head or not base:
-            raise RuntimeError("no target given and could not auto-detect current vs. default "
-                               "branch — pass --base/--head, --pr, --commit, or --merge")
-        if base.split("/")[-1] == head:
-            raise RuntimeError(f"you are on the default branch ({head}) — check out a feature "
-                               "branch or pass --base/--head explicitly")
-        auto = (base, head)
-    if pr:
-        base, head, title, body = resolve_github_pr(url, repo, pr)
-        merge = None
-    elif commit:
-        base, head, merge = f"{commit}^", commit, None
-        title = sh("git", "-C", repo, "log", "-1", "--pretty=%s", commit) or f"commit {commit}"
-    b, h, ttl = resolve_refs(repo, merge, base, head)
-    title = title or ttl
-    shortstat = sh("git", "-C", repo, "diff", "--shortstat", b, h)
-    changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
-    tb, th = tempfile.mkdtemp(), tempfile.mkdtemp()
-    try:
-        export(repo, b, tb)
-        export(repo, h, th)
-        # the base's config reads both sides: a PR cannot change what counts as a login for its own review
-        config = load_config(tb)
-        config_changed = config != load_config(th)
-        base_index, head_index = RepoIndex(tb, config=config), RepoIndex(th, config=config)
-        unread = sorted(set(head_index.skipped) & set(changed))      # changed files this Python can't parse
-        base_eps = analyze_repo(tb, index=base_index)
-        head_eps = analyze_repo(th, index=head_index)
-        guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
-    finally:
-        shutil.rmtree(tb, ignore_errors=True)
-        shutil.rmtree(th, ignore_errors=True)
+    if worktree:
+        b = sh("git", "-C", repo, "rev-parse", "--short", base or "HEAD", check=True)
+        h = worktree
+        title = f"Working tree vs {b}"
+    else:
+        if not (pr or commit or merge or base or head):   # no target → current branch vs. default
+            head, base = current_branch(repo), default_branch(repo)
+            if not head or not base:
+                raise RuntimeError("no target given and could not auto-detect current vs. default "
+                                   "branch — pass --base/--head, --pr, --commit, or --merge")
+            if base.split("/")[-1] == head:
+                raise RuntimeError(f"you are on the default branch ({head}) — check out a feature "
+                                   "branch or pass --base/--head explicitly")
+            auto = (base, head)
+        if pr:
+            base, head, title, body = resolve_github_pr(url, repo, pr)
+            merge = None
+        elif commit:
+            base, head, merge = f"{commit}^", commit, None
+            title = sh("git", "-C", repo, "log", "-1", "--pretty=%s", commit) or f"commit {commit}"
+        b, h, ttl = resolve_refs(repo, merge, base, head)
+        title = title or ttl
+    if worktree:
+        root = tempfile.mkdtemp()
+        tb, th = os.path.join(root, "a"), os.path.join(root, "b")
+        os.makedirs(tb)
+        os.makedirs(th)
+        try:
+            export(repo, b, tb)
+            captured = worktree_snapshot(repo, th)
+            untracked = captured.untracked
+            if verify_worktree:
+                h = captured.sha
+            raw = _dir_diff(root)
+            shortstat = _dir_diff(root, "--shortstat")
+            changed = parse_changed_lines(raw)
+            if raw:
+                config = load_config(tb)
+                config_changed = config != load_config(th)
+                base_index, head_index = RepoIndex(tb, config=config), RepoIndex(th, config=config)
+                unread = sorted(set(head_index.skipped) & set(changed))
+                base_eps = analyze_repo(tb, index=base_index)
+                head_eps = analyze_repo(th, index=head_index)
+                ignored = sorted((base_index.ignored | head_index.ignored) & set(changed))
+                guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
+            else:
+                base_eps = head_eps = []
+                guard_findings = []
+                unread = ignored = []
+                config_changed = False
+            names = sorted({line[6:] for line in raw.splitlines()
+                            if line.startswith(("--- a/", "+++ b/"))})
+            names = [p for p in names if deps_mod.is_manifest(p)]
+            deps_findings = _dep_findings(names,
+                                          lambda p: _read_text(os.path.join(tb, p)),
+                                          lambda p: _read_text(os.path.join(th, p))) if names else []
+            skipped = sorted(p for p in untracked if not p.endswith(".py")
+                             or any(part in SKIP_DIRS for part in p.split("/")[:-1])
+                             or not os.path.exists(os.path.join(th, p)))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+    else:
+        shortstat = sh("git", "-C", repo, "diff", "--shortstat", b, h)
+        changed = changed_lines(repo, b, h)              # head-side lines a PR comment can anchor to
+        tb, th = tempfile.mkdtemp(), tempfile.mkdtemp()
+        try:
+            export(repo, b, tb)
+            export(repo, h, th)
+            # the base's config reads both sides: a PR cannot change what counts as a login for its own review
+            config = load_config(tb)
+            config_changed = config != load_config(th)
+            base_index, head_index = RepoIndex(tb, config=config), RepoIndex(th, config=config)
+            unread = sorted(set(head_index.skipped) & set(changed))      # changed files this Python can't parse
+            base_eps = analyze_repo(tb, index=base_index)
+            head_eps = analyze_repo(th, index=head_index)
+            # changed files the base config's ignore_paths kept out: their changes are not reviewed, and the review says so
+            ignored = sorted((base_index.ignored | head_index.ignored) & set(changed))
+            guard_findings = _guard_findings(base_eps, head_eps, base_index, head_index, set(changed))
+        finally:
+            shutil.rmtree(tb, ignore_errors=True)
+            shutil.rmtree(th, ignore_errors=True)
     findings, inv_section = [], ""
-    if invariants_path:
+    if invariants_path and not (worktree and not raw):      # a clean working tree was not analyzed
         findings = enforce_mod.enforce(json.load(open(invariants_path)), base_eps, head_eps,
                                        accepted=accepted)
         inv_section = enforce_mod.render_section(findings)
     mode = resolve_mode(mode)
     changes = diff(base_eps, head_eps, mode)
     contradictions = intent_contradictions(title, changes, findings, body=body)
-    deps_findings = dependency_findings(repo, b, h)
+    if not worktree:
+        deps_findings = dependency_findings(repo, b, h)
     egress_groups = shared_external_destinations(head_eps)
     changed_routes = {c["route"] for c in changes}
     order = {CRIT: 0, HIGH: 1, MED: 2, LOW: 3}
     ranked = [c["route"] for c in sorted(changes, key=lambda c: order.get(c["sev"], 9))]   # worst change first
-    xrepo = crossrepo_impact(repo, h, crossrepo, changed, ranked) if crossrepo else None
+    xrepo = crossrepo_impact(repo, None if worktree else h, crossrepo, changed, ranked) if crossrepo else None
     if xrepo:
         # one severity rule: another repo's endpoint is rated as the change that reaches it, never higher;
         # one reached from a changed file with no change row gets none (context, like the blast radius)
@@ -1330,7 +1419,7 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     meta = dict(crossrepo_section=xrepo_graph.render_markdown(xrepo),
                 runtime_section=runtime_merge.render_section(rt["evidence"], rt["observations"]) if rt else "",title=title, base=b, head=h, shortstat=shortstat, inv_section=inv_section,
                 intent_section=render_intent_section(contradictions), contradictions=contradictions,
-                findings=findings, guards=guard_findings, unread=unread,
+                findings=findings, guards=guard_findings, unread=unread, ignored=ignored,
                 deps_section=deps_mod.render_deps_section(deps_findings), dependencies=deps_findings,
                 egress_section=render_egress_section(egress_groups, only_routes=changed_routes),
                 egress=egress_payload(egress_groups, only_routes=changed_routes),
@@ -1338,21 +1427,28 @@ def run_review(repo, base=None, head=None, merge=None, pr=None, commit=None, inv
     report = render(changes, meta)
     slug = _review_repo_slug(url)
     blob = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{slug}/blob/{h}/"
-            if slug else None)
+            if slug and not worktree else None)
     comment = render_comment(changes, meta, changed_lines=changed, blob=blob,
                              report_url=report_url or os.environ.get("LENSCHECK_REPORT_URL") or None,
                              full_report=report)
     review = build_review(changes, findings, meta, changed)
+    if worktree:
+        review["worktree"] = True
+        if verify_worktree:
+            review["outdated"] = captured.sha != worktree
+            review.update(checked_out=captured.branch, commit_sha=captured.head)
+        review["skipped"] = skipped
     review["guards"] = guard_findings
     review["mode"] = mode
     review["config_changed"] = config_changed
-    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob))   # the PR comment's headline
+    review["verdict"] = verdict(*comment_items(changes, meta, changed, blob), unread=unread, ignored=ignored)   # the PR comment's headline
     if xrepo is not None:
         review["crossrepo_impact"] = xrepo
     if rt is not None:
         review["runtime"] = rt
     # the plain diff this review was computed from, so the UI can show it next to the findings
-    raw = sh("git", "-C", repo, "diff", "--no-color", b, h)
+    if not worktree:
+        raw = sh("git", "-C", repo, "diff", "--no-color", b, h)
     if len(raw) > 500_000:                       # keep the review JSON small for a huge branch
         raw = raw[:500_000] + "\n… diff truncated (too large to show here)"
     review["raw_diff"] = raw
@@ -1369,7 +1465,7 @@ def crossrepo_impact(repo, head, others, changed, changed_routes=()):
     the changed files plus the routes the semantic diff flagged. `changed` is {file: lines}; `changed_routes`
     in priority order: when two changes reach the same endpoint at the same depth, the earlier one claims it."""
     from lenscheck.repo import crossrepo
-    data = crossrepo.build([f"{repo}@{head}"] + list(others))
+    data = crossrepo.build([repo if head is None else f"{repo}@{head}"] + list(others))
     name = os.path.basename(os.path.abspath(repo))
     graph = xrepo_graph.build(data)
     rank = {}
