@@ -110,6 +110,8 @@ local server on the loopback interface and opens a 1340 × 980 window with syste
 Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
 links open in your default browser.
 
+On macOS, install Lenscheck with `pipx install lenscheck-semantic-reviewer` (Python 3.9 or newer), then run `lenscheck serve --desktop`. The window opens in Chrome, Edge, Brave or Chromium when one is installed, otherwise in a browser tab. Windows is not supported yet: the app cannot open a local repository there.
+
 Use **Choose repo** for a checkout or enter its path or Git URL. **Add repo** leaves the others open.
 Workspace membership, branch choices, comparison bases and the selected scope are saved in
 `~/.config/lenscheck/workspace.json` (under `XDG_CONFIG_HOME` when configured). Each repository's **⋯**
