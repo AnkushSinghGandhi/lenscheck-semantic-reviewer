@@ -5,7 +5,7 @@ Lenscheck has one web UI, the dashboard. You start it in one of two ways:
 - **`lenscheck serve`** on your own machine. It reads the repos on your disk as they are.
 - **`lenscheck dashboard serve`** on a server for your team. It keeps its own clones of your GitHub repos.
 
-The pages are the same code: the Impact report, Audit, Repo map, Flow, Cross-repo and the rules work the same
+The pages are the same code: Review changes, Findings, Repo map, Flow, Cross-repo and the rules work the same
 way in both. What differs is where the repos come from and who can open the page.
 
 ```
@@ -28,13 +28,13 @@ way in both. What differs is where the repos come from and who can open the page
 | Who can open it | this machine only, unless you add a token or an SSO proxy | your team through SSO; the data is trimmed per role on the server |
 | Saved results | `~/.cache/lenscheck/results` | `<dashboard dir>/results` |
 
-The same Impact report, side by side: on the left a branch of a working copy on a laptop, on the right the
+The same review, side by side: on the left a branch of a working copy on a laptop, on the right the
 team server with `acme/shop`. Note the repo field, the sidebar (only the tools until there is dashboard data)
 and **Reach into** (the other repos the team server watches).
 
 | `lenscheck serve` | `lenscheck dashboard serve` |
 |---|---|
-| ![lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the Impact report of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
+| ![lenscheck serve: the review of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the review of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
 
 ---
 
@@ -50,7 +50,7 @@ cd ~/code/shop
 lenscheck serve                 # opens http://127.0.0.1:8765/dashboard
 ```
 
-The page opens on the Impact report with this repo filled in. Click **Choose repo** to search recent
+The page opens on **Review changes** with this repo filled in. Click **Choose repo** to search recent
 repositories or **Browse folders…** to select a Git checkout on your computer. Select the folder that contains
 `.git`. You can also paste a path or Git URL. Folder browsing requires a local desktop with Zenity, KDialog
 or Python's Tkinter. The team dashboard lists the server's available clones and accepts `owner/name`.
@@ -69,7 +69,7 @@ lenscheck serve --repo https://github.com/acme/shop --pr 481     # GITHUB_TOKEN 
 `.lenscheck/journeys` or `.flows`, and leave the branch empty: the trace reads your working tree, and the page
 says *dirty* when it has changes git doesn't have yet. In a local session, tick **Offer AI explanations**
 to preview a single-repository trace and choose whether to send the prompt. Refreshing a trace never contacts
-an agent. **Repo map** and **Audit** read the working tree the same way.
+an agent. **Repo map** and **Findings** read the working tree the same way.
 
 ![lenscheck serve: a saved journey traced on the working tree, marked dirty](../docs/images/readme/local-flow.png)
 
@@ -365,7 +365,7 @@ the user's groups; the settings file maps them to five roles (viewer, engineer, 
 server trims the data per role, so a viewer never even receives per-endpoint detail.
 
 **4. What the team gets.** The Overview with the risk trend of every repo (and **Refresh**), the PR feed, and the
-Impact report of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
+review of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
 
 ![lenscheck dashboard serve: the Overview of every repo, with Refresh](../docs/images/readme/dashboard-overview.png)
 

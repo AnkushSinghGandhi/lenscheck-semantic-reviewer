@@ -463,7 +463,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .mv-snline{display:flex;padding:0 10px;white-space:pre}
   .mv-snline.hl{background:color-mix(in srgb,var(--med) 18%,transparent)}
   .mv-snn{color:var(--faint);width:42px;text-align:right;margin-right:14px;user-select:none;flex:none}
-  /* Impact report: a change's tabs, the diff (diffview.js) and the blast list (graph.js) */
+  /* Review changes: a change's tabs, the diff (diffview.js) and the blast list (graph.js) */
   .ip-detail{padding:2px 0 4px}
   .ip-detail>.seg{margin:0 0 12px}
   .difffile{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;overflow:hidden;background:var(--panel)}
@@ -969,8 +969,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <button class="nav-item" data-s="overview"><svg class="ico" aria-hidden="true"><use href="#ic-overview"/></svg><span class="lbl">Overview</span></button>
     <button class="nav-item" data-s="prs"><svg class="ico" aria-hidden="true"><use href="#ic-prs"/></svg><span class="lbl">PR feed</span></button>
     <div class="grp hosted" hidden>Review</div>
-    <button class="nav-item hosted" data-s="impact" hidden><svg class="ico" aria-hidden="true"><use href="#ic-impact"/></svg><span class="lbl">Impact report</span></button>
-    <button class="nav-item hosted" data-s="audit" hidden><svg class="ico" aria-hidden="true"><use href="#ic-audit"/></svg><span class="lbl">Audit</span></button>
+    <button class="nav-item hosted" data-s="impact" hidden><svg class="ico" aria-hidden="true"><use href="#ic-impact"/></svg><span class="lbl">Review changes</span></button>
+    <button class="nav-item hosted" data-s="audit" hidden><svg class="ico" aria-hidden="true"><use href="#ic-audit"/></svg><span class="lbl">Findings</span></button>
     <button class="nav-item hosted" data-s="tracked" hidden><svg class="ico" aria-hidden="true"><use href="#ic-track"/></svg><span class="lbl">Tracked</span></button>
     <div class="grp">Explore</div>
     <button class="nav-item" data-s="repos"><svg class="ico" aria-hidden="true"><use href="#ic-repos"/></svg><span class="lbl" id="entNavLbl">Repositories</span></button>
@@ -1213,7 +1213,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= IMPACT REPORT (views/impact.js) ================= -->
     <section class="sec" id="s-impact" hidden aria-labelledby="h-impact">
       <div class="head"><div>
-        <h1 id="h-impact">Impact report</h1>
+        <h1 id="h-impact">Review changes</h1>
         <p>Is this change safe? What a PR, branch, merge or commit changes, the team rules it breaks and the repos it reaches. Same verdict as the PR comment.</p>
       </div></div>
       <div id="impactRoot"></div>
@@ -1222,7 +1222,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= AUDIT ================= -->
     <section class="sec" id="s-audit" hidden aria-labelledby="h-audit">
       <div class="head"><div>
-        <h1 id="h-audit">Audit</h1>
+        <h1 id="h-audit">Findings</h1>
         <p>What is risky now: every endpoint and team-rule break of one or more branches, worst first. Compare with a base branch to see what is new.</p>
       </div></div>
       <datalist id="auRepos"></datalist>
@@ -1233,7 +1233,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <section class="sec" id="s-tracked" hidden aria-labelledby="h-tracked">
       <div class="head"><div>
         <h1 id="h-tracked">Tracked</h1>
-        <p>Findings someone is working on. Mark one resolved when it is fixed; <b>Recheck</b> runs the audit on the newest code and marks it verified only if the finding is gone or below high.</p>
+        <p>Findings someone is working on. Mark one resolved when it is fixed; <b>Recheck</b> scans the newest code and marks it verified only if the finding is gone or below high.</p>
       </div></div>
       <div id="trackedRoot"></div>
     </section>
@@ -1487,7 +1487,7 @@ const RUNNER_LABEL={actions:"Actions",bot:"Server bot",off:"Off"};
 const MODE_LABEL={strict:"Strict",balanced:"Balanced",quiet:"Quiet"};
 const MODE_HELP="Strict: an unknown login is 🔴 and the comment lists everything. Balanced: an unknown login is 🟠 “verify”. "
   +"Quiet: the comment shows only 🔴/🟠 and folds the “verify login” ones; 🟡/🟢 stay in the full report. "
-  +"Applies to PR reviews, the Audit and the repo map from the next refresh or commit; switching to or from Strict "
+  +"Applies to PR reviews, Findings and the repo map from the next refresh or commit; switching to or from Strict "
   +"restarts the trend, since its counts are not comparable.";
 const POL_PATTERN=/^[A-Za-z0-9._\/*?-]{1,200}$/;
 const SLUG=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -1938,7 +1938,7 @@ function renderPRs(){
           el("td",null,
             el("div",{class:"rname"},el("a",{href:p.url,target:"_blank",rel:"noopener"},name),
               mapOn()&&slug?el("a",{class:"btn",style:"margin-left:8px;padding:2px 8px;font-size:12px",
-                href:hashOf("impact",{repo:slug,pr:p.number})},"Impact →"):null),
+                href:hashOf("impact",{repo:slug,pr:p.number})},"Review →"):null),
             el("div",{class:"rmeta mono"},meta)),
           el("td",null,prSevCell(p.sev)),
           el("td",null,countsCell(p.review)),
@@ -3204,7 +3204,7 @@ function mapBtn(e){   // "Map →" on a repo's row or card, only where the serve
 }
 
 /* ---------------- drill-downs ----------------
-   A row anywhere (Impact report, Audit) names repo, branch, route, tables, rule and the other repos in play;
+   A row anywhere (Review changes, Findings) names repo, branch, route, tables, rule and the other repos in play;
    drill(kind,row) is the link to the view that explains it. Every view reads its state from the URL hash. */
 const DRILL={map:"Map →",trace:"Trace →",shared:"Shared with →",rule:"Rule →"};
 function drill(kind,row){
@@ -3319,7 +3319,7 @@ function hostedNav(){
     CFGEDIT=c.repo_config||null;renderRepoConfig();
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
-    if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
+    if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Review →" buttons appear now
     REFRESH_OK="dashboard_job" in c;                   // the server says it can run the refresh (and that you may)
     $("#ovRefresh").hidden=!REFRESH_OK;
     if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
