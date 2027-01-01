@@ -414,11 +414,13 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
     """Sync + poll + refresh on a schedule; a failing step is warned about, never fatal."""
     tick = 0
     while True:
+        failed = False                                   # a --once run exits 1 if any step failed
         try:
             specs, sync_res = monitored_specs(policy, clone_dir, out)
         except Exception as e:
             print(f"warning: sync failed: {type(e).__name__}: {e}", file=sys.stderr)
             specs, sync_res = [], {}
+            failed = True
         if not specs:
             print("no repos in the settings' monitor list — add some in Settings")
         else:
@@ -426,6 +428,7 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                 poll(specs, out, fail_on=fail_on, policy=policy)
             except Exception as e:
                 print(f"warning: poll failed: {type(e).__name__}: {e}", file=sys.stderr)
+                failed = True
             if once or tick % max(1, refresh_every // poll_every) == 0:
                 first = not os.path.exists(os.path.join(out, "dashboard.json"))
                 try:
@@ -433,6 +436,7 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                             alert_webhook=alert_webhook, url=url, policy=policy, sync=sync_res)
                 except Exception as e:
                     print(f"warning: refresh failed: {type(e).__name__}: {e}", file=sys.stderr)
+                    failed = True
                 try:
                     from lenscheck.server import jobs
                     ctx = {"clone_dir": clone_dir, "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")),
@@ -456,7 +460,7 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                     main(["digest", "--out", out] + (["--slack", alert_webhook] if alert_webhook else [])
                          + (["--url", url] if url else []))
         if once:
-            return 0
+            return 1 if failed else 0
         tick += 1
         sleep(poll_every)
 
