@@ -1357,6 +1357,9 @@ def main(argv=None, app="full"):
                     help="folder of pre-baked reviews (with manifest.json) to serve as demos")
     ap.add_argument("--desktop", action="store_true", help="open a local developer workspace")
     args = ap.parse_args(argv)
+    if args.desktop:                  # the menu launcher's app.env and gh login, on every OS
+        from lenscheck.server import desktop
+        desktop.prepare_env()
 
     # auto-select the current git repo when no repo was given
     repo = args.repo or git_toplevel(os.getcwd())

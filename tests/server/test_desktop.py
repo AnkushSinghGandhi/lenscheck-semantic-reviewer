@@ -42,7 +42,8 @@ def test_launcher_avoids_unrelated_servers_and_reuses_its_own(tmp_path, stop, mo
     assert _get(ordinary, "/healthz")[0] == 200
 
 
-def test_desktop_requires_a_loopback_local_owner():
+def test_desktop_requires_a_loopback_local_owner(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))      # --desktop reads app.env: never the developer's own
     for cfg in ({"app": "dashboard", "jobs": object(), "local_owner": True},
                 {"local_owner": False, "jobs": object()}, {"jobs": object(), "local_owner": True, "demo_only": True}):
         with pytest.raises(ValueError, match="loopback"):
