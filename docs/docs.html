@@ -281,7 +281,7 @@ jobs:
     <tr><td><code>policy</code></td><td>—</td><td>Branch rules: <code>github:OWNER/REPO/PATH@REF</code> or a path. Decides, per PR base branch, whether to run and the <code>fail_on</code>.</td></tr>
     <tr><td><code>policy_token</code></td><td><code>github_token</code></td><td>Token that can read the policy repo.</td></tr>
   </table>
-  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>) and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
+  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>), <code>review_comment</code> (<code>pr_comment.md</code>), <code>review_sarif</code> (<code>pr_review.sarif</code>), <code>review_evidence</code> (<code>pr_review.evidence.json</code>) and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
 
   <!-- ============================ CONTRACT ============================ -->
   <h2 id="contract">🛡️ lenscheck-contract</h2>

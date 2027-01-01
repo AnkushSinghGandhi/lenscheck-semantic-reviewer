@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Lenscheck — semantic PR review for web backends (no LLM)</title>
-<meta name="description" content="Lenscheck reads a Django, Flask or FastAPI backend — without running it, without an LLM — and turns a pull request into the few things a reviewer must check: new public endpoints, writes without login, personal data leaving the app, weakened checks and broken team rules.">
+<title>Lenscheck — catch risky backend changes before you push (no LLM)</title>
+<meta name="description" content="Lenscheck reads a Django, Flask or FastAPI backend without running it and without an LLM, and shows what a change does: endpoints that became public, data that leaves your app, checks that got weaker. A free desktop app, a GitHub Action and a self-hosted team dashboard.">
 <meta name="keywords" content="lenscheck, semantic PR review, deterministic code review, Python PR reviewer, Django code review, FastAPI, Flask, GitHub Action, PII, invariants">
 <meta name="author" content="Ankush Singh Gandhi">
 <meta name="robots" content="index,follow,max-image-preview:large">
@@ -67,22 +67,10 @@
   .hero .sub b{font-weight:600;color:var(--ink)}
   .hero-links{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0}
   .hero-links .btn{font-size:15px;padding:14px 19px}
-  .install-tabs{display:flex;gap:22px;align-items:center}
-  .install-tabs button{font:500 13px/1 var(--mono);padding:10px 1px;border:0;border-bottom:2px solid transparent;
-    background:none;color:var(--muted);cursor:pointer}
-  .install-tabs button:hover{color:var(--ink)}
-  .install-tabs [aria-selected=true]{color:var(--ink);border-color:var(--accent)}
   .hero [role=tabpanel]{padding:0;box-shadow:none}
   .sample [role=tabpanel]{background:none;border:none;border-radius:0}
-  .install{display:flex;align-items:stretch;max-width:475px;border-radius:0 5px 5px 5px;
-    background:var(--surface);border:1px solid var(--line-strong)}
-  .install code{flex:1;min-width:0;letter-spacing:-.015em;padding:15px 12px;font:500 13px/1.55 var(--mono);background:none;border:none;overflow-wrap:anywhere}
-  .install code::before{content:"$ ";color:var(--accent-ink)}
-  .install button{border:none;border-left:1px solid var(--line);background:transparent;color:var(--ink);
-    font:600 13px/1.25 var(--sans);padding:0 14px;cursor:pointer}
-  .install button:hover{background:var(--accent-wash)}
-  .install button:focus-visible{outline-offset:-3px}
-  .download{font-size:14px;display:inline-block;margin-top:6px}
+  .hero-fine{color:var(--muted);font-size:14.5px;line-height:1.55;max-width:46ch;margin:-8px 0 0}
+  .hero-fine b{color:var(--ink);font-weight:600}
 
   /* Use the review itself as the visual focus, with a gutter on the selected finding. */
   .sample{margin:0;font-size:14.5px;color:var(--ink);min-width:0;
@@ -166,7 +154,6 @@
     .hero-links .btn{font-size:14px;padding:14px 12px}
     .install code{font-size:clamp(11px,2.9vw,12px);padding:13px 8px;letter-spacing:-.03em}
     .install button{padding:0 9px}
-    .install-tabs{gap:18px}
     .sample-top,.sample summary{padding:16px 14px;font-size:14px;gap:8px}
     .sample-top{padding:10px 10px 2px 14px;gap:6px}
     .sample-nav{padding:0 14px;gap:18px}.sample-nav button{font-size:13px}
@@ -281,6 +268,11 @@
   .fw b{font:800 1.3rem/1 var(--sans);letter-spacing:-.02em;display:block}
   .fw span{display:block;color:var(--muted);font-size:14.5px;margin-top:8px}
   .fw .ok{font:600 13.5px/1 var(--sans);color:var(--ok-ink);margin:0 0 12px}
+  .fw .paid{font:600 13.5px/1 var(--sans);color:var(--accent-ink);margin:0 0 12px}
+  .fw .paid::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:7px;vertical-align:1px}
+  .places{margin:26px 0 30px}
+  .places b{font-size:1.15rem}
+  .places a{display:inline-block;margin-top:12px;font-size:14.5px}
   .fw .ok::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:7px;vertical-align:1px}
   @media(max-width:860px){.fw{grid-template-columns:repeat(2,1fr)}.fw div:nth-child(2){border-right:0}.fw div{border-bottom:1px solid var(--line)}}
 
@@ -330,27 +322,14 @@
 <header class="hero"><div class="wrap">
   <div class="hero-grid">
     <div>
-      <a class="announce" href="community.html#new"><b>Python PR review</b> What’s new <span aria-hidden="true">→</span></a>
-      <h1>Catch risky changes before you merge.</h1>
-      <p class="sub">Lenscheck reviews <b>Django, Flask and FastAPI</b> pull requests. See which endpoints became public, what data leaves your app and which checks got weaker.</p>
+      <a class="announce" href="community.html#new"><b>New</b> The Lenscheck desktop app <span aria-hidden="true">→</span></a>
+      <h1>Catch risky changes before you push.</h1>
+      <p class="sub">The free Lenscheck desktop app reviews your <b>Django, Flask and FastAPI</b> code on your own machine, uncommitted work included. See which endpoints became public, what data leaves your app and which checks got weaker.</p>
       <div class="hero-links">
-        <a class="btn primary" href="tutorial.html">Get started <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-        <a class="btn ghost" href="docs.html">Read the docs</a>
+        <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg></a>
+        <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">Download .rpm</a>
       </div>
-      <div class="install-tabs" role="tablist" aria-label="Install with">
-        <button type="button" id="install-pip" role="tab" aria-controls="command" aria-selected="true" data-cmd="pip install lenscheck-semantic-reviewer">pip</button>
-        <button type="button" id="install-deb" role="tab" aria-controls="command" tabindex="-1" aria-selected="false" data-cmd="sudo apt install ./lenscheck_latest_all.deb">.deb</button>
-        <button type="button" id="install-rpm" role="tab" aria-controls="command" tabindex="-1" aria-selected="false" data-cmd="sudo dnf install ./lenscheck-latest.noarch.rpm">.rpm</button>
-        <button type="button" id="install-docker" role="tab" aria-controls="command" tabindex="-1" aria-selected="false" data-cmd="docker run --rm -v &quot;$PWD:/repo&quot; -w /repo ghcr.io/ankushsinghgandhi/lenscheck lenscheck review">Docker</button>
-      </div>
-      <div id="command" class="install" role="tabpanel" aria-labelledby="install-pip">
-        <code>pip install lenscheck-semantic-reviewer</code>
-        <button type="button" aria-live="polite" data-copy="pip install lenscheck-semantic-reviewer">Copy</button>
-      </div>
-      <div id="downloads">
-        <a class="download" hidden href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb</a>
-        <a class="download" hidden href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">Download .rpm</a>
-      </div>
+      <p class="hero-fine">For Ubuntu, Debian, Fedora and RHEL. Then open <b>Lenscheck</b> from your applications menu. Other systems, CI and teams: <a href="#see">every way to run it</a>.</p>
     </div>
 
     <figure class="sample tabs" aria-label="Example review of a pull request in the Acme demo">
@@ -580,19 +559,31 @@
 
 <!-- ============ SEE IT ============ -->
 <section id="see"><div class="wrap">
-  <div class="eyebrow">See it</div>
-  <h2>Read it where you already work.</h2>
-  <p class="lead">The same analysis on the pull request, as a map of the whole repo, and in one dashboard: on your laptop with <code>lenscheck serve</code>, or for every repo the team owns.</p>
+  <div class="eyebrow">Where you run it</div>
+  <h2>One engine, four places.</h2>
+  <p class="lead">The same analysis gives the same answer on your laptop, on a pull request and on a dashboard. Start with the desktop app and add the rest when your team needs them.</p>
+  <div class="fw places">
+    <div><p class="ok">Free</p><b>Desktop app</b><span>On your laptop. Review uncommitted work, see every endpoint of several repos, save APIs and watch them change. Nothing leaves your computer.</span><a href="#setup">Install it</a></div>
+    <div><p class="ok">Free</p><b>GitHub Action</b><span>On your CI runners. A sticky comment and one label on every pull request, and a merge gate when you choose.</span><a href="#setup">Add it to a repo</a></div>
+    <div><p class="ok">Free, self-hosted</p><b>Team dashboard</b><span>On your server, behind your sign-in. Risk over time for every repo, the PR feed, tracked findings, branch rules and five roles.</span><a href="tutorial.html#team">Dashboard guide</a></div>
+    <div><p class="paid">Paid · early pilot</p><b>Lenscheck Org</b><span>For organisations with many teams: a record that every merged change had a Lenscheck review of its exact code, owners and due dates for findings, and exports for audits. It never hides a finding.</span><a href="mailto:ankushsinghgandhi@gmail.com?subject=Lenscheck%20Org%20pilot">Ask about the pilot</a></div>
+  </div>
   <div class="tabs">
     <div class="tablist" role="tablist" aria-label="Where to read a review">
-      <button role="tab" id="t-dash" aria-selected="true" aria-controls="p-dash">Dashboard</button>
+      <button role="tab" id="t-desk" aria-selected="true" aria-controls="p-desk">Desktop app</button>
+      <button role="tab" id="t-dash" aria-selected="false" aria-controls="p-dash" tabindex="-1">Team dashboard</button>
       <button role="tab" id="t-ui" aria-selected="false" aria-controls="p-ui" tabindex="-1">Impact report</button>
       <button role="tab" id="t-pr" aria-selected="false" aria-controls="p-pr" tabindex="-1">PR comment</button>
       <button role="tab" id="t-map" aria-selected="false" aria-controls="p-map" tabindex="-1">Repo map</button>
     </div>
-    <div role="tabpanel" id="p-dash" aria-labelledby="t-dash">
+    <div role="tabpanel" id="p-desk" aria-labelledby="t-desk">
+      <a class="capture" href="images/landing/desktop-overview-light.png?v=20270101" target="_blank" rel="noopener" title="Open full-size image">
+        <img src="images/landing/desktop-overview-light.png?v=20270101" data-dark="images/landing/desktop-overview-dark.png?v=20270101" alt="The desktop app's Overview: Critical and High counts, the findings that need attention grouped across three repos, and each repo's scan status" width="2880" height="1760" loading="lazy">
+      </a>
+    </div>
+    <div role="tabpanel" id="p-dash" aria-labelledby="t-dash" hidden>
       <a class="capture" href="images/landing/dashboard-overview-light.png?v=20261230g" target="_blank" rel="noopener" title="Open full-size image">
-        <img src="images/landing/dashboard-overview-light.png?v=20261230g" data-dark="images/landing/dashboard-overview-dark.png?v=20261230g" alt="The org dashboard overview" width="2880" height="1734" loading="lazy">
+        <img src="images/landing/dashboard-overview-light.png?v=20261230g" data-dark="images/landing/dashboard-overview-dark.png?v=20261230g" alt="The team dashboard overview" width="2880" height="1734" loading="lazy">
       </a>
     </div>
     <div role="tabpanel" id="p-ui" aria-labelledby="t-ui" hidden>
@@ -612,18 +603,17 @@
     </div>
   </div>
   <div class="org" id="dashboard">
-    <h3 class="sub-h">For the whole org</h3>
-    <p class="lead" style="margin-top:8px">The same engine as the PR check, run ahead of time across every repo, so the page is instant and never disagrees with what a PR was told.</p>
+    <h3 class="sub-h">The free team dashboard</h3>
+    <p class="lead" style="margin-top:8px">The same engine as the PR check, run ahead of time across every repo your team owns, so the page is instant and never disagrees with what a PR was told.</p>
     <ul class="ticks">
         <li><b>Risk over time</b>: critical and high findings per repo, backfilled from git history.</li>
         <li><b>Pick a repo, see its apps</b>: and search every list.</li>
         <li><b>Is this change safe?</b>: the Impact report gives a PR's verdict, the rules it breaks and the repos it reaches.</li>
-        <li><b>The same page on your laptop</b>: <code>lenscheck serve</code> runs it on your working copies, uncommitted changes included.</li>
         <li><b>Shared tables and PII inventory</b>: which services write the same table, where personal data goes.</li>
         <li><b>Settings in one file</b>: monitored repos, branch rules, five roles; saving opens a pull request.</li>
         <li><b>A PR bot</b> for repos that can't run GitHub Actions, and a weekly Slack digest.</li>
       </ul>
-    <div class="hero-links"><a class="btn ghost" href="tutorial.html#team">Dashboard guide</a> <a class="btn ghost" href="tutorial.html">Laptop or team server</a></div>
+    <div class="hero-links"><a class="btn ghost" href="tutorial.html#team">Dashboard guide</a></div>
   </div>
 </div></section>
 
@@ -680,7 +670,7 @@
       <tr><td>Traces personal data to where it leaves the app</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
       <tr><td>Sees tables shared across endpoints and across repos</td><td class="p">~</td><td class="n">✗</td><td class="col-lenscheck y">✓</td></tr>
       <tr><td>Learns the rules your git history kept — fails only <b>new</b> breaks</td><td class="n">✗</td><td class="n">✗</td><td class="col-lenscheck y">✓</td></tr>
-      <tr><td>Free, with every feature</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
+      <tr><td>Free, with every finding</td><td class="p">~</td><td class="p">~</td><td class="col-lenscheck y">✓</td></tr>
     </tbody>
   </table>
   </div>
@@ -712,7 +702,7 @@
     </div>
   </div>
   <div class="promise light">
-    <div><div class="k">$0</div><h3>Free, every feature</h3><p>No account, no API key, no paid tier, no seat limit. Reviews, rules, the dashboard and the PR bot — <b>all of it</b>, for every repo.</p></div>
+    <div><div class="k">$0</div><h3>Free, every finding</h3><p>No account, no API key, no seat limit. Reviews, rules, the desktop app, the team dashboard and the PR bot, <b>all of it</b>, for every repo. Only Lenscheck Org, for organisations with many teams, is paid.</p></div>
     <div><div class="k">100%</div><h3>Every line is public</h3><p>Read the code before you run it, self-host it, change it, ship it. Open source under the <b>Apache License 2.0</b>.</p></div>
     <div><div class="k">0 bytes</div><h3>Nothing leaves your infra</h3><p>It runs on your laptop or your own CI runner. <b>No Lenscheck server and no LLM provider</b> ever sees your code — there's nothing to upload it to.</p></div>
   </div>
@@ -728,15 +718,15 @@
   <div class="setup">
     <div class="st">
       <span class="num">01</span>
-      <div><h3>Try it on your machine</h3><p>Install it one way, then review the branch you're on, in the terminal or the browser. Download the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb"><code>.deb</code></a> or <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm"><code>.rpm</code></a> from the latest release; both run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
-      <div class="codeblock"><div class="bar"><span class="label">terminal</span><button class="copy" type="button" data-copy="lenscheck review&#10;lenscheck serve">Copy</button></div>
+      <div><h3>Start with the desktop app</h3><p>Install it, open <b>Lenscheck</b> from your applications menu, add a repo and select <b>Scan</b>. Or review the branch you're on from the terminal. Download the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb"><code>.deb</code></a> or <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm"><code>.rpm</code></a> from the latest release; both run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
+      <div class="codeblock"><div class="bar"><span class="label">terminal</span><button class="copy" type="button" data-copy="lenscheck serve --desktop&#10;lenscheck review">Copy</button></div>
 <pre><span class="muted"># install, one of:</span>
 <span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer
 <span class="tok-cmd">sudo</span> apt install ./lenscheck_latest_all.deb      <span class="muted"># Debian, Ubuntu</span>
 <span class="tok-cmd">sudo</span> dnf install ./lenscheck-latest.noarch.rpm   <span class="muted"># Fedora, RHEL</span>
 <span class="muted"># then, in your repo:</span>
-<span class="tok-cmd">lenscheck</span> review      <span class="muted"># this branch vs the default branch</span>
-<span class="tok-cmd">lenscheck</span> serve       <span class="muted"># the same review in your browser</span></pre></div>
+<span class="tok-cmd">lenscheck</span> serve --desktop   <span class="muted"># the desktop app</span>
+<span class="tok-cmd">lenscheck</span> review            <span class="muted"># this branch vs the default branch</span></pre></div>
     </div>
     <div class="st">
       <span class="num">02</span>
@@ -759,7 +749,7 @@
     </div>
     <div class="st">
       <span class="num">04</span>
-      <div><h3>See every repo</h3><p>One dashboard for the org. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest. For a server, run the Docker image <code>ghcr.io/ankushsinghgandhi/lenscheck</code>.</p><span class="chip">an hour · one small server</span></div>
+      <div><h3>See every repo</h3><p>One free dashboard for your team. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest. For a server, run the Docker image <code>ghcr.io/ankushsinghgandhi/lenscheck</code>.</p><span class="chip">an hour · one small server</span></div>
       <div class="codeblock"><div class="bar"><span class="label">laptop, or a server behind SSO</span><button class="copy" type="button" data-copy="lenscheck dashboard refresh ~/code/* --backfill 12&#10;lenscheck serve">Copy</button></div>
 <pre><span class="tok-cmd">lenscheck</span> dashboard refresh ~/code/* --backfill 12
 <span class="tok-cmd">lenscheck</span> serve             <span class="muted"># → 127.0.0.1:8765/dashboard</span>
@@ -786,17 +776,18 @@
     <details><summary>Does it run my code?</summary><p>Never. It reads clean git snapshots in a temp folder and never executes anything or touches your working tree. Safe to point at any branch.</p></details>
     <details><summary>Do I need GitHub Advanced Security?</summary><p>No. Comments, labels, gating, the dashboard and the org digest all work without it.</p></details>
     <details><summary>What doesn't it see?</summary><p>Logic inside a function (off-by-one, wrong conditions — tests catch those), very dynamic Python (shown as ⚠ or ?), data after it leaves the process, and field-level flow inside objects (marked as potential, never proven).</p></details>
-    <details><summary>Is it free? Is it open source?</summary><p>Free: yes — no account, no API key, no paid tier, every feature. And open source: the code is on GitHub under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>, an OSI-approved license. Read, use, self-host, modify and redistribute all of it.</p></details>
+    <details><summary>Is it free? Is it open source?</summary><p>Free: yes. The engine, the desktop app, the GitHub Action and the team dashboard are free, with no account, no API key and no seat limit. Lenscheck Org, a paid service for organisations with many teams, is in early pilot, and it never hides a finding. And open source: the code is on GitHub under the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>, an OSI-approved license. Read, use, self-host, modify and redistribute all of it.</p></details>
   </div>
 
 </div></section>
 
 <!-- ============ START ============ -->
 <section id="start" class="final"><div class="wrap">
-  <h2>Point it at your next pull request.</h2>
-  <p>One command to install, one to review. Nothing to sign up for.</p>
+  <h2>Review your next change before you push.</h2>
+  <p>Install the desktop app, add a repo and scan. Nothing to sign up for.</p>
   <div class="cta">
-    <a class="btn primary" href="#setup">Install Lenscheck</a>
+    <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb</a>
+    <a class="btn ghost" href="#setup">Other ways to install</a>
     <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Star on GitHub</a>
   </div>
 </div></section>
@@ -845,24 +836,15 @@
 <script>
 // sections that moved to the community page keep their old links
 (function(){var h=location.hash;if(/^#(new|next|issues|community)$/.test(h))location.replace("community.html"+h);})();
-// The installer shares one command panel. Review and screenshot tabs each own their panels.
+// Review and screenshot tabs each own their panels.
 document.querySelectorAll('[role=tablist]').forEach(function(list){
   const tabs=Array.from(list.querySelectorAll('[role=tab]'));
   function select(tab){
     tabs.forEach(t=>{
       t.setAttribute('aria-selected',String(t===tab));
       t.tabIndex=t===tab?0:-1;
-      if(!t.dataset.cmd)document.getElementById(t.getAttribute('aria-controls')).hidden=t!==tab;
+      document.getElementById(t.getAttribute('aria-controls')).hidden=t!==tab;
     });
-    if(tab.dataset.cmd){
-      const box=document.getElementById('command');
-      box.setAttribute('aria-labelledby',tab.id);
-      box.querySelector('code').textContent=tab.dataset.cmd;
-      const button=box.querySelector('button');
-      button.dataset.copy=tab.dataset.cmd;
-      button.textContent='Copy';
-      document.querySelectorAll('#downloads a').forEach(a=>a.hidden=!a.pathname.endsWith(tab.textContent));
-    }
   }
   tabs.forEach((tab,i)=>{
     tab.addEventListener('click',()=>select(tab));
@@ -883,8 +865,6 @@ document.querySelectorAll('[data-copy]').forEach(button=>{
     }catch(e){
       if(cmd!==button.dataset.copy)return;
       button.textContent='Copy manually';
-      // Some setup blocks show several alternatives. Only the installer matches the exact command.
-      if(button.closest('.install'))window.getSelection().selectAllChildren(document.querySelector('#command code'));
     }
     clearTimeout(reset);
     reset=setTimeout(()=>button.textContent='Copy',1600);
