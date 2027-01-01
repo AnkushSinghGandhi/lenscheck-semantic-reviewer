@@ -139,7 +139,8 @@ Say it in `.lenscheck/config.json`:
 ```json
 {"auth": {"ApiKeyPermission": "app-key", "staff_only": "login"},
  "pii_fields": ["roll_number", "guardian_mobile"],
- "money_words": ["wallet", "payout"]}
+ "money_words": ["wallet", "payout"],
+ "ignore_paths": ["legacy/*", "* copy.py"]}
 ```
 
 - `"app-key"`: the class or decorator only checks a key the client carries. An endpoint guarded by nothing else is
@@ -151,6 +152,11 @@ Say it in `.lenscheck/config.json`:
   not `code`).
 - `money_words`: route words that mean money in your app, ranked 🟠 like `payment` or `order`; the finding names the
   word. Both lists only add findings, never remove one.
+- `ignore_paths`: files Lenscheck must not read, as globs from the repo root (`*` also crosses folders); a folder
+  name covers everything under it. Use it for code Python cannot parse (old Python 2 files, stray copies) that would
+  otherwise mark every scan incomplete. It can hide a finding, so it is never silent: a scan lists the skipped files,
+  an endpoint whose code is in one says so (its login stays unknown, never safe), and a PR that changes a skipped
+  file gets a "Partial review" verdict naming it.
 
 The dashboard's Settings page shows each repo's config, and on a team server a lead can propose a change there as a
 pull request ([DASHBOARD.md](DASHBOARD.md#changing-it-from-the-dashboard)). A PR is always reviewed with its base

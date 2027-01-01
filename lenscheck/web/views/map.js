@@ -51,6 +51,10 @@
       const r = repo.value.trim();
       if (!L.repoOk(r)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
       const b = r === S.p.repo ? branch.value.trim() : "";
+      if (L.desktop && (r !== S.p.repo || b !== S.p.branch)) {
+        location.hash = L.hashOf("map", { repo: r, branch: b, working: !b ? "1" : null, q: r === S.p.repo ? S.q : "" });
+        return;
+      }
       S.p = { repo: r, branch: b, q: r === S.p.repo ? S.q : "" };
       S.q = S.p.q;
       if (r !== (S.refs && S.refs.repo)) loadRefs();
@@ -58,6 +62,12 @@
     };
     repo.addEventListener("change", go);
     branch.addEventListener("change", go);
+    if (L.desktop) {      // the repository tabs choose the repo; a typed branch applies on Enter or leaving the field
+      box.append(el("label", { class: "mv-branch" }, "Branch", branch), refs);
+      if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
+        el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
+      return;
+    }
     box.append(L.repoField(repo), branch, refs, el("button", { class: "btn pri", type: "button", onclick: go }, "Show"));
     if (S.p.repo) box.append(el("button", { class: "btn", type: "button", onclick: refresh }, "Refresh"),
       el("button", { class: "btn ghost", type: "button", onclick: seed, title: "A starter team-rules file from this map" }, "Download rule seed"));
@@ -73,26 +83,47 @@
   function stop() { if (S && S.stop) { S.stop(); S.stop = null; } }
   function show() {
     stop();
-    S.data = null; S.shown = null; S.body.textContent = "";
+    S.coverage = null; S.data = null; S.shown = null; S.body.textContent = "";
     params();
     if (L.desktop) loadBookmarks();
     if (!S.p.repo) { S.status.textContent = "Pick a repo (or press Map → on a repo row) to see its map."; return; }
     S.status.textContent = "Loading the saved map…";
-    S.stop = LCJobs.show(path(), onView, e => { if (S) S.status.textContent = "Error: " + e.message; });
+    const cached = L.desktop && S.back;
+    S.stop = LCJobs.show(path() + (cached ? "&cached=1" : ""), onView,
+      e => { if (S) S.status.textContent = "Error: " + e.message; });
   }
   function refresh() {
     if (!S.p.repo) return;
     stop();
     const mine = S;
-    LCJobs.refresh({ kind: "map", repo: S.p.repo, branch: S.p.branch || null }, path(), onView,
-      e => { if (S) S.status.textContent = "Error: " + e.message; })
+    LCJobs.refresh({ kind: "map", repo: S.p.repo, branch: S.p.branch || null }, path(),
+      v => { if (S === mine) onView(v); },
+      e => { if (S === mine) S.status.textContent = "Error: " + e.message; })
       .then(s => { if (typeof s !== "function") return; if (S === mine) S.stop = s; else s(); });
   }
   function onView(v) {
     if (!S) return;
-    S.status.textContent = LCJobs.note(v);
+    S.status.textContent = L.desktop && v.state === "missing"
+      ? "This saved map is no longer available. Select Refresh to run a new analysis." : LCJobs.note(v);
     const key = v.sha + "|" + v.computed_at;
-    if (v.data && key !== S.shown) { S.shown = key; S.version = { sha: v.sha, computed_at: v.computed_at }; S.data = v.data; draw(); focus(); }
+    if (v.data && key !== S.shown) { S.shown = key; S.coverage = null; S.version = { sha: v.sha, computed_at: v.computed_at }; S.data = v.data;
+      const state = S.back;
+      if (state?.sha === v.sha) {
+        S.filter = state.filter;
+        S.kinds = new Set(state.kinds);
+      }
+      draw();
+      if (state?.sha === v.sha) {
+        const open = new Set(state.open), groups = new Set(state.groups);
+        // Render open graphs before restoring scroll, including positions deep in a long graph.
+        for (const row of S.apps.querySelectorAll(".mv-ep")) {
+          if (open.has(row._key)) { row.open = true; row.drawDetail(); }
+        }
+        for (const app of S.apps.querySelectorAll(".mv-app")) app.open = groups.has(app.dataset.app);
+        L.desktop.restored();
+      } else focus();
+      S.back = null;
+    }
   }
   function params() { L.setParams("map", { repo: S.p.repo, branch: S.p.branch, working: L.desktop && !S.p.branch ? "1" : null, q: S.q }); }
   function seed() {
@@ -106,6 +137,7 @@
   function draw() {
     const D = S.data, b = S.body;
     b.textContent = "";
+    if (L.desktop) b.append(L.desktop.library.coverageControls(S, S.version.sha, () => { draw(); focus(); }));
     const all = D.apps.flatMap(a => a.endpoints);
     const apps = D.apps.map(a => Object.assign({}, a, { eps: a.endpoints.filter(matches) })).filter(a => a.eps.length);
     const shown = apps.reduce((n, a) => n + a.eps.length, 0);
@@ -113,23 +145,28 @@
     const kinds = KINDS.filter(k => kc[k]).map(k => kc[k] + " " + KIND_WORD[k]).join(" · ");
     b.append(el("p", { class: "note" }, el("b", null, String(D.total)), " entrypoints", kinds ? " (" + kinds + ")" : "",
       " · ", el("b", null, String(D.apps.length)), " apps", D.ref ? " · on " + D.ref : "",
-      shown !== D.total ? " · showing " + shown : "", " · worst first"));
+      shown !== D.total ? " · showing " + shown : "", " · worst first",
+      D.run?.type === "incremental" ? " · Incremental analysis (Beta) · reused " + D.run.reused + " of " + D.run.total :
+        D.run || L.desktop ? " · Full analysis" + (D.run?.why ? " (" + D.run.why + ")" : "") : ""));
     if ((D.unread || []).length)          // files this Python could not parse: their endpoints are missing here
       b.append(el("div", { class: "callout" }, D.unread.length + " file" + (D.unread.length > 1 ? "s" : "") +
         " could not be parsed, so their endpoints are not on this map: ", el("code", null, D.unread.slice(0, 5).join(", "))));
-    // posture: one glance at the repo's exposure, from every endpoint; click one to filter by it
-    const posture = [["🔴", "critical", all.filter(e => e.sev === "🔴").length, true],
-                     ["🟠", "high", all.filter(e => e.sev === "🟠").length, true],
-                     ["unauth-write", "unauth write", all.filter(e => has(e, "open", "write")).length, true],
-                     ["pii-egress", "PII egress", all.filter(e => has(e, "pii", "external")).length, true],
-                     ["open", "public", all.filter(e => e.tags.includes("open")).length, false],
-                     ["external", "external", all.filter(e => e.tags.includes("external")).length, false]];
-    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Posture" }, posture.map(([k, label, n, risk]) =>
-      el("button", { type: "button", class: "mv-chip" + (risk ? " risk" : ""), "aria-pressed": String(S.filter === k),
-                     onclick: () => setFilter(S.filter === k ? "all" : k) }, el("b", null, String(n)), " " + label))));
-    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Filter" }, FILTERS.map(([k, label]) =>
-      el("button", { type: "button", class: "mv-chip", "aria-pressed": String(S.filter === k), onclick: () => setFilter(k) },
-        KEY[k] ? L.dot(KEY[k]) : null, label))));
+    if ((D.ignored || []).length)         // the repo config chose these: said, never silent
+      b.append(el("p", { class: "note" }, D.ignored.length + " file" + (D.ignored.length > 1 ? "s" : "") +
+        " skipped by ignore_paths in .lenscheck/config.json: ", el("code", null, D.ignored.slice(0, 5).join(", ")),
+        D.ignored.length > 5 ? " +" + (D.ignored.length - 5) + " more" : ""));
+    // One row of filters that also count: the repo's exposure at a glance, and a click narrows the list to it.
+    const counted = { "🔴": e => e.sev === "🔴", "🟠": e => e.sev === "🟠", "unauth-write": e => has(e, "open", "write"),
+                      "pii-egress": e => has(e, "pii", "external"), enqueues: e => (e.enqueues || []).length > 0 };
+    const filters = FILTERS.slice(0, 3).concat([["unauth-write", "Unauthenticated writes"], ["pii-egress", "PII sent out"]],
+      FILTERS.slice(3));
+    b.append(el("div", { class: "mv-chips", role: "group", "aria-label": "Filter" }, filters.map(([k, label]) => {
+      const n = k === "all" ? all.length : all.filter(counted[k] || (e => e.tags.includes(k))).length;
+      const risky = ["🔴", "🟠", "unauth-write", "pii-egress"].includes(k) && n;
+      return el("button", { type: "button", class: "mv-chip" + (risky ? " risk" : ""), "data-severity": KEY[k],
+        "aria-pressed": String(S.filter === k), onclick: () => setFilter(S.filter === k && k !== "all" ? "all" : k) },
+        KEY[k] ? L.dot(KEY[k]) : null, label, " ", el("b", null, String(n)));
+    })));
     const q = el("input", { class: "inp", type: "search", placeholder: "Search route, handler, table, host…",
                             "aria-label": "Search endpoints", value: S.q });
     q.addEventListener("input", () => { S.q = q.value; params(); drawApps(); });
@@ -149,7 +186,7 @@
     if (!apps.length) { box.append(el("p", { class: "note" }, "No endpoints match.")); return; }
     apps.forEach(a => {
       const open = a.worst === "🔴" || a.worst === "🟠" || !!S.q.trim() || S.filter !== "all";
-      box.append(el("details", { class: "mv-app", open: open },
+      box.append(el("details", { class: "mv-app", "data-app": a.app, open: open },
         el("summary", null, L.dot(KEY[a.worst]), el("b", null, a.app),
           el("span", { class: "mv-count" }, a.eps.length + (a.eps.length === 1 ? " endpoint" : " endpoints"),
             SEV.filter(s => a.counts[s]).map(s => el("span", { style: "display:inline-flex;align-items:center;gap:4px;margin-left:10px" },
@@ -159,10 +196,15 @@
   }
 
   function tabs() {
-    const { repo, branch } = S.p;
-    S.tabs.replaceChildren(el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null }), "aria-current": !S.saved && "page" }, "All endpoints"),
-      el("a", { href: L.hashOf("map", { repo, branch, working: !branch ? "1" : null, saved: "1" }), "aria-current": S.saved && "page" },
-        "Saved APIs" + (S.items?.length ? " (" + S.items.length + ")" : "")));
+    const { repo, branch } = S.p, at = { repo, branch, working: !branch ? "1" : null }, n = S.items?.length || 0;
+    if (!L.desktop) {
+      S.tabs.replaceChildren(el("a", { href: L.hashOf("map", at), "aria-current": !S.saved && "page" }, "All endpoints"),
+        el("a", { href: L.hashOf("map", { ...at, saved: "1" }), "aria-current": S.saved && "page" },
+          "Saved APIs" + (n ? " (" + n + ")" : "")));
+      return;
+    }
+    S.tabs.replaceChildren(S.saved ? el("a", { href: L.hashOf("map", at) }, "Back to all endpoints") :
+      n ? el("a", { href: L.hashOf("map", { ...at, saved: "1" }) }, n + (n === 1 ? " saved API" : " saved APIs") + " in this repository") : "");
   }
 
   async function loadBookmarks(action = "list", extra = {}, button) {
@@ -210,10 +252,16 @@
         headers: { "Content-Type": "application/json", "X-Lenscheck": "1" },
         body: JSON.stringify({ action: "compare", repo, id: item.id, before, after }) });
       if (S !== mine) return;
+      box.dataset.before = before;
+      box.dataset.after = after;
       const kids = [el("p", { class: "note" }, "Before: " + L.localTime(result.before.computed_at) + " · " +
         L.shortSha(result.before.sha) + " → After: " + L.localTime(result.after.computed_at) + " · " +
         L.shortSha(result.after.sha))];
       const flags = result.flags || {};
+      if (L.desktop?.assistance() && result.changes.length && !flags.incomplete)
+        kids.push(el("button", { class: "btn", "data-assist": "comparison", onclick: () =>
+          window.previewExplanation({ kind: "comparison", repo, branch: item.branch, id: item.id,
+            before, after, sha: result.after.sha }) }, "Ask about this change"));
       [
         ["analyzer_changed", "Different analyzer versions: some changes may come from the analyzer, not the code."],
         ["analyzer_unknown", "Analyzer version unknown for one side."],
@@ -263,7 +311,9 @@
           n.removeAttribute("onclick");
           n.style.cursor = "default";
         });
-        zoomer = LCGraph.zoom([...g.querySelectorAll("svg")]);
+        const state = S.back?.pairs?.[item.id];
+        zoomer = LCGraph.zoom([...g.querySelectorAll("svg")], { viewBox:
+          state?.before === before && state?.after === after ? state.viewBox : null });
         mark();
       };
       checkbox.addEventListener("change", () => { S.changesOnly = checkbox.checked; paint(); });
@@ -292,6 +342,10 @@
       kids.push(toggle, zoomButtons, g, el("label", { class: "note" }, checkbox, " Changes only"));
       kids.push(el("ul", { class: "mv-changes", "aria-label": "Changes" }, changes));
       box.replaceChildren(...kids);
+      if (S.back?.pairs?.[item.id]) {
+        delete S.back.pairs[item.id];
+        L.desktop.restored();
+      }
     } catch (err) {
       if (S === mine) S.status.textContent = err.message;
     }
@@ -300,7 +354,7 @@
   function drawSaved() {
     S.body.replaceChildren();
     S.status.textContent = S.items.length ? "Every saved version stays on this computer. Opening, comparing and reviewing run no analysis."
-      : "No saved APIs yet. Expand an HTTP endpoint under All endpoints and choose Bookmark API.";
+      : "No saved APIs yet. Back on all endpoints, expand an HTTP endpoint and choose Bookmark API.";
     if (S.recovery) S.body.append(el("div", { class: "callout" }, S.recovery));
     const size = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + " KB" : (b / 1048576).toFixed(1) + " MB";
     if (S.items.length && !S.recovery) {
@@ -323,7 +377,7 @@
           const cancel = el("button", { type: "button", class: "btn ghost" }, "Cancel");
           const preview = el("div", { class: "callout" },
             "Removes " + p + " old automatic version" + (p === 1 ? "" : "s") + " (~" + size(st.prunable_bytes) +
-            "). Saved, baseline, reviewed and latest versions stay.",
+            "). Saved, baseline, reviewed, latest and note-linked versions stay.",
             el("div", { class: "ws-actions", style: "margin-top:8px" }, ok, cancel));
           ok.addEventListener("click", () => loadBookmarks("cleanup", {}, ok));
           cancel.addEventListener("click", () => { preview.remove(); shown = false; });
@@ -332,9 +386,14 @@
         line.append(clean);
       }).catch(() => {});
     }
-    let pending = null;
+    const pending = [];
+    if (S.id && !S.items.some(x => x.id === S.id)) {
+      S.status.textContent = "Saved API missing in this checkout. It may have been removed.";
+      return;
+    }
     for (const item of S.items) {
       const e = item.endpoint, row = endpoint(e, true);
+      row.dataset.bookmark = item.id;
       row.querySelector("summary").append(el("span", { class: "note" }, item.branch || "Working tree",
         " · ", L.localTime(item.computed_at), " · ", L.shortSha(item.sha), " · ", item.status),
         el("span", { class: "chip" + (item.state === "changed" || item.state === "not_observed" ? " acc" : ""),
@@ -353,11 +412,13 @@
           item.watch ? "Stop watching" : "Watch changes");
         row.append(el("div", { class: "ws-actions", style: "padding:8px 16px" },
           el("a", { class: "btn", href: L.hashOf("map", { repo: S.p.repo, branch: item.branch, working: !item.branch ? "1" : null, q: e.route }) },
-            "Open latest map"), watch, remove));
+            "Open latest map"), watch, el("button", { class: "btn", onclick: () =>
+              L.desktop.library.editNote({ repo: item.repo, title: item.route, branch: item.branch || "",
+                sha: item.sha, ref: item.id, evidence: String(item.baseline_id), kind: "snapshot" }) }, "Add note"), remove));
 
         const history = el("div", { class: "mv-history", style: "padding:0 16px 8px" });
         const box = el("div", { class: "mv-compare" });
-        if (item.branch_switched && !S.recovery) {
+        if (item.state === "branch_switched" && !S.recovery) {
           const across = el("button", { type: "button", class: "btn", "data-across": "",
             onclick: () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box) }, "Compare across branches");
           const rebase = el("button", { type: "button", class: "btn", "data-rebase": "",
@@ -383,7 +444,8 @@
         }
         const versions = item.versions || [];
         const option = v => el("option", { value: String(v.id) },
-          L.localTime(v.computed_at) + " · " + L.shortSha(v.sha) +
+          L.localTime(v.computed_at) + (v.checked_out ? " · " + v.checked_out : "") +
+          (v.commit ? " · " + L.shortSha(v.commit) : "") + " · " + L.shortSha(v.sha) +
           (v.id === item.baseline_id ? " · baseline" : "") +
           (v.id === item.reviewed_id ? " · reviewed" : "") +
           (v.id === item.latest_id ? " · latest" : "") +
@@ -399,6 +461,7 @@
         const pair = (bId, aId) => {
           beforeSel.value = String(bId);
           afterSel.value = String(aId);
+          checkVersion();
           compare(item, Number(beforeSel.value), Number(afterSel.value), box);
         };
         const since = el("button", { type: "button", class: "btn", disabled: one,
@@ -411,20 +474,30 @@
           onclick: () => loadBookmarks("review", { id: item.id, obs: Number(afterSel.value) }, review) }, "Mark reviewed");
         const baseline = el("button", { type: "button", class: "btn", "data-baseline": "",
           onclick: () => loadBookmarks("baseline", { id: item.id, obs: Number(afterSel.value) }, baseline) }, "Set as baseline");
+        function checkVersion() {
+          const selected = versions.find(v => v.id === Number(afterSel.value));
+          review.disabled = baseline.disabled = !selected?.complete;
+        }
+        afterSel.addEventListener("change", checkVersion);
+        checkVersion();
         history.append(el("div", { class: "ws-actions" }, el("label", null, "Before ", beforeSel),
           el("label", null, "After ", afterSel)),
           el("div", { class: "ws-actions", style: "margin-top:8px" }, since, against, cmp, review, baseline), box);
         if (one) history.append(el("p", { class: "note" },
           "One version so far. The next map of this branch adds another automatically."));
         row.append(history);
-        if (S.compare && S.id === item.id)
-          pending = () => compare(item, Number(item.reviewed_id), Number(item.latest_id), box);
+        const last = S.back?.pairs?.[item.id];
+        if (last && [last.before, last.after].every(id => versions.some(v => v.id === id)))
+          pending.push(() => pair(last.before, last.after));
+        else if (S.compare && S.id === item.id && ["changed", "no_change"].includes(item.state))
+          pending.push(() => compare(item, Number(item.reviewed_id), Number(item.latest_id), box));
       }
       S.body.append(row);
-      if (S.id === item.id || S.items.length === 1) row.open = true;
+      row.open = S.back ? S.back.open.includes(item.id) : S.id === item.id || S.items.length === 1;
       if (S.id === item.id) row.scrollIntoView({ block: "nearest" });
     }
-    if (pending) pending();
+    pending.forEach(show => show());
+    if (S.back) L.desktop.restored();
   }
 
   function endpoint(e, snapshot = false) {
@@ -434,14 +507,25 @@
         el("code", null, e.route),
         el("span", { class: "mv-auth" }, http ? e.auth : "↻ " + (e.methods || []).join(", ")),
         el("span", { class: "mv-tags" }, e.tags.map(t => el("span", { class: "mv-tag" + (RISKY.includes(t) ? " risk" : "") }, t)))));
-    d.addEventListener("toggle", () => { if (d.open && !d.dataset.drawn) { d.dataset.drawn = "1"; d.append(detail(e, snapshot)); } });
+    if (!snapshot && S.coverage) d.querySelector("summary").append(L.desktop.library.coverage(S.coverage, e));
+    d.drawDetail = () => {
+      if (!d.isConnected || !d.open || d.dataset.drawn) return;
+      d.dataset.drawn = "1";
+      d.append(detail(e, snapshot));
+    };
+    d.addEventListener("toggle", d.drawDetail);
+    d._key = JSON.stringify([e.route, e.handler, e.loc]);
     d._route = e.route;
     return d;
   }
 
   function detail(e, snapshot) {
     const box = el("div", { class: "mv-detail" });
-    if (L.desktop && !snapshot && kindOf(e) === "http") box.append(pin(e));
+    if (S.coverage && !snapshot) box.append(L.desktop.library.coverage(S.coverage, e, true));
+    if (L.desktop && !snapshot) box.append(el("div", { class: "ws-actions" },
+      kindOf(e) === "http" ? pin(e) : null, el("button", { class: "btn", onclick: () =>
+        L.desktop.library.editNote({ repo: S.p.repo, title: e.route || e.handler, kind: "endpoint",
+          route: e.route || "", handler: e.handler, loc: e.loc, methods: e.methods, branch: S.p.branch, sha: S.version.sha }) }, "Add note")));
     if (e.sev === "🔴" || e.sev === "🟠") box.append(el("div", { class: "mv-why" }, L.sevBadge(KEY[e.sev]), " ", e.why || ""));
     if ((e.enqueues || []).length) box.append(el("h4", null, "Enqueues (async)"), el("div", null, e.enqueues.map(x =>
       el("div", { class: "mv-fact" }, el("span", { class: "mv-loc" }, "async"), "enqueues ", el("b", null, x.task),
@@ -474,8 +558,9 @@
     box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " · loading…"));
     LCJobs.request("api/source?repo=" + encodeURIComponent(S.p.repo) + "&ref=" + encodeURIComponent(S.data.sha || "HEAD") +
       "&path=" + encodeURIComponent(file) + "&line=" + line).then(d => {
+      if (!box.isConnected) return;
       box.textContent = "";
-      if (!d.found) { box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " — not found at " + L.shortSha(S.data.sha))); return; }
+      if (!d.found) { box.append(L.noSource(file, line, S.data.sha, refresh)); box.scrollIntoView({ block: "nearest" }); return; }
       box.append(el("div", { class: "mv-snhead" }, file + ":" + line + " @ " + L.shortSha(S.data.sha)),
         el("div", { class: "mv-sncode" }, d.lines.map((ln, k) => el("div", { class: "mv-snline" + (d.start + k === d.line ? " hl" : "") },
           el("span", { class: "mv-snn" }, String(d.start + k)), el("span", null, ln || " ")))));
@@ -504,11 +589,19 @@
     host.append(S.pick, S.status, S.body);
     if (L.desktop) {
       S.saved = p.saved === "1";
+      const state = L.desktop.previous();
+      if (state && state.repo === S.p.repo && state.branch === S.p.branch && S.saved === state.saved) {
+        S.back = state;
+        S.side = state.side;
+        S.changesOnly = state.changesOnly;
+      }
       S.seq = 0;
       S.id = p.id;
       S.compare = p.compare === "1";
-      S.tabs = el("div", { class: "ws-tabs" });
+      S.tabs = el("div", { class: L.desktop ? "mv-saved-line" : "ws-tabs" });
+      const repos = L.desktop.repoTabs(S.p.repo, S.saved);
       host.prepend(S.tabs);
+      if (repos) host.prepend(repos);
       if (S.saved) {
         S.pick.hidden = true;
         S.status.textContent = "Loading saved APIs…";
@@ -525,5 +618,18 @@
   function unmount() { stop(); S = null; }
 
   window.LCViews = window.LCViews || {};
-  window.LCViews.map = { mount: mount, unmount: unmount };
+  function capture() {
+    if (!S) return null;
+    if (!S.saved && !S.data && S.back) return S.back;
+    const open = [...S.body.querySelectorAll(".mv-ep[open]")].map(d => d.dataset.bookmark || d._key);
+    const pairs = {};
+    for (const box of S.body.querySelectorAll(".mv-compare[data-before]")) {
+      pairs[box.closest("[data-bookmark]").dataset.bookmark] = { before: Number(box.dataset.before),
+        after: Number(box.dataset.after), viewBox: box.querySelector("svg")?.getAttribute("viewBox").split(" ").map(Number) };
+    }
+    const groups = [...S.body.querySelectorAll(".mv-app[open]")].map(d => d.dataset.app);
+    return { repo: S.p.repo, branch: S.p.branch, q: S.q, groups, saved: S.saved, sha: S.version?.sha, kinds: [...S.kinds], filter: S.filter, open,
+      pairs, side: S.side, changesOnly: S.changesOnly };
+  }
+  window.LCViews.map = { mount, unmount, capture };
 })();

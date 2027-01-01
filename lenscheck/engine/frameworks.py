@@ -85,17 +85,30 @@ def _routes_of(fn, prefixes, consts):
 
 
 def _make_endpoint(fn, route, methods, file, index, recv=None):
-    rel = A._rel(index, file)
-    ep = A.Endpoint(route=route, handler=fn.name, file=rel, line=fn.lineno,
-                    methods=[m.upper() for m in methods])
-    ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
-    ep.e2_auth = _auth_edge(fn, index)
-    r = _router_auth(index).get((file, recv)) if ep.e2_auth.status == A.UNKNOWN and recv else None
-    if r:
-        ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])" + ("" if r is True else _CFG)],
-                            note="login from the router it is mounted on" if r is True else f"{A.CONFIG_LOGIN}: {r}")
-    A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
-    return ep
+    key = ["r", A._rel(index, file), fn.name, fn.lineno, fn.col_offset, route, list(methods), recv]
+
+    def compute():
+        outer = index.begin(file)
+        ep = None
+        try:
+            rel = A._rel(index, file)
+            ep = A.Endpoint(route=route, handler=fn.name, file=rel, line=fn.lineno,
+                            methods=[m.upper() for m in methods])
+            ep.e1_route_handler = A.Edge(A.VERIFIED, [f"{fn.name} @ {rel}:{fn.lineno}"])
+            ep.e2_auth = _auth_edge(fn, index)
+            r = _router_auth(index).get((file, recv)) if ep.e2_auth.status == A.UNKNOWN and recv else None
+            if r:
+                ep.e2_auth = A.Edge(A.VERIFIED, ["include_router(dependencies=[…])" + ("" if r is True else _CFG)],
+                                    note="login from the router it is mounted on" if r is True else f"{A.CONFIG_LOGIN}: {r}")
+            A.build_edges(ep, [fn], index, file, self_type=None, class_methods={})
+            return ep
+        finally:
+            if outer:
+                if ep is not None:
+                    index.end(ep)
+                else:
+                    index._frame = None
+    return A._reuse_or(index, key, compute)
 
 
 def _auth_edge(fn, index=None):

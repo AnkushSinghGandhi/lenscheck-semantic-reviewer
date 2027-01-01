@@ -14,7 +14,25 @@
 
   const entOf = route => { const m = /^(task|command|signal):/.exec(route || ""); return m ? m[1] : "http"; };
   const short = name => String(name || "").replace(/@([0-9a-f]{7})[0-9a-f]{5,}$/, "@$1");
-  const split = item => { const i = item.indexOf("@"); return i < 0 ? [item, ""] : [item.slice(0, i), item.slice(i + 1)]; };
+  const selection = (repo, branch = "") => L.desktop ? { repo, branch } : repo + (branch ? "@" + branch : "");
+  const split = item => {
+    if (typeof item === "object") return [item.repo, item.branch];
+    if (L.desktop?.openRepos().includes(item) || /^(git@|https?:|ssh:)/.test(item)) return [item, ""];
+    const i = item.lastIndexOf("@");
+    return i < 0 ? [item, ""] : [item.slice(0, i), item.slice(i + 1)];
+  };
+  function selections(value) {
+    if (L.desktop && value.startsWith("[")) {
+      try {
+        const items = JSON.parse(value);
+        if (Array.isArray(items) && items.every(x => typeof x?.repo === "string" && typeof x.branch === "string"))
+          return items;
+      } catch (_) { /* invalid link */ }
+      return [];
+    }
+    return value.split(",").map(s => s.trim()).filter(Boolean).map(s => selection(...split(s)));
+  }
+  const encoded = () => L.desktop ? JSON.stringify(S.repos) : S.repos.join(",");
 
   /* ---- picker: several repos, a branch each ---- */
   function drawPicker() {
@@ -23,7 +41,7 @@
     S.repos.forEach((item, i) => {
       const [slug, branch] = split(item);
       const b = el("input", { class: "inp", placeholder: L.branchHint, "aria-label": "Branch of " + slug, value: branch });
-      b.addEventListener("change", () => { S.repos[i] = slug + (b.value.trim() ? "@" + b.value.trim() : ""); show(); });
+      b.addEventListener("change", () => { S.repos[i] = selection(slug, b.value.trim()); show(); });
       box.append(el("span", { class: "xr-pick" }, el("span", { class: "mono" }, slug), b,
         el("button", { class: "iconbtn", type: "button", "aria-label": "Remove " + slug,
                        onclick: () => { S.repos.splice(i, 1); show(); } }, "×")));
@@ -33,7 +51,7 @@
     const doAdd = () => {
       const v = add.value.trim();
       if (!L.repoOk(v)) { S.status.textContent = "Type a repo: " + L.repoHint; return; }
-      if (!S.repos.some(r => split(r)[0] === v)) S.repos.push(v);
+      if (!S.repos.some(r => split(r)[0] === v)) S.repos.push(selection(v));
       show();
     };
     add.addEventListener("change", doAdd);
@@ -45,10 +63,10 @@
   }
 
   /* ---- loading ---- */
-  const path = () => "api/crossrepo?repos=" + encodeURIComponent(S.repos.join(",")) + "&writes_only=" + (S.writes ? "1" : "0");
+  const path = () => "api/crossrepo?repos=" + encodeURIComponent(encoded()) + "&writes_only=" + (S.writes ? "1" : "0");
   function stop() { if (S && S.stop) { S.stop(); S.stop = null; } }
   function params() {
-    L.setParams("crossrepo", { repos: S.repos.join(","), route: S.route, table: S.table, writes: S.writes ? "1" : "" });
+    L.setParams("crossrepo", { repos: encoded(), route: S.route, table: S.table, writes: S.writes ? "1" : "" });
   }
   function show() {
     stop();
@@ -89,11 +107,103 @@
     return !q || [t.table, t.database || ""].concat(eps.map(e => e.route + " " + e.handler + " " + e.loc)).join(" ").toLowerCase().includes(q);
   }
 
+  // Table access is a relation to a data store. It does not imply an API call between services.
+  function architecture(data) {
+    const edges = [];
+    for (const [kind, links] of [["HTTP", data.api_links], ["Task", data.task_links]]) {
+      for (const l of links || []) edges.push({ from: l.from_repo, to: l.to_repo, kind,
+        match: l.match === "exact" ? "Exact" : "Partial · verify",
+        via: l.call || l.dispatch, evidence: [l.from.handler, l.from.dispatch_loc || l.from.loc,
+          l.to.handler || l.to.task, l.to.loc || l.to.route].filter(Boolean).join(" · ") });
+    }
+    for (const t of data.shared_tables) {
+      for (const [repo, access] of Object.entries(t.by_repo)) {
+        for (const [kind, eps] of [["Writes", access?.written_by], ["Reads", access?.read_by]]) {
+          if (eps?.length) edges.push({ from: repo, to: [t.database, t.table].filter(Boolean).join("."),
+            kind, match: "Shared table", via: t.table,
+            evidence: eps.map(e => [e.route, e.handler, e.loc].filter(Boolean).join(" ")).join(" · ") });
+        }
+      }
+    }
+    for (const entry of data.unresolved || []) edges.push({ from: entry.from_repo, kind: entry.kind,
+      to: "Unresolved", via: entry.via, match: "Destination unknown", evidence: entry.loc });
+    const pick = (label, values) => el("select", { class: "inp", "aria-label": label, onchange: drawLinks },
+      el("option", { value: "" }, label), values.map(value => el("option", { value }, short(value))));
+    const repo = pick("All services", data.repos), kind = pick("All relationships", ["HTTP", "Task", "Writes", "Reads"]);
+    const graph = el("div", { class: "mv-graph" }), list = el("div");
+    function drawLinks() {
+      const visible = edges.filter(e => (!repo.value || [e.from, e.to].includes(repo.value)) &&
+        (!kind.value || e.kind === kind.value));
+      const connections = new Map();
+      for (const edge of visible) {
+        if (edge.match === "Destination unknown") continue;
+        const key = JSON.stringify([edge.from, edge.to, edge.kind, edge.match]);
+        if (!connections.has(key)) connections.set(key, { ...edge, count: 0 });
+        connections.get(key).count++;
+      }
+      const nodes = [], lines = [], ids = new Map();
+      const node = (type, value) => {
+        const key = JSON.stringify([type, value]);
+        if (!ids.has(key)) {
+          const id = "n" + nodes.length;
+          ids.set(key, id);
+          nodes.push({ id, type, label: short(value) });
+        }
+        return ids.get(key);
+      };
+      const expand = new Map();
+      for (const e of [...connections.values()].slice(0, 30)) {
+        const toType = e.match === "Shared table" ? "table" : "cache";
+        const label = e.kind + (e.match.startsWith("Partial") ? " ?" : "") + (e.count > 1 ? " ×" + e.count : "");
+        // A middle node gives each relation its own row even when the endpoints coincide.
+        const via = "via" + nodes.length;
+        expand.set(via, e);
+        nodes.push({ id: via, type: "handler", label: label + " →" });
+        lines.push({ from: node("route", e.from), to: via }, { from: via, to: node(toType, e.to) });
+      }
+      graph.innerHTML = nodes.length ? LCGraph.draw({ nodes, edges: lines }) : "";
+      graph.querySelectorAll("[data-g]").forEach(n => n.removeAttribute("data-g"));
+      graph.querySelectorAll("[data-id]").forEach(n => {
+        const edge = expand.get(n.dataset.id);
+        if (!edge) return;
+        n.setAttribute("role", "button");
+        n.setAttribute("tabindex", "0");
+        n.setAttribute("aria-label", "Show " + edge.kind + " evidence from " + edge.from + " to " + edge.to);
+        n.style.cursor = "pointer";
+        n.onclick = () => {
+          let first;
+          list.querySelectorAll("tbody details").forEach((details, i) => {
+            const row = visible[i];
+            details.open = ["from", "to", "kind", "match"].every(key => row[key] === edge[key]);
+            if (details.open && !first) first = details;
+          });
+          first?.querySelector("summary").focus();
+        };
+        n.onkeydown = event => {
+          if (["Enter", " "].includes(event.key)) { event.preventDefault(); n.onclick(); }
+        };
+      });
+      const labels = ["From", "Relationship", "Target", "Evidence"];
+      const table = el("table", { class: "t" }, el("thead", null, el("tr", null,
+        labels.map(t => el("th", { scope: "col" }, t)))), el("tbody", null, visible.map(e =>
+        el("tr", null, el("td", { title: data.checkouts?.[e.from] }, short(e.from)), el("td", null, e.kind, el("div", { class: "note" }, e.match)),
+          el("td", { title: data.checkouts?.[e.to] }, short(e.to)), el("td", null, el("details", null,
+            el("summary", null, e.via), el("div", { class: "lib-body" }, e.evidence)))))));
+      list.replaceChildren(el("p", { class: "note", role: "status" }, visible.length + " relationships · select a relationship for evidence. " +
+        "Partial matches need verification. Unresolved destinations appear only in the table." + (connections.size > 30 ? " First 30 groups drawn. Filter to narrow the graph." : "")),
+        el("div", { class: "tw arch-list" }, table));
+    }
+    drawLinks();
+    return el("section", { class: "card", "data-architecture": "" }, el("h2", null, "Service relationships"),
+      el("div", { class: "lib-fields" }, repo, kind), graph, list);
+  }
+
   function draw() {
     const D = S.data, b = S.body, sum = D.summary || {};
     b.textContent = "";
     b.append(el("p", { class: "note" }, D.repos.map(short).join(" · ") + " — " + (sum.shared_tables || 0) + " shared tables · " +
       (sum.api_links || 0) + " API calls · " + (sum.task_links || 0) + " task links"));
+    if (L.desktop) b.append(architecture(D));
     if (S.route || S.table) {
       const hits = D.shared_tables.filter(touches).length;
       b.append(el("p", { class: "note" }, "Opened from ", el("code", null, S.route || S.table), ": " + hits + " shared table" +
@@ -184,7 +294,7 @@
   /* ---- mount / unmount ---- */
   function mount(host, p) {
     unmount();
-    S = { repos: (p.repos || "").split(",").map(s => s.trim()).filter(Boolean), route: p.route || "", table: p.table || "",
+    S = { repos: selections(p.repos || ""), route: p.route || "", table: p.table || "",
           writes: p.writes === "1", focus: !!(p.route || p.table), q: "", kinds: new Set(Object.keys(BADGE)),
           ents: new Set(ENT.map(e => e[0])), ukOnly: false, writer: "", stop: null, data: null, shown: null };
     host.textContent = "";

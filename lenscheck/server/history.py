@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+from contextlib import closing
 
 from lenscheck.repo.map import SEV_ORDER
 from lenscheck.review.diff import diff_graphs
@@ -21,11 +22,14 @@ CREATE TABLE IF NOT EXISTS bookmarks (id TEXT PRIMARY KEY, repo TEXT NOT NULL, b
   route TEXT NOT NULL, handler TEXT NOT NULL, methods TEXT NOT NULL, watch INTEGER NOT NULL DEFAULT 0,
   baseline_id INTEGER, reviewed_id INTEGER, created_at TEXT NOT NULL,
   UNIQUE (repo, branch, route, handler, methods));
+CREATE TABLE IF NOT EXISTS revisions (obs_id INTEGER PRIMARY KEY, commit_sha TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS payloads (fingerprint TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS observations (id INTEGER PRIMARY KEY AUTOINCREMENT, bookmark_id TEXT NOT NULL,
   sha TEXT NOT NULL, computed_at TEXT NOT NULL, engine TEXT NOT NULL, fingerprint TEXT NOT NULL,
   source TEXT NOT NULL, complete INTEGER NOT NULL, checked_out TEXT NOT NULL, observed_at TEXT NOT NULL,
   UNIQUE (bookmark_id, sha, computed_at, fingerprint));
+CREATE TRIGGER IF NOT EXISTS forget_revision AFTER DELETE ON observations
+BEGIN DELETE FROM revisions WHERE obs_id=OLD.id; END;
 """
 GONE = "This saved API is no longer available."
 
@@ -36,7 +40,26 @@ def connect(directory):
     os.close(os.open(name, os.O_CREAT | os.O_RDWR, 0o600))
     conn = sqlite3.connect(name, timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
+    try:
+        conn.executescript(SCHEMA)
+        # Protected IDs are local to this preview/cleanup transaction. The workspace lock
+        # also covers note creation, removal and relinking.
+        conn.execute("CREATE TEMP TABLE note_pins (id INTEGER PRIMARY KEY)")
+        library = os.path.join(directory, "library.db")
+        if os.path.exists(library):
+            try:
+                with closing(sqlite3.connect(library)) as db:
+                    for row in db.execute("SELECT target FROM notes"):
+                        target = json.loads(row[0])
+                        if target.get("kind") == "snapshot" and str(target.get("evidence", "")).isdigit():
+                            conn.execute("INSERT OR IGNORE INTO note_pins VALUES (?)", (target["evidence"],))
+            except (sqlite3.Error, ValueError, AttributeError):
+                # Damaged notes must neither take the graph library offline nor allow pruning its evidence.
+                conn.execute("INSERT OR IGNORE INTO note_pins SELECT id FROM observations")
+            conn.commit()
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
@@ -64,7 +87,9 @@ def _observe(conn, bookmark_id, rec, ep, source, checked_out):
     fp = hashlib.sha256(body.encode("utf-8")).hexdigest()
     conn.execute("INSERT OR IGNORE INTO payloads (fingerprint, body) VALUES (?, ?)", (fp, body))
     engine = rec.get("engine") or ""
-    complete = 0 if (rec.get("data") or {}).get("unread") else 1
+    data = rec.get("data") or {}
+    complete = int(not (data.get("unread") or data.get("incomplete")))
+    checked_out = data.get("checked_out", checked_out)
     conn.execute(
         "INSERT OR IGNORE INTO observations (bookmark_id, sha, computed_at, engine, fingerprint, source, complete,"
         " checked_out, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -74,6 +99,8 @@ def _observe(conn, bookmark_id, rec, ep, source, checked_out):
         (bookmark_id, rec["sha"], rec["computed_at"], fp)).fetchone()
     if source == "saved" and row["source"] == "auto":
         conn.execute("UPDATE observations SET source=? WHERE id=?", ("saved", row["id"]))
+    if data.get("commit"):
+        conn.execute("INSERT OR IGNORE INTO revisions VALUES (?, ?)", (row["id"], data["commit"]))
     return row["id"]
 
 
@@ -150,7 +177,7 @@ def reconcile(conn, store, repo, current):
             rec, index = maps[branch]
             key_ = (row["route"], row["handler"], tuple(json.loads(row["methods"]) or []))
             matches = index.get(key_, [])
-            if rec and not matches:
+            if rec and not matches and not rec["data"].get("unread") and not rec["data"].get("incomplete"):
                 # a handler renamed on the same unambiguous route keeps its history; a moved route waits for a relink
                 same = [e for values in index.values() for e in values
                         if e.get("route") == row["route"] and tuple(e.get("methods") or []) == key_[2]]
@@ -169,7 +196,7 @@ def reconcile(conn, store, repo, current):
             conn.execute(
                 "DELETE FROM observations WHERE bookmark_id=? AND source='auto' AND id NOT IN ("
                 "SELECT id FROM observations WHERE bookmark_id=? AND source='auto' ORDER BY id DESC LIMIT ?)"
-                " AND id NOT IN (?, ?)",
+                " AND id NOT IN (?, ?) AND id NOT IN (SELECT id FROM note_pins)",
                 (row["id"], row["id"], KEEP, baseline, reviewed))
         conn.execute("DELETE FROM payloads WHERE fingerprint NOT IN (SELECT fingerprint FROM observations)")
 
@@ -241,6 +268,7 @@ def _ids(ep):
 # single parameter, so a big history never runs into SQLite's limit on bound values
 PRUNABLE = ("SELECT o.id FROM observations o JOIN bookmarks b ON b.id = o.bookmark_id"
             " WHERE b.repo = ? AND o.source = 'auto'"
+            " AND o.id NOT IN (SELECT id FROM note_pins)"
             " AND o.id IS NOT b.baseline_id AND o.id IS NOT b.reviewed_id"
             " AND o.id != (SELECT MAX(id) FROM observations WHERE bookmark_id = o.bookmark_id)")
 
@@ -273,7 +301,8 @@ def cleanup(conn, repo):
 
 
 def _version(row):
-    return {"id": row["id"], "sha": row["sha"], "computed_at": row["computed_at"], "source": row["source"],
+    return {"commit": row["commit_sha"] if "commit_sha" in row.keys() else None,
+            "id": row["id"], "sha": row["sha"], "computed_at": row["computed_at"], "source": row["source"],
             "engine": row["engine"], "complete": bool(row["complete"]), "checked_out": row["checked_out"],
             "observed_at": row["observed_at"]}
 
@@ -354,9 +383,12 @@ def set_cursor(conn, repo, bookmark_id, field, obs):
     if field not in statements:
         raise ValueError("Invalid bookmark field.")
     _bookmark(conn, repo, bookmark_id)
-    if isinstance(obs, bool) or not isinstance(obs, int) or not conn.execute(
-            "SELECT id FROM observations WHERE id=? AND bookmark_id=?", (obs, bookmark_id)).fetchone():
+    row = conn.execute("SELECT complete FROM observations WHERE id=? AND bookmark_id=?",
+                       (obs, bookmark_id)).fetchone() if type(obs) is int else None
+    if not row:
         raise ValueError("Choose a version of this saved API.")
+    if not row["complete"]:
+        raise ValueError("This analysis was incomplete. Choose a complete version.")
     with conn:
         conn.execute(statements[field], (obs, bookmark_id, repo))
 
@@ -401,7 +433,8 @@ def views(conn, store, repo, latest_sha=None):
             shas[branch] = latest_sha(branch) if latest_sha is not None else None
         rec, index = maps[branch]
         methods = json.loads(b["methods"] or "[]")
-        obs_rows = conn.execute("SELECT * FROM observations WHERE bookmark_id=? ORDER BY id DESC",
+        obs_rows = conn.execute("SELECT * FROM observations LEFT JOIN revisions ON obs_id=id "
+                                "WHERE bookmark_id=? ORDER BY id DESC",
                                 (b["id"],)).fetchall()
         by_id = {o["id"]: o for o in obs_rows}
         versions = [_version(o) for o in obs_rows]
@@ -413,41 +446,33 @@ def views(conn, store, repo, latest_sha=None):
                   "Matches latest map" if endpoint in matches else "Changed in latest map")
         reviewed_ep = _payload(conn, reviewed_id) if reviewed_id is not None else {}
         latest_ep = _payload(conn, latest_id) if latest_id is not None else {}
-        stale = bool(rec) and latest_sha is not None and shas[branch] not in (None, rec.get("sha"))
+        stale = bool(rec) and latest_sha is not None and shas[branch] != rec.get("sha")
         rev_row, lat_row = by_id.get(reviewed_id), by_id.get(latest_id)
+        data = rec.get("data") or {}
         rev_co = (rev_row["checked_out"] if rev_row else "") or ""
-        lat_co = (lat_row["checked_out"] if lat_row else "") or ""
+        lat_co = data.get("checked_out", lat_row["checked_out"] if lat_row else "") or ""
         switched = bool(rev_co and lat_co and rev_co != lat_co)
+        incompatible = rev_row and rev_row["engine"] and rec.get("engine") and rev_row["engine"] != rec["engine"]
         state, reason, categories = "no_change", "", []
         if not rec:
             state, reason = "map_needed", "No map for this branch yet. Scan to check it."
+        elif stale:
+            state, reason = "map_needed", "The code changed since the last map. Scan to check it."
+        elif data.get("unread") or data.get("incomplete") or (matches and lat_row and not lat_row["complete"]):
+            state, reason = "needs_recheck", "The last check was incomplete. Check unread files and scan again."
+        elif incompatible or (rev_row and not rev_row["complete"]):
+            state, reason = "needs_recheck", "Choose a complete comparison from the same analyzer version."
+        elif switched:
+            state, reason = ("branch_switched", "Checked out " + lat_co + " since your last review (was " + rev_co +
+                             "). Compare across branches or start a separate baseline.")
         elif len(matches) > 1:
             state, reason = "needs_recheck", "More than one endpoint matches this route and handler."
         elif not matches:
-            if (rec.get("data") or {}).get("unread"):
-                state, reason = ("needs_recheck",
-                                 "Some files could not be read, so a missing endpoint is not proof it was removed.")
-            else:
-                state, reason = "not_observed", "Not in the latest complete map."
-        elif latest_id is not None and latest_id == reviewed_id:
-            state = "no_change"
-        elif facts(reviewed_ep) != facts(latest_ep):
+            state, reason = "not_observed", "Not in the latest complete map."
+        elif latest_id != reviewed_id and facts(reviewed_ep) != facts(latest_ep):
             state = "changed"
             fr, fl = facts(reviewed_ep), facts(latest_ep)
             categories = sorted({fact[0] for fact in set(fl - fr) | set(fr - fl)})
-        else:
-            incomplete = not (rev_row["complete"] if rev_row else 1) or not (lat_row["complete"] if lat_row else 1)
-            engines = (rev_row["engine"] if rev_row else "", lat_row["engine"] if lat_row else "")
-            if incomplete or (engines[0] and engines[1] and engines[0] != engines[1]):
-                state, reason = ("needs_recheck",
-                                 "The last check was incomplete or used a different analyzer version.")
-            else:
-                state = "no_change"
-        if state == "no_change" and stale:
-            state, reason = "map_needed", "The code changed since the last map. Scan to check it."
-        elif state == "no_change" and switched:
-            state, reason = ("branch_switched", "Checked out " + lat_co + " since your last review (was " + rev_co +
-                             "). Compare across branches or start a separate baseline.")
         suggestions = []
         if state == "not_observed":
             used = {(r["route"], r["handler"], tuple(json.loads(r["methods"]) or [])) for r in rows

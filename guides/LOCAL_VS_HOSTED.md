@@ -106,7 +106,7 @@ lenscheck serve --demo-dir demos
 ### Using the installed app
 
 Open **Lenscheck** from the applications menu or run `lenscheck serve --desktop`. The app starts a
-local server on the loopback interface and opens a 1340 × 980 window. If another service occupies port 8765,
+local server on the loopback interface and opens a 1340 × 980 window with system controls. If another service occupies port 8765,
 Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
 links open in your default browser.
 
@@ -118,8 +118,45 @@ lets you compare a branch with a base or remove a checkout from the workspace. T
 **Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes. A URL may need
 a clone or fetch during a scan. Only current results contribute to Critical and High counts.
 Select a count to open the matching **Findings**. Stale and failed scans keep their last report available.
-**Tracked by me** lets you recheck a fix. A stored team dashboard never enables team administration
+**Tracked by me** verifies a fix only after a complete audit of the current revision. If a file fails
+to parse or the checkout changes during a recheck, fix the problem and recheck. A later complete scan
+reopens a verified finding if it appears again. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
+
+### Adjust the workspace
+
+Drag the right edge of the sidebar, the gaps between **Overview** tiles, or the divider between
+**Needs attention** and **Tracked by me**. To use the keyboard, focus a divider with Tab and press
+the left or right arrow. Double-click a divider or press Enter to reset its row or the sidebar.
+The app saves widths in local browser storage. At narrow widths, the layout stacks automatically.
+
+### Switch repository maps
+
+With several repositories open, choose a tab in **Repo map**. The first visit starts an analysis
+if there is no saved result. Each tab remembers its branch, search, filters, expanded endpoints
+and scroll position for the current session. Switching tabs leaves the scope of **Overview** unchanged.
+When files have changed, the app shows the saved map with a warning. Choose **Refresh** to update it
+or rebuild a cleared result. Switching tabs in **Saved APIs** keeps you in saved snapshots.
+
+### Try incremental analysis
+
+**Preferences → Incremental analysis (Beta)** is off by default. The choice applies to all
+local working-tree maps in this workspace, including watchlist map refreshes. It survives a restart.
+The first scan without a usable snapshot runs in full. Later maps can reuse unchanged endpoints from
+a local cache. The map shows how many entries it reused or why it ran a full analysis.
+
+A missed dependency can leave an outdated graph or hide a Critical or High finding. Reuse can slow
+down some repositories. For a fresh result, turn the option off and select **Refresh** in **Repo map**.
+Changing the preference leaves saved reports and running jobs alone. Findings, tracked rechecks,
+change reviews and scans of named branches keep their full analysis.
+
+### Report an issue
+
+Choose **Report an issue** in the sidebar or search for it with **Ctrl+K**. GitHub opens the public
+issue forms for bugs, incorrect findings and feature requests. **Email the maintainer** opens a draft
+in your email app. If you have no mail app configured, use **Copy email** instead. You decide what to
+include and when to submit. Remove sensitive details before sharing. For security issues, use the
+private reporting link in the dialog.
 
 ### Review your uncommitted changes
 
@@ -127,7 +164,8 @@ In **Review changes**, choose **Working tree**. It compares `HEAD` (or a branch 
 staged, unstaged and untracked files, read from a copy, so Git (branch, index, stash) is never changed. An edit
 after the report marks it out of date (press Refresh). Untracked files the analyzer does not read are listed as
 **Not analyzed** and ignored files are not read. An edit that changes no endpoint's behaviour shows under
-**Files changed** but not as a changed endpoint.
+**Files changed** but not as a changed endpoint. Source links require the exact revision.
+If a working tree changes, refresh the report before opening source again.
 
 ### Save and watch an API
 
@@ -138,7 +176,7 @@ The desktop app keeps every version of the graph, evidence locations and analysi
 cache cleanup. Bookmarks from an earlier release are imported once from `saved-apis.json`, which stays as it was.
 
 Opening, comparing or reviewing a bookmark runs no analysis. Each new map of that repository and branch
-adds a version, so unscanned edits are invisible. **Save version** pins the current map as the baseline.
+adds a version when the scan finishes, even while the library is closed. **Save version** pins the current map as the baseline.
 Choose two versions and select **Compare** to see added and removed reads, writes, calls and tasks on the
 graph and as a list. The 30 newest automatic versions of each API are kept, plus every saved, baseline and
 reviewed one.
@@ -157,7 +195,58 @@ hides the parts of the compared graph that stayed the same.
 **Side by side** shows the two versions next to each other with one zoom (Zoom in, Zoom out, Reset zoom;
 Ctrl + wheel, drag to pan); selecting a change highlights both ends of its path; the Saved APIs tab shows
 how much history is stored, and **Clean up** previews which old automatic versions it would remove (saved,
-baseline, reviewed and latest versions stay) before you confirm.
+baseline, reviewed, latest and note-linked versions stay) before you confirm.
+
+### Find and keep local evidence
+
+Use **Global search** or type a query into **Ctrl+K** and choose **Search workspace**. Search reads
+the last maps and findings for the configured branches, plus saved APIs, traces and personal notes.
+Results include endpoint handlers, models and tables represented in the map. A missing map is listed
+separately. Filter by checkout, type, HTTP method and severity. **Open evidence** reads the exact
+revision shown in the results. Back restores your query and filters. Searches and saved reads run no
+analysis. Open **Repo map** to build or refresh a missing map.
+
+**Library** brings together saved APIs, watched APIs, saved traces, notes and scan history. Use
+**Save trace** on a single-repository flow to keep its overview, steps and timeline. Reopening a saved
+trace works after the result cache is cleared. Snapshots omit embedded source excerpts and screenshots.
+**Add note** attaches local text to a finding, endpoint, saved API or saved trace. Notes keep the recorded
+revision. A note shows **Historical** when the original analysis remains available after a newer scan.
+Deleting a saved trace or API keeps its notes. A missing reference appears as **Detached**.
+Use **Relink** to choose other evidence in the same checkout. The original reference stays on the
+note. Edit or delete notes from the Notes tab.
+
+The desktop app stores notes, trace snapshots and up to 200 recent scan records per checkout in
+`library.db` beside `workspace.json`. Scan history starts with this version and records the outcome,
+duration, scope and available revision. **Open result** shows retained facts from a map, audit, review,
+architecture comparison or complete single-repo trace. The app keeps up to 20 results per checkout
+within a 32 MiB compressed budget, skipping individual results larger than 8 MiB. Explicitly saved
+APIs and traces are independent of these limits. Older entries, including ui12 records, can have only
+metadata. Raw diffs and source excerpts are excluded. Removing a checkout hides its records. Add the
+same path again to see them. Use **Reconnect** if a checkout moves. Tracked findings move with its library and history.
+Existing histories stay separate.
+
+### Group repositories
+
+Choose **Manage collections** in the repository selector. Name a collection, check the repositories
+and save. A checkout can appear in several collections. Use the same menu to rename, duplicate or
+delete a collection. The selected collection filters Overview, Findings, Library and Global search.
+Review the checkout list before any multi-repo scan. Deleting a collection leaves the repositories intact.
+
+### Explore relationships and coverage
+
+In **Architecture**, explicitly add two or more repositories to the comparison. Filter the service graph
+by repository or relationship. Expand a row in the evidence table for the matched locations. Partial
+HTTP and task matches need verification. Select a relationship in the graph to expand its evidence.
+Unmatched destinations appear in the table as unresolved. Shared access to a table does not establish
+a direct service call.
+
+In **Review changes** or **Repo map**, expand **Test coverage** and choose a coverage.py JSON report. Supply the exact revision
+of the report if the file lacks `meta.revision`. Only use the displayed working-tree fingerprint when the
+report was collected from that same tree. Lenscheck compares the supplied revision string with the map or the reviewed head revision.
+It cannot independently verify the origin of an imported report. Paths must be repository-relative or
+absolute under the checkout. Measurements describe the handler and graph evidence lines recorded in the
+graph. A removed location has no current measurement. Execution alone cannot establish what a test
+asserted. Unmeasured lines are unknown. The report stays in this view and clears on a new analysis.
 
 ### Optional AI Assistant
 
@@ -167,7 +256,13 @@ checks the local CLI or lists models on the local Ollama server. It sends no pro
 a provider login. Sign in through your CLI. Lenscheck has no separate AI subscription or API key form.
 Your provider’s usage terms and charges apply.
 
-Open **Ask AI** on a current Critical or High finding or a single-repository trace. Choose an explanation,
+When comparing two complete saved API versions with changes, choose **Ask about this change**.
+The prompt includes labels from the saved comparison, which may contain project identifiers.
+Use **Select evidence** to narrow a comparison or trace to specific evidence IDs. **Ask a follow-up**
+can include your preceding question and answer. Each send requires a fresh preview and approval.
+Personal notes are excluded.
+
+Choose **Ask about this finding** on a current Critical or High finding or **Ask AI** on a single-repository trace. Choose an explanation,
 verification steps or a test suggestion. Switch agents and models for this request without changing your
 default. Check the exact Lenscheck prompt before you select **Send**. If an agent fails, you choose what
 to try next. **Cancel** stops waiting and discards the answer. It cannot recall data already submitted.
