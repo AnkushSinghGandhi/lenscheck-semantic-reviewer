@@ -367,7 +367,8 @@ endpoints share a table, auth before write, and where personal data goes
 Everything in this repo is free. To help it keep going:
 
 - ⭐ **Star the repo.** It helps other teams find it.
-- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).**
+- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).** Sponsorships first pay for signed macOS and Windows installers: about $607 the first year,
+  then $228 a year ([what it buys](https://lenscheck.dev/community.html#signing)).
 - 📣 **Tell us you use it** in [Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
 
 ## License

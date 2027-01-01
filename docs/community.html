@@ -65,6 +65,16 @@
     <div><div class="k">Ideas</div><h3>Open for discussion</h3><p>GitLab and Bitbucket (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/53">#53</a>), a VS Code extension (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/54">#54</a>), column-level tracking (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/52">#52</a>), signed webhooks (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/50">#50</a>), then C#, Kotlin, PHP and others. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/ROADMAP.md">Full roadmap</a></p></div>
   </div>
   <p class="fine">Have a Java, TypeScript or Go backend you could share as an evaluation repo, or a framework you want first? Open an issue with the <code>language-support</code> label.</p>
+  <div class="card" id="signing" style="margin-top:34px;max-width:86ch">
+    <h3 style="margin-top:0">The desktop app on macOS and Windows</h3>
+    <p><b>Building:</b> the desktop app on macOS and Windows, installed with <code>pipx install lenscheck-semantic-reviewer</code> and started with <code>lenscheck serve --desktop</code>. These first builds are <b>not code-signed</b>, so macOS and Windows warn before opening them.</p>
+    <p style="margin-top:12px"><b>To sign them we need</b> (prices checked 2 January 2027):</p>
+    <ul style="color:var(--muted);font-size:15px;margin:8px 0 12px;padding-left:20px">
+      <li>macOS: the <a href="https://developer.apple.com/support/enrollment/">Apple Developer Program</a>, $99 a year.</li>
+      <li>Windows: a <a href="https://www.ssl.com/products/software-integrity/code-signing/iv/">code-signing certificate for an individual</a>, $129 a year, plus a $379 hardware key the first year.</li>
+    </ul>
+    <p>That is about <b>$607 the first year</b> and <b>$228 a year</b> after. We will also apply for <a href="https://signpath.org/">SignPath Foundation</a>'s free signing for open-source projects. If Lenscheck helps you, <a href="https://github.com/sponsors/AnkushSinghGandhi">sponsoring it</a> pays for signed installers first.</p>
+  </div>
 </div></section>
 
 <!-- ============ WHAT'S NEW ============ -->
