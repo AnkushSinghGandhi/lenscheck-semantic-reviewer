@@ -80,9 +80,10 @@ jobs:
 | `mode` | `balanced` | `strict` · `balanced` · `quiet`: how a finding with an unknown login is ranked and how much the comment shows ([modes](#review-modes)) |
 | `invariants` | — | path to your confirmed rules file (step 3), e.g. `.lenscheck/invariants.json` |
 | `comment` | `true` | post / update the sticky PR comment |
-| `inline` | `true` | pin each finding to its changed line |
+| `inline` | `false` | pin each finding to its changed line |
 | `label` | `true` | apply one `lenscheck:*` label |
 | `scan_deps` | `true` | look up bumped dependencies on PyPI (off = no network, shown as ⚠) |
+| `upload_sarif` | `false` | upload the full report to GitHub code scanning (requires `security-events: write` and GitHub Advanced Security for private repos) |
 | `policy` | — | branch rules file: `github:OWNER/REPO/PATH@REF` or a path ([branch rules](#branch-rules)) |
 | `policy_token` | `github_token` | token that can read the policy repo |
 | `github_token` | `${{ github.token }}` | for PR data and posting |

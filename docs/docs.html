@@ -119,6 +119,7 @@
     <tr><td><code>--mode {strict,balanced,quiet}</code></td><td>How a finding whose login Lenscheck couldn't see is ranked, and how much the PR comment shows. Default <code>balanced</code>; also <code>LENSCHECK_MODE</code> or the repo's settings. <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/SETUP.md#review-modes">Modes</a></td></tr>
     <tr><td><code>--comment FILE</code></td><td>Also write the short PR-comment Markdown.</td></tr>
     <tr><td><code>--sarif FILE</code></td><td>SARIF 2.1.0 for GitHub code scanning.</td></tr>
+    <tr><td><code>--evidence FILE</code></td><td>A small versioned record of what was reviewed (ReviewEvidenceV1): revisions, engine, mode, unread and skipped files, verdict counts. The schema and examples ship in <code>lenscheck/contracts/</code>.</td></tr>
     <tr><td><code>--crossrepo PATH…</code></td><td>Other local repos that share a database or call each other (HTTP, Celery): adds every endpoint there that reads data this change writes, up to 3 hops.</td></tr>
     <tr><td><code>--runtime FILE</code></td><td>Runtime observations from <code>lenscheck-contract</code>'s record mode: can confirm a ⚠ or add what only runtime saw, never removes a static fact.</td></tr>
     <tr><td><code>--policy SRC</code></td><td>A branch-rules settings file (<code>github:OWNER/REPO/PATH@REF</code> or a path) whose accepted findings are honored. Also <code>LENSCHECK_POLICY</code>.</td></tr>
@@ -273,13 +274,14 @@ jobs:
     <tr><td><code>mode</code></td><td><code>balanced</code></td><td><code>strict</code> (an unknown login is 🔴, every item listed), <code>balanced</code> (🟠 “verify”), or <code>quiet</code> (the comment shows only 🔴/🟠). A confirmed 🔴 is 🔴 in every mode; the settings file’s mode wins.</td></tr>
     <tr><td><code>invariants</code></td><td>—</td><td>Path to a confirmed invariants JSON to enforce.</td></tr>
     <tr><td><code>comment</code></td><td><code>true</code></td><td>Post the review as a sticky PR comment.</td></tr>
-    <tr><td><code>inline</code></td><td><code>true</code></td><td>Pin each finding on its exact changed line.</td></tr>
+    <tr><td><code>inline</code></td><td><code>false</code></td><td>Pin each finding on its exact changed line.</td></tr>
     <tr><td><code>label</code></td><td><code>true</code></td><td>Apply one <code>lenscheck:*</code> triage label (needs <code>issues: write</code>).</td></tr>
     <tr><td><code>scan_deps</code></td><td><code>true</code></td><td>Scan bumped dependencies for new capabilities via PyPI.</td></tr>
+    <tr><td><code>upload_sarif</code></td><td><code>false</code></td><td>Upload the full report to GitHub code scanning (needs <code>security-events: write</code>, and GitHub Advanced Security on private repos).</td></tr>
     <tr><td><code>policy</code></td><td>—</td><td>Branch rules: <code>github:OWNER/REPO/PATH@REF</code> or a path. Decides, per PR base branch, whether to run and the <code>fail_on</code>.</td></tr>
     <tr><td><code>policy_token</code></td><td><code>github_token</code></td><td>Token that can read the policy repo.</td></tr>
   </table>
-  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>) and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
+  <p>Outputs: <code>review_markdown</code> (<code>pr_review.md</code>), <code>review_comment</code> (<code>pr_comment.md</code>), <code>review_sarif</code> (<code>pr_review.sarif</code>), <code>review_evidence</code> (<code>pr_review.evidence.json</code>) and <code>ran</code> (<code>false</code> when the branch rules turned the review off).</p>
 
   <!-- ============================ CONTRACT ============================ -->
   <h2 id="contract">🛡️ lenscheck-contract</h2>

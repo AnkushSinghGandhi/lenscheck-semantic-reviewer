@@ -112,23 +112,44 @@ links open in your default browser.
 
 Use **Choose repo** for a checkout or enter its path or Git URL. **Add repo** leaves the others open.
 Workspace membership, branch choices, comparison bases and the selected scope are saved in
-`~/.config/lenscheck/workspace.json` (under `XDG_CONFIG_HOME` when configured). The **•••** menu
-lets you compare a branch with a base or remove a checkout from the workspace. This leaves its files alone.
+`~/.config/lenscheck/workspace.json` (under `XDG_CONFIG_HOME` when configured). Each repository's **⋯**
+menu opens its map, saved APIs and rules, and **Branch and comparison…** compares a branch with a base or
+removes the checkout from the workspace. Removing leaves its files alone.
 
-**Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes. A URL may need
-a clone or fetch during a scan. Only current results contribute to Critical and High counts.
-Select a count to open the matching **Findings**. Stale and failed scans keep their last report available.
-**Tracked by me** verifies a fix only after a complete audit of the current revision. If a file fails
+The sidebar has three groups: **Workspace** (Overview, Review changes, Findings), **Code** (Repo map, Trace
+flow, Architecture, Repository rules) and **Saved** (Saved APIs, Saved traces, Notes). The top bar holds the
+search (**Ctrl+K**), **Scan activity**, **Preferences** and **Help**.
+
+**Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes; a scan also
+refreshes that checkout's **Repo map**. A URL may need a clone or fetch during a scan. Only current results
+contribute to Critical and High counts. Select a count in the summary strip to open the matching
+**Findings**. Stale and failed scans keep their last report available.
+**Tracked by me**, a tab in **Findings**, verifies a fix only after a complete audit of the current revision. If a file fails
 to parse or the checkout changes during a recheck, fix the problem and recheck. A later complete scan
 reopens a verified finding if it appears again. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
 
+### Skip files Python cannot parse
+
+A file Python cannot parse, such as a stray copy or old Python 2 code, marks every scan of its repository
+**Incomplete**. Select **Why?** on the repository row to see the files, then **Skip these files**. Lenscheck
+adds them to `ignore_paths` in that checkout's `.lenscheck/config.json` and scans again. An endpoint whose
+code is in a skipped file shows an unknown login, never a safe one, and the row says how many files were
+skipped. To undo, choose **Skipped files…** in the repository's **⋯** menu. Commit the config to share it
+with your team, or add `.lenscheck/` to `.git/info/exclude` to keep it on this computer.
+
+### Choose a mode
+
+**Preferences → Mode** sets how every local scan and review ranks a login Lenscheck could not see:
+**Strict** (Critical), **Balanced** (High, "verify", the default) or **Quiet** (a review shows only Critical
+and High). A connected team policy still decides for the repositories it names a mode for. Select **Scan all
+now** after changing it to update existing results.
+
 ### Adjust the workspace
 
-Drag the right edge of the sidebar, the gaps between **Overview** tiles, or the divider between
-**Needs attention** and **Tracked by me**. To use the keyboard, focus a divider with Tab and press
-the left or right arrow. Double-click a divider or press Enter to reset its row or the sidebar.
-The app saves widths in local browser storage. At narrow widths, the layout stacks automatically.
+Drag the right edge of the sidebar, or focus it with Tab and press the left or right arrow. Double-click it
+or press Enter to reset it. The app saves the width in local browser storage. At narrow widths, the layout
+stacks automatically.
 
 ### Switch repository maps
 
@@ -141,7 +162,7 @@ or rebuild a cleared result. Switching tabs in **Saved APIs** keeps you in saved
 ### Try incremental analysis
 
 **Preferences → Incremental analysis (Beta)** is off by default. The choice applies to all
-local working-tree maps in this workspace, including watchlist map refreshes. It survives a restart.
+local working-tree maps in this workspace, including map refreshes for watched APIs. It survives a restart.
 The first scan without a usable snapshot runs in full. Later maps can reuse unchanged endpoints from
 a local cache. The map shows how many entries it reused or why it ran a full analysis.
 
@@ -152,7 +173,7 @@ change reviews and scans of named branches keep their full analysis.
 
 ### Report an issue
 
-Choose **Report an issue** in the sidebar or search for it with **Ctrl+K**. GitHub opens the public
+Choose **Report an issue** in the **Help** menu (**?** in the top bar) or search for it with **Ctrl+K**. GitHub opens the public
 issue forms for bugs, incorrect findings and feature requests. **Email the maintainer** opens a draft
 in your email app. If you have no mail app configured, use **Copy email** instead. You decide what to
 include and when to submit. Remove sensitive details before sharing. For security issues, use the
@@ -169,8 +190,8 @@ If a working tree changes, refresh the report before opening source again.
 
 ### Save and watch an API
 
-In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from the
-**Saved APIs** tab or the **Saved APIs** link on its repository row in **Overview**.
+In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from **Saved APIs** in the
+sidebar or **Saved APIs** in its repository's **⋯** menu in **Overview**.
 The desktop app keeps every version of the graph, evidence locations and analysis revision in
 `history.db` beside `workspace.json`, readable only by you. A version omits source files and survives
 cache cleanup. Bookmarks from an earlier release are imported once from `saved-apis.json`, which stays as it was.
@@ -199,14 +220,15 @@ baseline, reviewed, latest and note-linked versions stay) before you confirm.
 
 ### Find and keep local evidence
 
-Use **Global search** or type a query into **Ctrl+K** and choose **Search workspace**. Search reads
+Type a query into **Ctrl+K** and choose its last row, **Search workspace for …**. Search reads
 the last maps and findings for the configured branches, plus saved APIs, traces and personal notes.
 Results include endpoint handlers, models and tables represented in the map. A missing map is listed
 separately. Filter by checkout, type, HTTP method and severity. **Open evidence** reads the exact
 revision shown in the results. Back restores your query and filters. Searches and saved reads run no
 analysis. Open **Repo map** to build or refresh a missing map.
 
-**Library** brings together saved APIs, watched APIs, saved traces, notes and scan history. Use
+The **Saved** group holds saved APIs (**All** or **Watched**), saved traces and notes; **Scan activity** in
+the top bar lists recent scans. Use
 **Save trace** on a single-repository flow to keep its overview, steps and timeline. Reopening a saved
 trace works after the result cache is cleared. Snapshots omit embedded source excerpts and screenshots.
 **Add note** attaches local text to a finding, endpoint, saved API or saved trace. Notes keep the recorded
@@ -229,7 +251,7 @@ Existing histories stay separate.
 
 Choose **Manage collections** in the repository selector. Name a collection, check the repositories
 and save. A checkout can appear in several collections. Use the same menu to rename, duplicate or
-delete a collection. The selected collection filters Overview, Findings, Library and Global search.
+delete a collection. The selected collection filters Overview, Findings, the Saved pages and search.
 Review the checkout list before any multi-repo scan. Deleting a collection leaves the repositories intact.
 
 ### Explore relationships and coverage
@@ -299,7 +321,7 @@ each citing IDs in the prompt.
 
 The separate `lenscheck flow --explain` CLI command retains its own Claude settings and may include source excerpts.
 
-Press **?** outside a text field or choose **Keyboard shortcuts** in the command palette.
+Press **?** outside a text field, or choose **Keyboard shortcuts** in the **Help** menu or the command palette.
 **Ctrl+K** opens the palette, **Ctrl+1** through **Ctrl+9** select the first nine visible views
 and **Ctrl+R** reloads the data. A regular browser tab keeps its usual shortcuts.
 

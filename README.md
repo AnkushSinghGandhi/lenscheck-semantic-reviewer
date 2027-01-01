@@ -47,7 +47,9 @@ nothing. It turns a big diff into the few things a reviewer must check:
 
 <sub>Every screenshot here comes from `acme`, a small demo organisation built for these docs.</sub>
 
-**Free and open source.** No account, no API key, no paid tier. It runs on your laptop or in your CI.
+**Free and open source.** No account, no API key, no seat limit. The engine, the desktop app, the GitHub Action and
+the team dashboard are free and run on your laptop, in your CI or on your own server. Only Lenscheck Org, for
+organisations with many teams (in early pilot), is paid, and it never hides a finding.
 
 ---
 
@@ -362,7 +364,7 @@ endpoints share a table, auth before write, and where personal data goes
 
 ## Support the project
 
-Lenscheck is free, with no paid tier. To help it keep going:
+Everything in this repo is free. To help it keep going:
 
 - ⭐ **Star the repo.** It helps other teams find it.
 - 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).**
@@ -371,7 +373,7 @@ Lenscheck is free, with no paid tier. To help it keep going:
 ## License
 
 [Apache License 2.0](LICENSE). Use it, change it, self-host it, or ship it inside your own product or service.
-Keep the license and the [NOTICE](NOTICE). There is no paid tier.
+Keep the license and the [NOTICE](NOTICE).
 
 <p align="center"><sub>Made by <a href="https://warriorwhocodes.com">Ankush Singh Gandhi</a> ·
 <a href="https://lenscheck.dev">lenscheck.dev</a> · ⭐ Star the repo if Lenscheck caught something for you.</sub></p>
