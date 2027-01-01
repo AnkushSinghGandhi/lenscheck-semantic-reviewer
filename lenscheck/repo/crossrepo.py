@@ -27,7 +27,7 @@ def _resolve(spec):
     For a branch, check it out into a throwaway git worktree so the caller's
     working tree is never touched (non-destructive, parallel-safe)."""
     repo, sep, branch = spec.rpartition("@")
-    if not sep or not os.path.isdir(repo):      # no '@', or left side isn't a dir -> plain path
+    if not sep or os.path.isdir(spec) or not os.path.isdir(repo):      # no '@', or left side isn't a dir -> plain path
         repo, branch = spec, None
     base = os.path.basename(os.path.abspath(repo)) or repo
     if not branch:
@@ -404,13 +404,37 @@ def _provenance(path, with_calls, use_cache, worktree=True):
     return data
 
 
-def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None):
+def _unresolved(per, api_links, task_links):
+    """Outbound evidence with no matching destination among the selected services."""
+    http = {(l["from_repo"], l["from"]["loc"], l["call"]) for l in api_links}
+    tasks = {(l["from_repo"], l["from"]["dispatch_loc"]) for l in task_links}
+    missing = []
+    for repo, data in per.items():
+        endpoints = data.get("endpoints", [])
+        local = {e["handler"] for e in endpoints if e.get("kind") == "task"}
+        local.update(n for e in endpoints for n in e.get("task_names", []))
+        for e in endpoints:
+            for call in e.get("calls", []):
+                if (repo, e["loc"], call) not in http:
+                    missing.append({"kind": "HTTP", "from_repo": repo, "loc": e["loc"], "via": call})
+            for d in e.get("dispatches", []):
+                if (repo, d["loc"]) not in tasks and d["target"] not in local and d["target"].split(".")[-1] not in local:
+                    missing.append({"kind": "Task", "from_repo": repo, "loc": d["loc"], "via": d["target"]})
+    return missing
+
+
+def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None, desktop=False):
     per, meta = {}, {}
     cleanups = []
     try:
         for spec in repos:                       # each is 'path' or 'path@branch'
             name, path, cleanup = _resolve(spec)
             cleanups.append(cleanup)
+            if desktop and name in per:
+                suffix = 2
+                while f"{name} ({suffix})" in per:
+                    suffix += 1
+                name = f"{name} ({suffix})"
             per[name] = _provenance(path, True, use_cache, worktree=("@" in name))
             meta[name] = _repo_meta(path)
     finally:
@@ -483,6 +507,9 @@ def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None):
         "api_links": api_links,
         "task_links": task_links,
     }
+    if desktop:
+        out["unresolved"] = _unresolved(per, api_links, task_links)
+        out["checkouts"] = dict(zip(per, repos))
     if db_map:
         out["databases"] = {name: _db_of(name, db_map) for name in sorted(per)}
     return out

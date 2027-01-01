@@ -192,7 +192,8 @@ def test_the_dashboard_shows_what_a_repo_config_says_or_why_it_is_ignored(tmp_pa
     assert _repo_config(str(tmp_path)) is None
     (tmp_path / ".lenscheck").mkdir()
     (tmp_path / ".lenscheck" / "config.json").write_text('{"money_words": ["Wallet"]}')
-    assert _repo_config(str(tmp_path)) == {"config": {"auth": {}, "pii_fields": [], "money_words": ["wallet"]}}
+    assert _repo_config(str(tmp_path)) == {"config": {"auth": {}, "pii_fields": [], "money_words": ["wallet"],
+                                                     "ignore_paths": []}}
     (tmp_path / ".lenscheck" / "config.json").write_text('{"auth": {"X": "logged-in"}}')
     bad = _repo_config(str(tmp_path))
     assert "login" in bad["error"] and bad["text"] == '{"auth": {"X": "logged-in"}}'      # the file, to fix it

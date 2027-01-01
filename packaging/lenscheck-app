@@ -1,8 +1,5 @@
 #!/bin/sh
-# The app-menu entry: Lenscheck in its own window, like Postman, on the web UI that is already running or one
-# started here. Without the running check, a second click would die on "address in use" with no window to say so.
-url="http://127.0.0.1:8765/dashboard?app"    # serve's default port; it skips the browser when PORT is set
-# its host and path name the window for the dock: change them together with StartupWMClass in lenscheck.desktop
+# The desktop profile owns its local server and app window.
 # Connect to your org: LENSCHECK_POLICY=github:OWNER/REPO/PATH@REF in this file makes a local review rank and accept
 # findings the way the org's CI does. Any other LENSCHECK_* setting works there too.
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/lenscheck/app.env"
@@ -14,27 +11,4 @@ case "${LENSCHECK_POLICY:-}" in
               fi ;;
 esac
 lenscheck="$(dirname "$0")/lenscheck"        # the lenscheck shipped beside it, not a pip one earlier on PATH
-up() { python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1)" "$url" 2>/dev/null; }
-
-# a Chromium-family browser can show a page as an app window: no tabs or address bar, its own dock icon
-browser=""
-for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser; do
-    if command -v "$b" >/dev/null 2>&1; then browser=$b; break; fi
-done
-# its own profile makes it a process apart from your browser: the --class sticks and it ends when the window closes
-window() {
-    "$browser" --start-maximized --app="$url" --class=Lenscheck --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/lenscheck/window" \
-        --no-first-run --no-default-browser-check >/dev/null 2>&1
-}
-
-if up; then
-    if [ -n "$browser" ]; then window; else exec python3 -m webbrowser "$url"; fi   # python3 is a dependency already
-    exit 0
-fi
-[ -n "$browser" ] || exec "$lenscheck" serve    # no app window possible: serve opens a browser tab, as before
-"$lenscheck" serve --no-open &
-server=$!
-i=0
-until up || [ $i -ge 60 ]; do sleep 0.25; i=$((i + 1)); done
-window
-kill "$server" 2>/dev/null                    # the window closed: so does the UI this click started, like quitting an app
+exec "$lenscheck" serve --desktop --host 127.0.0.1 --port 8765
