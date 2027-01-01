@@ -1,5 +1,5 @@
 /* A unified diff, made readable: files and hunks with line numbers, a change's lines marked, and a badge on each
-   file for every finding that touches it. Used by the dashboard's Impact report.
+   file for every finding that touches it. Used by the dashboard's Review changes.
 
      LCDiff.parse(raw)                 [{path, adds, dels, hunks: [{header, lines: [{t: add|del|ctx, o, n, x}]}]}]
      LCDiff.filesOf(change)            the files a change's facts sit in (its `investigate` locations)

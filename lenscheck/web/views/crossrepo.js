@@ -1,5 +1,5 @@
 /* Cross-repo: which tables several repos share (who writes, who reads), and the API calls and Celery tasks
-   between them. State only: how a change reaches other repos lives in the Impact report.
+   between them. State only: how a change reaches other repos lives in Review changes.
 
    State lives in the URL: #crossrepo?repos=o/a@dev,o/b&route=orders/&table=Order&writes=1. A drill-down names
    the route (or table) it came from, and the view opens on the tables that route touches.
