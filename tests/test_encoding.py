@@ -2,10 +2,9 @@
 import builtins
 import io
 import json
+import os
 import subprocess
 import sys
-import json
-import os
 
 import pytest
 
