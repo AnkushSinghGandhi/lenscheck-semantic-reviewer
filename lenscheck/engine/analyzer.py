@@ -162,7 +162,11 @@ def load_config(root):
     as skipped wherever a result is shown, never dropped silently.
     A missing file is {}; an unreadable or invalid one is {} with a warning, so a broken config never lowers a finding.
     `auth` is read here for Django/DRF and in frameworks.py for Flask/FastAPI decorators and dependencies."""
-    path = os.path.join(root, CONFIG_PATH)
+    root = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(root, CONFIG_PATH))
+    if not path.startswith(root + os.sep):         # symlinked out of the repo: not the repo's own config
+        print(f"warning: {CONFIG_PATH} ignored: it points outside the repository", file=sys.stderr)
+        return {}
     if not os.path.isfile(path):
         return {}
     try:
