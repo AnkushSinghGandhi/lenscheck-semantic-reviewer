@@ -76,6 +76,16 @@ def test_url_helper_expands_patterns_at_each_call(tmp_path):
     assert full_routes(RepoIndex(str(tmp_path))) == {key: ["api/" + key[0]] for key in expected}
 
 
+def test_url_helper_keeps_nested_include_routes(tmp_path):
+    _write(tmp_path, "urls.py",
+           "from django.urls import include, path\n"
+           "def show(request): pass\n"
+           "def routes(view):\n"
+           "    return [path('company/', include([path('customers/', view)]))]\n"
+           "urlpatterns = routes(show)\n")
+    assert {(e.route, e.handler) for e in analyze_repo(str(tmp_path))} == {("customers/", "show")}
+
+
 def test_url_helper_tuple_binds_keywords_and_skips_dynamic_routes(tmp_path):
     _write(tmp_path, "app/views.py", "def show(request): pass\ndef edit(request): pass\n")
     _write(tmp_path, "app/helpers.py",

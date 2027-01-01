@@ -1034,6 +1034,10 @@ class _BindUrlArgs(ast.NodeTransformer):
         return self.args.get(node.id, node)
 
 
+def _is_url_call(node):
+    return isinstance(node, ast.Call) and len(node.args) >= 2 and _dotted(node.func).split(".")[-1] in _URL_FUNCS
+
+
 def _url_calls(index, path, tree, str_consts):
     """Expand URL helpers at the call site, never counting their templates as routes.
     shortcut: only a single return of a literal list or tuple of path/re_path/url calls."""
@@ -1051,15 +1055,14 @@ def _url_calls(index, path, tree, str_consts):
             continue
         fn = local.get(node.func.id) or index.find_func_imported(node.func.id, path)[0]
         patterns = _route_return(fn) if fn else None
-        if not isinstance(patterns, (ast.List, ast.Tuple)) or not all(
-                isinstance(c, ast.Call) and _dotted(c.func).split(".")[-1] in _URL_FUNCS and len(c.args) >= 2
-                for c in patterns.elts):
+        if not isinstance(patterns, (ast.List, ast.Tuple)) or not all(_is_url_call(c) for c in patterns.elts):
             continue
         if any(isinstance(a, ast.Starred) for a in node.args) or any(kw.arg is None for kw in node.keywords):
             continue
-        bind = _BindUrlArgs(fn, node)
-        for pattern in patterns.elts:
-            call = bind.visit(deepcopy(pattern))
+        bound = _BindUrlArgs(fn, node).visit(deepcopy(patterns))
+        for call in ast.walk(bound):
+            if not _is_url_call(call):
+                continue
             route = _fold_str(call.args[0], str_consts)
             if route is not None and not _unresolved(route):
                 call.args[0] = ast.Constant(value=route)
