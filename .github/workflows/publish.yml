@@ -133,7 +133,7 @@ jobs:
             release: true
           # shortcut: Windows builds and smoke-tests but is not released until local repositories open there; then set release: true
           - os: windows-latest
-            suffix: windows-x64.zip
+            suffix: windows-x64-setup.exe
             release: false
     runs-on: ${{ matrix.os }}
     permissions:
@@ -172,10 +172,19 @@ jobs:
           if [ "${{ runner.os }}" = "macOS" ]; then
             hdiutil create -volname Lenscheck -srcfolder dist/Lenscheck.app -ov -format UDZO "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}"
           else
-            (cd dist && 7z a -tzip "Lenscheck-${VERSION}-${{ matrix.suffix }}" Lenscheck)
+            # Inno Setup is on GitHub's Windows images; MSYS_NO_PATHCONV keeps bash from rewriting its /D switch
+            MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=${VERSION}" packaging/windows/lenscheck.iss
           fi
           cp "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}" "dist/Lenscheck-latest-${{ matrix.suffix }}"
           ls -l dist
+      - name: Smoke test the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          APP_DIR="$(cygpath -u "$RUNNER_TEMP")/lc-install"
+          MSYS_NO_PATHCONV=1 "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$APP_DIR")"
+          "$APP_DIR/Lenscheck.exe" -c "open('smoke3.txt','w').write('ok')"
+          if [ "$(cat smoke3.txt)" != "ok" ]; then echo "::error::the installed app did not run"; exit 1; fi
+          test -f "$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Lenscheck.lnk" || { echo "::error::no Start menu entry"; exit 1; }
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name == 'release' && matrix.release
       - name: Attach to the release, signed
