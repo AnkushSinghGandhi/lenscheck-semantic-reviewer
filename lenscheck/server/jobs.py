@@ -40,6 +40,15 @@ TREND_KEEP = 90         # per-commit points kept in an audit's history, for its 
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
 _SAVE_LOCK = threading.Lock()  # also serialize threads on platforms without fcntl
+_BEGAN = {"last": 0.0, "lock": threading.Lock()}
+
+
+def _began():
+    """time.time(), strictly increasing in this process. Windows' clock can repeat a value for ~15 ms, and a tie
+    would let an older run replace a newer one. shortcut: two processes can still tie there; the later save wins."""
+    with _BEGAN["lock"]:
+        _BEGAN["last"] = max(time.time(), _BEGAN["last"] + 1e-6)
+        return _BEGAN["last"]
 
 
 def _now():
@@ -223,7 +232,7 @@ def _repo_branch(item):
         return item.get("repo"), item.get("branch")
     if gitutil.is_url(item):
         return item, None
-    if item.startswith(("/", "~", ".")):       # a path may hold an "@" of its own: the last one, if a ref follows
+    if item.startswith(("/", "~", ".")) or os.path.isabs(item):   # a path may hold an "@" of its own: the last one, if a ref follows
         if "@" in item and os.path.isdir(os.path.expanduser(item)):
             return item, None   # older links can name a literal folder containing @
         head, sep, tail = item.rpartition("@")
@@ -505,7 +514,7 @@ def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
             rec = store.get(*target(spec))
             if sha is None or (rec and rec["sha"] == sha):
                 continue
-            began = time.time()
+            began = _began()
             sha, data = runner(ctx, spec)
             _save(store, spec, sha, data, began)
             done.append(slug)
@@ -627,7 +636,7 @@ class Jobs:
         with self.slots:
             with self.lock:
                 job.update(state="running", started_at=_now())
-            began = time.time()
+            began = _began()
             try:
                 sha, data = self.runner(self.ctx, spec)
                 same = data.pop("_map", None) if spec["kind"] == "audit" and isinstance(data, dict) else None

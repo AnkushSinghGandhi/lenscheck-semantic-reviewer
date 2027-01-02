@@ -198,7 +198,9 @@ def worktree_snapshot(repo, dest=None):
             if dst:
                 os.symlink(link, dst)
         else:
-            content = _file_hash(src, dst) if dst else _cached_hash(
+            # Windows' st_ctime is the creation time, so a rewrite that keeps size and mtime would look unchanged
+            # shortcut: Windows hashes every file on each poll; read NTFS change time if polls get slow there
+            content = _file_hash(src, dst) if dst or os.name == "nt" else _cached_hash(
                 src, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
             digest.update(b"file\0" + content)
     return Worktree("wt-" + digest.hexdigest()[:32], head, branch, untracked, skipped)

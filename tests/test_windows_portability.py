@@ -49,3 +49,18 @@ def test_rel_paths_turn_back_into_native_index_keys(monkeypatch):
     monkeypatch.setattr(analyzer.os.path, "join", ntpath.join)
     index = SimpleNamespace(root="C:\\r\\svc")
     assert analyzer._abs(index, "app/http.py") == "C:\\r\\svc\\app\\http.py"
+
+
+def test_a_windows_path_with_an_at_sign_stays_one_folder(monkeypatch):
+    from lenscheck.server import jobs
+    monkeypatch.setattr(jobs.os.path, "isabs", ntpath.isabs)
+    monkeypatch.setattr(jobs.os.path, "isdir", lambda p: p == "C:\\r\\other@v2")
+    assert jobs._repo_branch("C:\\r\\other@v2") == ("C:\\r\\other@v2", None)
+    assert jobs._repo_branch("C:\\r\\shop@main") == ("C:\\r\\shop", "main")
+
+
+def test_run_start_times_never_tie_on_a_coarse_clock(monkeypatch):
+    from lenscheck.server import jobs
+    monkeypatch.setattr(jobs.time, "time", lambda: 1_800_000_000.0)
+    first, second = jobs._began(), jobs._began()
+    assert second > first >= 1_800_000_000.0

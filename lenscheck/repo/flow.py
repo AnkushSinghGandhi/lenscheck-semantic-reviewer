@@ -1161,7 +1161,7 @@ def _html_target(arg, flow):
     """`--html DIR/` (an existing dir or a trailing slash) → DIR/<slug>.html; else the file as given."""
     if arg.endswith(("/", os.sep)) or os.path.isdir(arg):
         os.makedirs(arg, exist_ok=True)
-        return os.path.join(arg, flow_slug(flow) + ".html")
+        return os.path.join(arg.rstrip("/" + os.sep) or arg, flow_slug(flow) + ".html")   # one separator style on Windows
     return arg
 
 
