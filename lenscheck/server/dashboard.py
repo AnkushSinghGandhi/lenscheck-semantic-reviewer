@@ -38,6 +38,7 @@ from lenscheck.server import digest
 from lenscheck.rules import enforce
 from lenscheck.repo import flow
 from lenscheck import gitutil
+from lenscheck import ghauth
 from lenscheck.rules import invariants
 from lenscheck.repo import map as map_repo
 from lenscheck.rules import policy as policy_mod
@@ -288,7 +289,7 @@ def _err_tail(res):
 def git_env(token=None):
     """The environment for a git call that may reach GitHub: no prompts, and the token in env config only."""
     if token is None:
-        token = os.environ.get("GITHUB_TOKEN")
+        token = ghauth.github_token()
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if token:
         # auth through env config: never in argv, a URL, or .git/config. Basic with x-access-token is what
@@ -1071,8 +1072,8 @@ def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=N
             prs_data.extend({"repo": rec["name"], **p} for p in feed)
         prs_data.sort(key=lambda p: p.get("updated_at") or "", reverse=True)
     data["prs"] = prs_data
-    data["settings"] = {"prs": prs, "github_token": bool(os.environ.get("GITHUB_TOKEN")),
-                        "alert_webhook": bool(alert_webhook)}
+    data["settings"] = {"prs": prs, "github_token": bool(ghauth.github_token()),
+                        "github_auth": ghauth.status()["mode"], "alert_webhook": bool(alert_webhook)}
     if policy:
         data["settings"]["policy_error"] = policy_error
 

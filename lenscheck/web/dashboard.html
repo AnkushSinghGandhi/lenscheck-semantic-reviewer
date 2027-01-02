@@ -2989,7 +2989,7 @@ function renderSettings(){
     ["You",viewer.pii?"can see personal-data detail":"counts only"]]);
   fill("kvGitHub",[
     ["PR feed",settings.prs?"last "+settings.prs+" PRs per repo":"off — add --prs 30 to refresh"],
-    ["Token at refresh",settings.github_token?"set":"not set — private repos need GITHUB_TOKEN"],
+    ["GitHub access",settings.github_auth==="app"?"GitHub App":settings.github_token?"token":"none — private repos need GITHUB_TOKEN or a GitHub App"],
     ["Slack alerts",settings.alert_webhook?"on":"off"],
     ["Repos without a GitHub origin",noOrigin.length?noOrigin.join(", "):"none"]]);
   fill("kvHealth",[

@@ -12,6 +12,9 @@ Deployed (e.g. Render) it reads these env vars:
     LENSCHECK_ALLOWED_REPOS  comma-separated substrings; only matching repos may be reviewed
     LENSCHECK_BASE_PATH      serve under a sub-path, e.g. /lenscheck (behind a reverse proxy)
     GITHUB_TOKEN         for private repos / GitHub API rate limits
+    LENSCHECK_GITHUB_APP_ID              GitHub App ID
+    LENSCHECK_GITHUB_APP_KEY_FILE        GitHub App private key file path (mounted read-only)
+    LENSCHECK_GITHUB_APP_INSTALLATION_ID log in as one GitHub App installation instead of GITHUB_TOKEN (needs openssl)
     LENSCHECK_DEFAULT_REPO   default repo shown in the UI
     LENSCHECK_INVARIANTS     default invariant corpus path
     LENSCHECK_DASHBOARD_DIR  where `lenscheck dashboard refresh` wrote dashboard.json

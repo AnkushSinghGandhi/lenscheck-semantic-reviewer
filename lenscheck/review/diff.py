@@ -31,6 +31,7 @@ from lenscheck.rules import enforce as enforce_mod                  # noqa: E402
 from lenscheck.review import deps as deps_mod                        # noqa: E402
 from lenscheck.repo import xrepo_graph                             # noqa: E402
 from lenscheck.review import runtime as runtime_merge                           # noqa: E402
+from lenscheck import ghauth                                                    # noqa: E402
 
 CRIT, HIGH, MED, LOW = "🔴", "🟠", "🟡", "🟢"
 # How unknown findings are ranked and how much the PR comment shows. A confirmed 🔴 is 🔴 in every mode.
@@ -1172,7 +1173,7 @@ def _gh_owner_repo(url):
 def _github_json(api):
     req = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": "lenscheck"})
-    tok = os.environ.get("GITHUB_TOKEN")
+    tok = ghauth.github_token()
     if tok:
         req.add_header("Authorization", f"Bearer {tok}")
     return json.load(urllib.request.urlopen(req, timeout=30))
