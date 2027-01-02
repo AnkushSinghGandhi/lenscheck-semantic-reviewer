@@ -152,7 +152,10 @@ async def shoot_hosted(b, work):
         await b.shot("dashboard-pii", 700, await b.go("pii", "document.querySelector('#s-pii tbody tr')"))
         await b.shot("dashboard-inv", 560, await b.go("inv", "document.querySelector('#s-inv table')"))
         await b.shot("dashboard-settings", 940, await b.go("settings", "document.querySelector('#s-settings table')"))
-        await b.shot("dashboard-drill", 620, await b.go("repos", "document.querySelectorAll('#s-repos a.btn').length >= 3"))
+        ok = await b.go("overview", "document.querySelectorAll('#scoreboard .more').length >= 3")
+        if ok:   # each repo's ⋯ opens its map, findings and rules
+            await b.js("document.querySelector('#scoreboard .more').click()")
+        await b.shot("dashboard-drill", 620, ok)
         ok = await b.go("impact?repo=acme/shop&base=main&head=feature/customer-analytics",
                         "document.querySelector('#impactRoot .verdict .big')", 240)
         if ok:

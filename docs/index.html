@@ -572,33 +572,33 @@
     <div class="tablist" role="tablist" aria-label="Where to read a review">
       <button role="tab" id="t-desk" aria-selected="true" aria-controls="p-desk">Desktop app</button>
       <button role="tab" id="t-dash" aria-selected="false" aria-controls="p-dash" tabindex="-1">Team dashboard</button>
-      <button role="tab" id="t-ui" aria-selected="false" aria-controls="p-ui" tabindex="-1">Impact report</button>
+      <button role="tab" id="t-ui" aria-selected="false" aria-controls="p-ui" tabindex="-1">Review changes</button>
       <button role="tab" id="t-pr" aria-selected="false" aria-controls="p-pr" tabindex="-1">PR comment</button>
       <button role="tab" id="t-map" aria-selected="false" aria-controls="p-map" tabindex="-1">Repo map</button>
     </div>
     <div role="tabpanel" id="p-desk" aria-labelledby="t-desk">
-      <a class="capture" href="images/landing/desktop-overview-light.png?v=20270101" target="_blank" rel="noopener" title="Open full-size image">
-        <img src="images/landing/desktop-overview-light.png?v=20270101" data-dark="images/landing/desktop-overview-dark.png?v=20270101" alt="The desktop app's Overview: Critical and High counts, the findings that need attention grouped across three repos, and each repo's scan status" width="2880" height="1760" loading="lazy">
+      <a class="capture" href="images/landing/desktop-overview-dark.png?v=20270101" target="_blank" rel="noopener" title="Open full-size image">
+        <img src="images/landing/desktop-overview-dark.png?v=20270101" alt="The desktop app's Overview: Critical and High counts, the findings that need attention grouped across three repos, and each repo's scan status" width="2880" height="1760" loading="lazy">
       </a>
     </div>
     <div role="tabpanel" id="p-dash" aria-labelledby="t-dash" hidden>
-      <a class="capture" href="images/landing/dashboard-overview-light.png?v=20261230g" target="_blank" rel="noopener" title="Open full-size image">
-        <img src="images/landing/dashboard-overview-light.png?v=20261230g" data-dark="images/landing/dashboard-overview-dark.png?v=20261230g" alt="The team dashboard overview" width="2880" height="1734" loading="lazy">
+      <a class="capture" href="images/landing/dashboard-overview-dark.png?v=20270102" target="_blank" rel="noopener" title="Open full-size image">
+        <img src="images/landing/dashboard-overview-dark.png?v=20270102" alt="The team dashboard overview" width="2880" height="1734" loading="lazy">
       </a>
     </div>
     <div role="tabpanel" id="p-ui" aria-labelledby="t-ui" hidden>
-      <a class="capture" href="images/landing/review-ui-light.png?v=20261230g" target="_blank" rel="noopener" title="Open full-size image">
-        <img src="images/landing/review-ui-light.png?v=20261230g" data-dark="images/landing/review-ui-dark.png?v=20261230g" alt="The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph" width="2880" height="2204" loading="lazy">
+      <a class="capture" href="images/landing/review-ui-dark.png?v=20270102" target="_blank" rel="noopener" title="Open full-size image">
+        <img src="images/landing/review-ui-dark.png?v=20270102" alt="Review changes: the verdict, what changed worst first, and one change opened into its before → after flow graph" width="2880" height="2204" loading="lazy">
       </a>
     </div>
     <div role="tabpanel" id="p-pr" aria-labelledby="t-pr" hidden>
-      <a class="capture" href="images/landing/pr-comment-light.png" target="_blank" rel="noopener" title="Open full-size image">
-        <img src="images/landing/pr-comment-light.png" data-dark="images/landing/pr-comment-dark.png" alt="Preview of the PR comment generated for acme/shop, with two broken team rules and five findings" width="2280" height="1598" loading="lazy">
+      <a class="capture" href="images/landing/pr-comment-dark.png" target="_blank" rel="noopener" title="Open full-size image">
+        <img src="images/landing/pr-comment-dark.png" alt="Preview of the PR comment generated for acme/shop, with two broken team rules and five findings" width="2280" height="1598" loading="lazy">
       </a>
     </div>
     <div role="tabpanel" id="p-map" aria-labelledby="t-map" hidden>
-      <a class="capture" href="images/landing/repo-map-light.png?v=20261230g" target="_blank" rel="noopener" title="Open full-size image">
-        <img src="images/landing/repo-map-light.png?v=20261230g" data-dark="images/landing/repo-map-dark.png?v=20261230g" alt="lenscheck map: every endpoint grouped by app, worst first" width="2880" height="1760" loading="lazy">
+      <a class="capture" href="images/landing/repo-map-dark.png?v=20270102" target="_blank" rel="noopener" title="Open full-size image">
+        <img src="images/landing/repo-map-dark.png?v=20270102" alt="lenscheck map: every endpoint grouped by app, worst first" width="2880" height="1760" loading="lazy">
       </a>
     </div>
   </div>
@@ -608,7 +608,7 @@
     <ul class="ticks">
         <li><b>Risk over time</b>: critical and high findings per repo, backfilled from git history.</li>
         <li><b>Pick a repo, see its apps</b>: and search every list.</li>
-        <li><b>Is this change safe?</b>: the Impact report gives a PR's verdict, the rules it breaks and the repos it reaches.</li>
+        <li><b>Is this change safe?</b>: Review changes gives a PR's verdict, the rules it breaks and the repos it reaches.</li>
         <li><b>Shared tables and PII inventory</b>: which services write the same table, where personal data goes.</li>
         <li><b>Settings in one file</b>: monitored repos, branch rules, five roles; saving opens a pull request.</li>
         <li><b>A PR bot</b> for repos that can't run GitHub Actions, and a weekly Slack digest.</li>

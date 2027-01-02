@@ -67,7 +67,12 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   #activityBtn .ico,#preferences .ico{width:18px;height:18px}
   #activityBtn .badge{position:absolute;top:2px;right:1px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
     background:var(--acc);color:var(--onacc);font-size:10.5px;font-weight:700;line-height:16px;text-align:center}
-  #helpBtn .q{font-size:16px;font-weight:650;line-height:1}
+  #helpBtn .q,#hostHelp .q{font-size:16px;font-weight:650;line-height:1}
+  #hostActions{display:flex;align-items:center;gap:4px}
+  #hostActions>.iconbtn,#hostHelp{flex:none;width:36px;height:36px;border-radius:8px}
+  #hostActions .ico{width:18px;height:18px}
+  #hostActions [aria-pressed]{background:var(--active);color:var(--link)}
+  #hostActions [hidden]{display:none}
   .help-wrap{position:relative;flex:none}
   .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:224px;padding:6px;border:1px solid var(--line);
     border-radius:10px;background:var(--panel);box-shadow:var(--shadow)}
@@ -320,14 +325,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   :root[data-theme="light"] .nav-item[aria-current="page"]{background:color-mix(in srgb,var(--acc) 11%,transparent);color:var(--link)}
   .nav-item[aria-current="page"] .ico{color:var(--icon);stroke-width:2.2}
   .nav-item .lbl{flex:1}
-  /* who made it: pinned to the bottom of the sidebar */
-  .credit{margin-top:auto;padding:14px 10px 0;border-top:1px solid var(--line);font-size:12px;line-height:1.7;color:var(--faint)}
-  .credit a{color:var(--mut);text-decoration:none}
-  .credit a:hover{color:var(--fg);text-decoration:underline}
-  .credit .site{display:block;color:var(--fg);font-weight:600;font-size:12.5px}
-  .credit .links{display:flex;flex-wrap:wrap;column-gap:10px}
   /* the app window: no website footer (About holds it), chrome you click rather than select */
-  html:not([data-shell="app"]) .app-only,[data-shell="app"] .credit{display:none}
+  html:not([data-shell="app"]) .app-only,[data-shell="app"] #hostHelpWrap{display:none}
   [data-shell="app"] nav.top,[data-shell="app"] .side,[data-shell="app"] .btn{-webkit-user-select:none;user-select:none}
   /* The launcher owns its viewport. Keep the content pane's scrollbar at the window edge on wide screens. */
   html[data-shell="app"],[data-shell="app"] body{height:100vh;height:100dvh;min-height:0;overflow:hidden}
@@ -339,9 +338,9 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   [data-shell="app"] .side{overscroll-behavior:contain}
   [data-shell="app"] .brand small{display:none}
   [data-shell="app"] .domain{margin-left:0;padding-left:16px;border-left:1px solid var(--line);font-weight:500}
-  [data-shell="app"] kbd{font-family:inherit;font-size:12px;font-weight:500;white-space:nowrap;
+  #commands kbd,[data-shell="app"] kbd{font-family:inherit;font-size:12px;font-weight:500;white-space:nowrap;
     padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--field);color:var(--mut)}
-  [data-shell="app"] #commands{min-width:0;justify-content:flex-start;color:var(--mut);height:32px;width:min(30vw,360px);gap:9px}
+  #commands{min-width:0;justify-content:flex-start;color:var(--mut);height:32px;width:min(30vw,360px);gap:9px}
   #commands kbd{margin-left:auto}
   #appActions{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
   #appActions .nav-item{font-size:12.5px}
@@ -363,7 +362,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     [data-shell="app"] nav.top{gap:14px}
   }
   @media(max-width:1070px){
-    [data-shell="app"] #commands{width:36px;min-width:36px;padding:0;justify-content:center}
+    #commands{width:36px;min-width:36px;padding:0;justify-content:center}
     #commands kbd,#commands span{display:none}
   }
   #aboutH{display:flex;align-items:center;gap:7px}
@@ -463,7 +462,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   .mv-snline{display:flex;padding:0 10px;white-space:pre}
   .mv-snline.hl{background:color-mix(in srgb,var(--med) 18%,transparent)}
   .mv-snn{color:var(--faint);width:42px;text-align:right;margin-right:14px;user-select:none;flex:none}
-  /* Impact report: a change's tabs, the diff (diffview.js) and the blast list (graph.js) */
+  /* Review changes: a change's tabs, the diff (diffview.js) and the blast list (graph.js) */
   .ip-detail{padding:2px 0 4px}
   .ip-detail>.seg{margin:0 0 12px}
   .difffile{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;overflow:hidden;background:var(--panel)}
@@ -675,6 +674,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     .top:has(.who a) .g{display:none}
     .top .spacer{min-width:0}
     nav.top{gap:5px;padding:0 8px}
+    #hostActions{gap:0}
+    #hostActions>.iconbtn,#hostHelp,#commands,#themeBtn{width:32px;min-width:32px;height:32px}
     .brand{font-size:15px;gap:4px}
     .brand .lensmark{width:21px;height:21px}
     .seg{max-width:100%;overflow:auto}
@@ -711,16 +712,34 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     #ovRefresh:disabled .ico{animation:turn 1.4s linear infinite}
     @keyframes turn{to{transform:rotate(360deg)}}
   }
-  #tiles{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-bottom:20px}
-  #tiles.t6{grid-template-columns:repeat(6,minmax(0,1fr))}
-  #tiles .tile{padding:17px 18px}
-  #tiles .label{font-size:13px;line-height:1.4;font-weight:550;color:var(--mut);gap:8px}
-  #tiles .ico{color:var(--icon);width:18px;height:18px}
-  #tiles .val{font-size:32px;font-weight:650;letter-spacing:-.04em;margin-top:10px}
-  #tiles .crit :is(.val,.ico){color:var(--crit)}
-  #tiles .high :is(.val,.ico){color:var(--high)}
-  #tiles .delta{overflow-wrap:anywhere}
+  #tiles.strip{grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-bottom:18px;background:var(--line);
+    border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  #tiles.strip.t5{grid-template-columns:repeat(5,minmax(0,1fr))}
+  #tiles.strip .tile{position:relative;background:var(--panel);padding:16px 18px;min-width:0}
+  #tiles.strip .tile.hot::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--crit)}
+  #tiles.strip .tile.high.hot::before{background:var(--high)}
+  #tiles .label{font-size:13px;line-height:1.4;font-weight:600;color:var(--fg);gap:8px}
+  #tiles .ico{color:var(--icon);width:17px;height:17px}
+  #tiles .crit .ico{color:var(--crit)} #tiles .high .ico{color:var(--high)}
+  #tiles .val{font-size:30px;line-height:34px;font-weight:650;letter-spacing:-.03em;margin-top:8px}
+  #tiles .crit.hot .val{color:var(--crit)} #tiles .high.hot .val{color:var(--high)}
+  #tiles .delta{overflow-wrap:anywhere;margin-top:4px}
   #tiles .delta span{font-weight:600}
+  /* the ranked repos beside the trend: what is worst now, and which way it is going */
+  .ov-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,32%);gap:18px;align-items:start;margin-bottom:20px}
+  .ov-cols .ranking{margin:0}
+  .ov-trend{margin:0}
+  .ov-trend .ch{flex-wrap:wrap;gap:10px;margin-bottom:10px}
+  #trendGrid{display:grid;gap:14px}
+  .ov-series-h span{display:inline-flex;align-items:center;gap:7px}
+  .ov-series-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;margin-bottom:4px}
+  .ov-series-h .tvb{height:28px;font-size:12px;padding:0 9px}
+  #scoreboard td .entity{flex-direction:column;align-items:flex-start;gap:1px}   /* beats the older row rule below */
+  #scoreboard td .entity .rmeta{white-space:nowrap}
+  #ovRefresh.pri .ico{color:currentColor}
+  #scoreboard tr :is(td.acts,th:last-child){width:44px;padding:6px 12px 6px 0;text-align:right}   /* beats the :last-child padding below */
+  #scoreboard .more{width:30px;height:30px;font-size:18px;line-height:1}
+  @media(max-width:1300px){.ov-cols{grid-template-columns:minmax(0,1fr)}}   /* below this the ranked table no longer fits beside the trend */
   .ranking{padding:0;overflow:hidden;margin-bottom:20px}
   .ranking .ch{padding:16px 20px;margin:0;align-items:center;flex-wrap:wrap}
   .ranking .tw{max-height:332px}
@@ -750,28 +769,9 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   #trendNote{margin:0 0 18px;overflow-wrap:anywhere}
   #trendGrid .ch{margin-bottom:16px}
   #trendGrid .chart svg line{stroke-dasharray:4 4}
-  #barCard .chart{max-height:360px;overflow:auto}
-  @media(max-width:1250px){
-    #tiles,#tiles.t6{gap:10px}
-    #tiles .tile{padding:14px}
-    #tiles.t6{grid-template-columns:repeat(3,minmax(0,1fr))}
-  }
-  @media(min-width:861px) and (max-width:1070px), (max-width:815px){
-    #tiles{grid-template-columns:repeat(6,minmax(0,1fr))}
-    #tiles:not(.t6) .tile{grid-column:span 2}
-    #tiles:not(.t6) .tile:nth-last-child(-n+2){grid-column:span 3}
-  }
   @media(max-width:600px){
-    #tiles,#tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
-    #tiles:not(.t6) .tile,#tiles:not(.t6) .tile:nth-last-child(-n+2){grid-column:auto}
-    #tiles:not(.t6) .tile:last-child{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-    #tiles:not(.t6) .tile:last-child :is(.val,.delta){margin:0}
     #tiles .label{font-size:12px;gap:5px}
     #tiles .val{font-size:27px}
-    #tiles .tile{padding:12px;display:flex;flex-direction:column}
-    #tiles .tile .label{flex:1;align-items:flex-start}
-    #tiles:not(.t6) .tile:last-child{flex-direction:row}
-    #tiles:not(.t6) .tile:last-child .label{flex:none}
     #tiles .delta{font-size:11.5px}
     .ranking .ch{padding:14px}
     #scoreSearch{width:100%}
@@ -783,8 +783,11 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     .overview-actions{gap:8px}
     #ovRefresh{padding:0 8px}
     .head .overview-actions{width:100%;justify-content:space-between}
-    #trendGrid,#barCard{gap:14px;margin-bottom:14px}
-    #trendGrid .card,#barCard{padding:14px}
+    #tiles.strip,#tiles.strip.t5{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #tiles.strip .tile{padding:12px 13px}
+    #tiles.strip.t5 .tile:last-child{grid-column:1/-1}
+    #scoreboard :is(th,td):is(:nth-child(4),:nth-child(5),:nth-child(6)){display:none}   /* name, critical, high, ⋯ */
+    .ov-trend{padding:14px}
   }
   @media(max-width:375px){#ovRefresh .ico{display:none}}
   @media (prefers-reduced-motion: reduce){
@@ -917,9 +920,24 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
   <span id="crumb" hidden></span>
   <select id="scopeSel" class="inp" aria-label="Repository" hidden></select>
   <span class="spacer"></span>
-  <button id="commands" type="button" class="app-only btn" aria-label="Open command palette" aria-haspopup="dialog" title="Open command palette (Ctrl+K)">
+  <button id="commands" type="button" class="btn" aria-label="Open command palette" aria-haspopup="dialog" title="Open command palette (Ctrl+K)">
     <svg class="ico" aria-hidden="true"><use href="#ic-search"/></svg><span>Go to a view or command</span><kbd>Ctrl K</kbd>
   </button>
+  <span id="hostActions">
+    <button class="iconbtn" type="button" data-s="alerts" aria-label="Alerts" title="Alerts"><svg class="ico" aria-hidden="true"><use href="#ic-alerts"/></svg></button>
+    <button class="iconbtn" type="button" data-s="settings" aria-label="Settings" title="Settings"><svg class="ico" aria-hidden="true"><use href="#ic-settings"/></svg></button>
+    <span class="help-wrap" id="hostHelpWrap">
+      <button class="iconbtn" id="hostHelp" type="button" aria-label="Help" title="Help" aria-haspopup="menu" aria-expanded="false"
+        aria-controls="hostHelpMenu"><span class="q" aria-hidden="true">?</span></button>
+      <div class="menu" id="hostHelpMenu" role="menu" aria-label="Help" hidden>
+        <a class="menu-item" role="menuitem" href="https://lenscheck.dev/docs.html" target="_blank" rel="noopener">Docs</a>
+        <button class="menu-item" role="menuitem" type="button" data-act="keys">Keyboard shortcuts</button>
+        <a class="menu-item" role="menuitem" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/issues/new/choose" target="_blank" rel="noopener">Report an issue</a>
+        <a class="menu-item" role="menuitem" href="https://github.com/sponsors/AnkushSinghGandhi" target="_blank" rel="noopener">Sponsor</a>
+        <button class="menu-item" role="menuitem" type="button" data-act="about">About Lenscheck</button>
+      </div>
+    </span>
+  </span>
   <span class="who" id="userChip"></span>
   <button class="iconbtn" id="themeBtn" type="button" aria-label="Toggle theme"><svg class="ico" aria-hidden="true"><use href="#ic-sun"/></svg></button>
 </nav>
@@ -967,35 +985,21 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
 <div class="shell">
   <nav id="sections" class="side" aria-label="Sections">
     <button class="nav-item" data-s="overview"><svg class="ico" aria-hidden="true"><use href="#ic-overview"/></svg><span class="lbl">Overview</span></button>
-    <button class="nav-item" data-s="prs"><svg class="ico" aria-hidden="true"><use href="#ic-prs"/></svg><span class="lbl">PR feed</span></button>
+    <button class="nav-item" data-s="prs"><svg class="ico" aria-hidden="true"><use href="#ic-prs"/></svg><span class="lbl">Pull requests</span></button>
     <div class="grp hosted" hidden>Review</div>
-    <button class="nav-item hosted" data-s="impact" hidden><svg class="ico" aria-hidden="true"><use href="#ic-impact"/></svg><span class="lbl">Impact report</span></button>
-    <button class="nav-item hosted" data-s="audit" hidden><svg class="ico" aria-hidden="true"><use href="#ic-audit"/></svg><span class="lbl">Audit</span></button>
-    <button class="nav-item hosted" data-s="tracked" hidden><svg class="ico" aria-hidden="true"><use href="#ic-track"/></svg><span class="lbl">Tracked</span></button>
-    <div class="grp">Explore</div>
-    <button class="nav-item" data-s="repos"><svg class="ico" aria-hidden="true"><use href="#ic-repos"/></svg><span class="lbl" id="entNavLbl">Repositories</span></button>
-    <button class="nav-item" data-s="shared"><svg class="ico" aria-hidden="true"><use href="#ic-shared"/></svg><span class="lbl">Shared tables</span></button>
-    <button class="nav-item" data-s="pii"><svg class="ico" aria-hidden="true"><use href="#ic-pii"/></svg><span class="lbl">PII inventory</span></button>
-    <button class="nav-item" data-s="inv"><svg class="ico" aria-hidden="true"><use href="#ic-inv"/></svg><span class="lbl">Invariants</span></button>
-    <button class="nav-item" data-s="flow"><svg class="ico" aria-hidden="true"><use href="#ic-flow"/></svg><span class="lbl">Flow catalog</span></button>
+    <button class="nav-item hosted" data-s="impact" hidden><svg class="ico" aria-hidden="true"><use href="#ic-impact"/></svg><span class="lbl">Review changes</span></button>
+    <button class="nav-item hosted" data-s="audit" hidden><svg class="ico" aria-hidden="true"><use href="#ic-audit"/></svg><span class="lbl">Findings</span></button>
+    <div class="grp">Code</div>
     <button class="nav-item hosted" data-s="map" hidden><svg class="ico" aria-hidden="true"><use href="#ic-map"/></svg><span class="lbl">Repo map</span></button>
-    <button class="nav-item hosted" data-s="crossrepo" hidden><svg class="ico" aria-hidden="true"><use href="#ic-crossrepo"/></svg><span class="lbl">Cross-repo</span></button>
-    <div class="grp">Admin</div>
-    <button class="nav-item" data-s="alerts"><svg class="ico" aria-hidden="true"><use href="#ic-alerts"/></svg><span class="lbl">Digest &amp; alerts</span></button>
-    <button class="nav-item" data-s="settings"><svg class="ico" aria-hidden="true"><use href="#ic-settings"/></svg><span class="lbl">Settings</span></button>
+    <button class="nav-item" data-s="flow"><svg class="ico" aria-hidden="true"><use href="#ic-flow"/></svg><span class="lbl">Trace flow</span></button>
+    <button class="nav-item" data-s="inv"><svg class="ico" aria-hidden="true"><use href="#ic-inv"/></svg><span class="lbl">Repository rules</span></button>
+    <div class="grp">Across repos</div>
+    <button class="nav-item" data-s="shared" data-arch><svg class="ico" aria-hidden="true"><use href="#ic-crossrepo"/></svg><span class="lbl">Architecture</span></button>
+    <button class="nav-item" data-s="pii"><svg class="ico" aria-hidden="true"><use href="#ic-pii"/></svg><span class="lbl">Personal data</span></button>
     <div id="appActions" class="app-only">
       <button class="nav-item" id="keysBtn" type="button" title="Keyboard shortcuts (?)"><svg class="ico" aria-hidden="true"><use href="#ic-keys"/></svg><span class="lbl">Keyboard shortcuts</span></button>
     </div>
     <button class="nav-item app-only" id="aboutBtn" type="button"><svg class="ico" aria-hidden="true"><use href="#ic-info"/></svg><span class="lbl">About</span></button>
-    <div class="credit">
-      <a class="site" href="https://lenscheck.dev" target="_blank" rel="noopener">lenscheck.dev</a>
-      <div>by <a href="https://warriorwhocodes.com" target="_blank" rel="noopener">Ankush Singh Gandhi</a></div>
-      <div class="links">
-        <a href="https://warriorwhocodes.com" target="_blank" rel="noopener">warriorwhocodes.com</a>
-        <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/sponsors/AnkushSinghGandhi" target="_blank" rel="noopener">♥ Sponsor</a>
-      </div>
-    </div>
   </nav>
 
   <main id="main" tabindex="-1">
@@ -1011,56 +1015,50 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
           <span class="note" id="ovAsOf" role="status"></span>
         </div>
         <div class="overview-actions">
-          <div class="seg" id="range" role="group" aria-label="Trend period">
-            <button type="button" data-v="7" aria-pressed="false">7 days</button>
-            <button type="button" data-v="30" aria-pressed="true">30 days</button>
-            <button type="button" data-v="90" aria-pressed="false">90 days</button>
-          </div>
-          <button class="btn" id="ovRefresh" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#ic-refresh"/></svg><span>Refresh</span></button>
+          <button class="btn pri" id="ovRefresh" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#ic-refresh"/></svg><span>Refresh</span></button>
         </div>
       </div>
 
-      <div class="tiles" id="tiles"></div>
+      <div class="tiles strip" id="tiles" role="group" aria-label="Summary"></div>
 
-      <div class="card ranking">
-        <div class="ch">
-          <div>
-            <h2 id="scoreTitle">Risk by repository</h2>
-            <p class="sub">Default branch · Ranked by critical findings, then high</p>
-          </div>
-          <input class="inp" type="search" id="scoreSearch" aria-label="Filter by name" aria-controls="scoreboard" autocomplete="off" hidden>
-        </div>
-        <div class="tw" tabindex="0" role="region" aria-labelledby="scoreTitle">
-          <table class="t" id="scoreboard" aria-labelledby="scoreTitle"></table>
-        </div>
-      </div>
-
-      <p class="note" id="trendNote" hidden></p>
-      <div class="grid g2" id="trendGrid">
-        <figure class="card" style="margin:0">
+      <div class="ov-cols">
+        <div class="card ranking">
           <div class="ch">
-            <div><h2><i class="dot crit"></i>Critical findings</h2><p class="sub" id="critSub"></p></div>
-            <button class="btn tvb" type="button" data-tv="c-crit" aria-pressed="false">Table view</button>
+            <div>
+              <h2 id="scoreTitle">Risk by repository</h2>
+              <p class="sub">Default branch · worst first</p>
+            </div>
+            <input class="inp" type="search" id="scoreSearch" aria-label="Filter by name" aria-controls="scoreboard" autocomplete="off" hidden>
           </div>
-          <div class="chart" id="c-crit"></div><div class="tw" id="c-crit-tv" hidden></div>
-        </figure>
-        <figure class="card" style="margin:0">
+          <div class="tw" tabindex="0" role="region" aria-labelledby="scoreTitle">
+            <table class="t" id="scoreboard" aria-labelledby="scoreTitle"></table>
+          </div>
+        </div>
+
+        <figure class="card ov-trend" id="trendCard">
           <div class="ch">
-            <div><h2><i class="dot high"></i>High findings</h2><p class="sub" id="highSub"></p></div>
-            <button class="btn tvb" type="button" data-tv="c-high" aria-pressed="false">Table view</button>
+            <div><h2 id="trendTitle">Critical and high over time</h2><p class="sub" id="trendSub"></p></div>
+            <div class="seg" id="range" role="group" aria-label="Trend period">
+              <button type="button" data-v="7" aria-pressed="false">7 days</button>
+              <button type="button" data-v="30" aria-pressed="true">30 days</button>
+              <button type="button" data-v="90" aria-pressed="false">90 days</button>
+            </div>
           </div>
-          <div class="chart" id="c-high"></div><div class="tw" id="c-high-tv" hidden></div>
+          <p class="note" id="trendNote" hidden></p>
+          <div id="trendGrid">
+            <div class="ov-series">
+              <div class="ov-series-h"><span><i class="dot crit"></i>Critical</span>
+                <button class="btn tvb" type="button" data-tv="c-crit" aria-pressed="false">Table view</button></div>
+              <div class="chart" id="c-crit"></div><div class="tw" id="c-crit-tv" hidden></div>
+            </div>
+            <div class="ov-series">
+              <div class="ov-series-h"><span><i class="dot high"></i>High</span>
+                <button class="btn tvb" type="button" data-tv="c-high" aria-pressed="false">Table view</button></div>
+              <div class="chart" id="c-high"></div><div class="tw" id="c-high-tv" hidden></div>
+            </div>
+          </div>
         </figure>
       </div>
-
-      <figure class="card" style="margin:0 0 14px" id="barCard">
-        <div class="ch">
-          <div><h2><i class="dot crit"></i><span id="barTitle">Critical findings by repository</span></h2><p class="sub">Latest snapshot</p></div>
-          <button class="btn tvb" type="button" data-tv="c-bar" aria-pressed="false">Table view</button>
-        </div>
-        <div class="chart bars" id="c-bar"></div><div class="tw" id="c-bar-tv" hidden></div>
-        <p class="note" id="barNote" hidden>Comparison hidden while one entity is selected. Pick “All” to compare.</p>
-      </figure>
 
       <div id="prActivity"></div>
     </section>
@@ -1068,7 +1066,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= PR FEED ================= -->
     <section class="sec" id="s-prs" hidden aria-labelledby="h-prs">
       <div class="head"><div>
-        <h1 id="h-prs">PR feed</h1>
+        <h1 id="h-prs">Pull requests</h1>
         <p>Recent pull requests with Lenscheck's verdict: the severity label it applied and whether its gate blocked the merge.</p>
       </div></div>
       <div class="filters" role="group" aria-label="PR filters">
@@ -1105,22 +1103,10 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
       <div id="prBody"></div>
     </section>
 
-    <!-- ================= REPOS / APPS ================= -->
-    <section class="sec" id="s-repos" hidden aria-labelledby="h-repos">
-      <div class="head"><div>
-        <h1 id="reposTitle">Repositories</h1>
-        <p>Every monitored unit the engine mapped, worst first. Open a repo for its apps, or its map for every endpoint.</p>
-      </div></div>
-      <div class="filters" role="group" aria-label="Repository filters">
-        <input class="inp" id="repoQ" type="search" placeholder="Search by name" aria-label="Search repositories">
-      </div>
-      <div class="cards" id="repoCards"></div>
-    </section>
-
     <!-- ================= SHARED TABLES ================= -->
     <section class="sec" id="s-shared" hidden aria-labelledby="h-shared">
       <div class="head"><div>
-        <h1 id="h-shared">Shared tables</h1>
+        <h1 id="h-shared">Architecture</h1>
         <p>Database tables touched by more than one unit. Multi-writer: those units must agree on schema and write logic. Producer → consumer: the writer owns the shape.</p>
       </div></div>
       <div class="filters" role="group" aria-label="Shared table filters">
@@ -1154,7 +1140,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= PII ================= -->
     <section class="sec" id="s-pii" hidden aria-labelledby="h-pii">
       <div class="head"><div>
-        <h1 id="h-pii">PII inventory</h1>
+        <h1 id="h-pii">Personal data</h1>
         <p>Every endpoint that reads personal data, and where that data leaves the system. Built for privacy reviews (GDPR, DPDP).</p>
       </div></div>
       <div class="filters" role="group" aria-label="PII filters">
@@ -1171,7 +1157,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= INVARIANTS ================= -->
     <section class="sec" id="s-inv" hidden aria-labelledby="h-inv">
       <div class="head"><div>
-        <h1 id="h-inv">Invariants</h1>
+        <h1 id="h-inv">Repository rules</h1>
         <p>Confirmed rules applied to each unit. Debt that existed at bootstrap is grandfathered, so only new breaks fire.</p>
       </div></div>
       <div class="filters" role="group" aria-label="Invariant filters">
@@ -1190,7 +1176,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= FLOW CATALOG ================= -->
     <section class="sec" id="s-flow" hidden aria-labelledby="h-flow">
       <div class="head"><div>
-        <h1 id="h-flow">Flow catalog</h1>
+        <h1 id="h-flow">Trace flow</h1>
         <p>Every entrypoint (HTTP route, Celery task, management command, signal) grouped by <span id="flowUnit">repository</span>. Trace one to see its ordered steps, branches and tables. Useful for onboarding.</p>
       </div></div>
       <div id="flowRoot" hidden></div>
@@ -1213,7 +1199,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= IMPACT REPORT (views/impact.js) ================= -->
     <section class="sec" id="s-impact" hidden aria-labelledby="h-impact">
       <div class="head"><div>
-        <h1 id="h-impact">Impact report</h1>
+        <h1 id="h-impact">Review changes</h1>
         <p>Is this change safe? What a PR, branch, merge or commit changes, the team rules it breaks and the repos it reaches. Same verdict as the PR comment.</p>
       </div></div>
       <div id="impactRoot"></div>
@@ -1222,7 +1208,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= AUDIT ================= -->
     <section class="sec" id="s-audit" hidden aria-labelledby="h-audit">
       <div class="head"><div>
-        <h1 id="h-audit">Audit</h1>
+        <h1 id="h-audit">Findings</h1>
         <p>What is risky now: every endpoint and team-rule break of one or more branches, worst first. Compare with a base branch to see what is new.</p>
       </div></div>
       <datalist id="auRepos"></datalist>
@@ -1232,8 +1218,8 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= TRACKED ================= -->
     <section class="sec" id="s-tracked" hidden aria-labelledby="h-tracked">
       <div class="head"><div>
-        <h1 id="h-tracked">Tracked</h1>
-        <p>Findings someone is working on. Mark one resolved when it is fixed; <b>Recheck</b> runs the audit on the newest code and marks it verified only if the finding is gone or below high.</p>
+        <h1 id="h-tracked">Findings</h1>
+        <p>Findings someone is working on. Mark one resolved when it is fixed; <b>Recheck</b> scans the newest code and marks it verified only if the finding is gone or below high.</p>
       </div></div>
       <div id="trackedRoot"></div>
     </section>
@@ -1250,7 +1236,7 @@ if(new URLSearchParams(location.search).has("app"))document.documentElement.setA
     <!-- ================= CROSS-REPO (views/crossrepo.js) ================= -->
     <section class="sec" id="s-crossrepo" hidden aria-labelledby="h-crossrepo">
       <div class="head"><div>
-        <h1 id="h-crossrepo">Cross-repo</h1>
+        <h1 id="h-crossrepo">Architecture</h1>
         <p>Tables several repos share, who writes and who reads them, and the API calls and tasks between the repos.</p>
       </div></div>
       <div id="crossrepoRoot"></div>
@@ -1487,7 +1473,7 @@ const RUNNER_LABEL={actions:"Actions",bot:"Server bot",off:"Off"};
 const MODE_LABEL={strict:"Strict",balanced:"Balanced",quiet:"Quiet"};
 const MODE_HELP="Strict: an unknown login is 🔴 and the comment lists everything. Balanced: an unknown login is 🟠 “verify”. "
   +"Quiet: the comment shows only 🔴/🟠 and folds the “verify login” ones; 🟡/🟢 stay in the full report. "
-  +"Applies to PR reviews, the Audit and the repo map from the next refresh or commit; switching to or from Strict "
+  +"Applies to PR reviews, Findings and the repo map from the next refresh or commit; switching to or from Strict "
   +"restarts the trend, since its counts are not comparable.";
 const POL_PATTERN=/^[A-Za-z0-9._\/*?-]{1,200}$/;
 const SLUG=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -1665,7 +1651,6 @@ function applyScope(){
 function setScope(name){
   SCOPE=name||"all";
   $("#scoreSearch").value="";
-  const rq=$("#repoQ");if(rq)rq.value="";
   const params=new URLSearchParams(location.search);
   if(SCOPE==="all")params.delete("repo");else params.set("repo",SCOPE);
   const qs=params.toString();
@@ -1717,20 +1702,19 @@ function renderOverview(){
   const critT=totalsAt("crit",idx),highT=totalsAt("high",idx);
   const tiles=$("#tiles"),hasPRs=Array.isArray(D.prs)&&D.prs.length>0;
   tiles.textContent="";
-  tiles.classList.toggle("t6",hasPRs);
+  tiles.classList.toggle("t5",hasPRs);
+  // One instrument, not five cards: hairline joins, and colour only where there is something to see.
   function metric(label,symbol,value,detail,tone=""){
-    return el("div",{class:"card tile "+tone},
+    return el("div",{class:"tile "+tone+(tone&&value>0?" hot":"")},
       el("div",{class:"label"},icon(symbol),label),
       el("div",{class:"val"},value==null?"—":value.toLocaleString()),
       el("div",{class:"delta"},detail));
   }
-  const units=ENT.length===1?entityLabel().toLowerCase():unitPlural();
   tiles.append(
-    metric("Critical findings","critical",TOTALS.crit,deltaEl(critT,dates),"crit"),
-    metric("High findings","high",TOTALS.high,deltaEl(highT,dates),"high"),
-    metric("Open writes","open",TOTALS.open_writes,"Without login"),
-    metric("PII endpoints","pii",TOTALS.pii,"Personal data"),
-    metric("Endpoints","endpoints",TOTALS.endpoints,"Across "+ENT.length+" "+units));
+    metric("Critical endpoints","critical",TOTALS.crit,deltaEl(critT,dates),"crit"),
+    metric("High endpoints","high",TOTALS.high,deltaEl(highT,dates),"high"),
+    metric("Writes without login","open",TOTALS.open_writes,"Endpoints anyone can call"),
+    metric("Personal data","pii",TOTALS.pii,"Endpoints that read it"));
   if(hasPRs)tiles.append(metric("Blocked PRs","prs",prBlocked7(),"Last 7 days"));
 
   const note=$("#trendNote"),grid=$("#trendGrid");
@@ -1738,27 +1722,18 @@ function renderOverview(){
     note.textContent=(D.trend||[]).length<2
       ?"Trends need two snapshots. To add history, run lenscheck dashboard refresh --backfill 12."
       :"Fewer than two snapshots in this period. Choose a longer range to compare findings.";
-    grid.style.display="none";note.hidden=false;
+    grid.style.display="none";note.hidden=false;$("#trendSub").textContent="";
   }else{
     grid.style.display="grid";note.hidden=true;
-    const period=fmtD(dates[0])+" – "+fmtD(dates[dates.length-1])+" · "+dates.length+" snapshots";
-    $("#critSub").textContent=period;
-    $("#highSub").textContent=period;
+    $("#trendSub").textContent=fmtD(dates[0])+" – "+fmtD(dates[dates.length-1])+" · "+dates.length+" snapshots";
     const critS={dates:dates,values:critT},highS={dates:dates,values:highT};
     lineChart($("#c-crit"),{values:critS.values,dates:critS.dates,colorVar:"--crit",name:"Critical findings"});
     lineChart($("#c-high"),{values:highS.values,dates:highS.dates,colorVar:"--high",name:"High findings"});
     TV["c-crit"]=()=>dataTable(["Date","Critical"],critS.dates.map((d,i)=>[fmtD(d),critS.values[i]]).reverse(),[1]);
     TV["c-high"]=()=>dataTable(["Date","High"],highS.dates.map((d,i)=>[fmtD(d),highS.values[i]]).reverse(),[1]);
   }
-
-  const all=state.repo==="all",bb=$("[data-tv='c-bar']");
-  if(!all){bb.setAttribute("aria-pressed","false");bb.textContent="Table view";$("#c-bar-tv").hidden=true}
-  bb.hidden=!all;$("#barNote").hidden=all;
-  $("#c-bar").hidden=!all||bb.getAttribute("aria-pressed")==="true";
-  const rows=ENT.slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).map(e=>({label:e.id,value:e.crit}));
-  if(all&&!$("#c-bar").hidden)barChart($("#c-bar"),rows,{colorVar:"--crit",name:"Critical findings",unit:"critical findings"});
-  TV["c-bar"]=()=>dataTable([entityLabel(),"Critical"],rows.map(r=>[r.label,r.value]),[1]);
-  ["c-crit","c-high","c-bar"].forEach(id=>{const tv=$("#"+id+"-tv");if(TV[id]&&!tv.hidden){tv.textContent="";tv.append(TV[id]())}});
+  ["c-crit","c-high"].forEach(id=>{const tv=$("#"+id+"-tv");if(TV[id]&&!tv.hidden){tv.textContent="";tv.append(TV[id]())}});
+  $("#ovAsOf").textContent=overviewLine();
 
   renderScoreboard();
   renderPRActivity();
@@ -1768,34 +1743,75 @@ function renderScoreboard(){
   const repoMode=UNIT==="repo",idx=rangeIdx(),entity=entityLabel().toLowerCase();
   const sb=$("#scoreboard"),search=$("#scoreSearch");
   $("#scoreTitle").textContent="Risk by "+entity;
-  $("#barTitle").textContent="Critical findings by "+entity;
   search.placeholder="Filter "+unitPlural()+"…";
   search.hidden=ENT.length<2&&!search.value;
   const q=search.value.trim().toLowerCase();
-  const head=[entityLabel(),"Critical","High","Medium","Endpoints","Open writes","PII"];
-  if(repoMode)head.push("Rules","Violations",state.range+"d critical trend");
-  const header=el("tr",null,head.map((h,i)=>el("th",{scope:"col",class:i?"num":null},h)));
+  const head=[entityLabel(),"Critical","High","Open writes"];
+  if(repoMode)head.push("Rule breaks",state.range+"d trend");
+  const header=el("tr",null,head.map((h,i)=>el("th",{scope:"col",class:i?"num":null},h)),
+    el("th",{scope:"col"},el("span",{class:"sr"},"Actions")));
   const tb=el("tbody");
   const entities=ENT.filter(e=>String(e.id).toLowerCase().includes(q)).sort((a,b)=>b.crit-a.crit||b.high-a.high);
   entities.forEach(e=>{
     const name=repoMode?el("button",{class:"scope-link",type:"button","aria-label":"Focus on "+e.id,
       onclick:()=>{setScope(e.id);$("#scopeSel").focus();scrollTopOfView()}},e.id):el("span",{class:"rname"},e.id);
-    const tds=[el("td",null,el("div",{class:"entity"},icon("repos"),name,mapBtn(e)))];
-    [e.crit,e.high,e.med,e.endpoints,e.open,e.pii].forEach((v,i)=>{
-      const value=i<2?el("span",{class:"score "+(v?(i===0?"crit":"high"):"")},v):String(v);
-      tds.push(el("td",{class:"num"},value));
-    });
+    const meta=e.endpoints+(e.endpoints===1?" endpoint":" endpoints");
+    const tds=[el("td",null,el("div",{class:"entity"},name,el("span",{class:"rmeta"},meta)))];
+    [e.crit,e.high].forEach((v,i)=>tds.push(el("td",{class:"num"},el("span",{class:"score "+(v?(i===0?"crit":"high"):"")},v))));
+    tds.push(el("td",{class:"num"},String(e.open)));
     if(repoMode){
-      tds.push(el("td",{class:"num"},String(e.rules||0)),el("td",{class:"num"},String(e.viol||0)));
-      const s=idx.map(i=>e.critS[i]).filter(v=>v!=null);
-      tds.push(el("td",{class:"num"},s.length>=2?spark(s):el("span",{class:"rmeta"},"—")));
+      tds.push(el("td",{class:"num"},String(e.viol||0)));
+      const sp=idx.map(i=>e.critS[i]).filter(v=>v!=null);
+      tds.push(el("td",{class:"num"},sp.length>=2?spark(sp):el("span",{class:"rmeta"},"—")));
     }
+    tds.push(el("td",{class:"acts"},rowMenu(e)));
     tb.append(el("tr",null,tds));
   });
-  if(!entities.length)tb.append(el("tr",null,el("td",{colspan:String(head.length),class:"note"},
+  if(!entities.length)tb.append(el("tr",null,el("td",{colspan:String(head.length+1),class:"note"},
     q?"No matches. Clear the filter to see all "+unitPlural()+".":"No "+unitPlural()+" available.")));
   sb.replaceChildren(el("thead",null,header),tb);
 }
+function overviewLine(){   // the Overview's one-line summary: how much, which branch, how fresh
+  const at=(RAW||D||{}).generated_at,n=ENT.length;
+  return [n+" "+(n===1?entityLabel().toLowerCase():unitPlural()),(TOTALS.endpoints||0).toLocaleString()+" endpoints",
+    "default branch",at?"updated "+ago(at):""].filter(Boolean).join(" · ");
+}
+/* a small ⋯ menu: everything that opens another page for one row */
+function rowMenu(e){
+  const slug=mapSlug(e),items=[];
+  if(mapOn()&&slug){
+    items.push(["Repo map",drill("map",{repo:slug})],["Findings",hashOf("audit",{targets:slug})],
+      ["Repository rules",hashOf("inv",{repo:slug})]);
+  }
+  if(!items.length)return null;
+  return menuButton("More for "+e.id,items.map(([t,h])=>el("a",{class:"menu-item",role:"menuitem",href:h},t)));
+}
+function menuButton(label,items){
+  const menu=el("div",{class:"menu",role:"menu","aria-label":label,hidden:true},items);
+  const btn=el("button",{class:"iconbtn more",type:"button","aria-label":label,title:label,"aria-haspopup":"menu",
+    "aria-expanded":"false"},el("span",{"aria-hidden":"true"},"⋯"));
+  wireMenu(btn,menu);
+  return el("span",{class:"help-wrap"},btn,menu);
+}
+function wireMenu(btn,menu){
+  const close=(focus)=>{menu.hidden=true;btn.setAttribute("aria-expanded","false");if(focus)btn.focus()};
+  btn.addEventListener("click",()=>{
+    const opening=menu.hidden;
+    $$(".menu:not([hidden])").forEach(m=>m.closeMenu?.());
+    if(opening){menu.hidden=false;btn.setAttribute("aria-expanded","true");$(".menu-item",menu)?.focus()}
+  });
+  menu.closeMenu=()=>close(false);
+  menu.addEventListener("keydown",ev=>{
+    const items=$$(".menu-item",menu),at=items.indexOf(document.activeElement);
+    if(ev.key==="Escape")close(true);
+    else if(ev.key==="ArrowDown"||ev.key==="ArrowUp")items[(at+(ev.key==="ArrowDown"?1:-1)+items.length)%items.length].focus();
+    else return;
+    ev.preventDefault();
+  });
+  menu.addEventListener("focusout",ev=>{if(!menu.contains(ev.relatedTarget)&&ev.relatedTarget!==btn)close(false)});
+  menu.addEventListener("click",ev=>{if(ev.target.closest(".menu-item"))close(false)});
+}
+document.addEventListener("click",ev=>{if(!ev.target.closest(".help-wrap"))$$(".menu:not([hidden])").forEach(m=>m.closeMenu?.())});
 
 /* ---------------- PR feed ---------------- */
 function prBadge(check){
@@ -1938,7 +1954,7 @@ function renderPRs(){
           el("td",null,
             el("div",{class:"rname"},el("a",{href:p.url,target:"_blank",rel:"noopener"},name),
               mapOn()&&slug?el("a",{class:"btn",style:"margin-left:8px;padding:2px 8px;font-size:12px",
-                href:hashOf("impact",{repo:slug,pr:p.number})},"Impact →"):null),
+                href:hashOf("impact",{repo:slug,pr:p.number})},"Review →"):null),
             el("div",{class:"rmeta mono"},meta)),
           el("td",null,prSevCell(p.sev)),
           el("td",null,countsCell(p.review)),
@@ -2027,37 +2043,6 @@ function renderAlerts(){
 }
 
 /* ---------------- repos / apps ---------------- */
-function renderRepos(){
-  const title=$("#reposTitle");if(title)title.textContent=unitLabel();
-  const box=$("#repoCards");box.textContent="";
-  const q=$("#repoQ")?$("#repoQ").value:"";
-  ENT.filter(e=>matchQ(q,e.id)).slice().sort((a,b)=>b.crit-a.crit||b.high-a.high).forEach(e=>{
-    box.append(el("div",{class:"card rc"},
-      el("div",{class:"top"},
-        el("div",null,el("div",{class:"rname mono"},e.id),el("div",{class:"rmeta"},e.endpoints.toLocaleString()+" endpoints")),
-        e.crit?sevBadge("crit"):e.high?sevBadge("high"):sevBadge("low")),
-      el("div",{class:"stats"},
-        el("div",null,el("b",null,e.endpoints.toLocaleString()),el("span",null,"endpoints")),
-        el("div",null,el("b",null,dot("crit")," "+e.crit),el("span",null,"critical")),
-        el("div",null,el("b",null,dot("high")," "+e.high),el("span",null,"high"))),
-      el("div",{class:"meta"},
-        el("span",{class:"chip"},"Open writes: "+e.open),
-        el("span",{class:"chip"},"PII: "+e.pii),
-        UNIT==="repo"?el("span",{class:"chip"},e.inv?"Invariants set up":"No invariants yet"):null),
-      UNIT==="repo"||mapBtn(e)?el("div",{class:"acts"},
-        UNIT==="repo"?el("button",{class:"btn",type:"button",onclick:()=>setScope(e.id)},"Open →"):null,
-        mapBtn(e)):null));
-  });
-  if(UNIT==="repo"||((D.repos||[]).some(r=>r.error))){
-    (D.repos||[]).filter(r=>r.error).forEach(r=>{
-      box.append(el("div",{class:"card rc",style:"border-color:var(--crit)"},
-        el("div",{class:"rname mono"},r.name),
-        el("div",{class:"rmeta"},"Failed to analyze"),
-        el("p",{class:"note",style:"color:var(--crit)"},r.error||"unknown error")));
-    });
-  }
-  if(!box.children.length)box.append(el("p",{class:"note"},q?"No matches.":"none found"));
-}
 
 /* ---------------- shared tables ---------------- */
 function tableKind(t){return t.w.length>=2?"multi":t.w.length===1?"pc":"ro"}
@@ -2880,7 +2865,7 @@ function renderSetRepos(){
   const t=$("#setRepos"),nm=$("#setRepoNoMatch");
   if(!t)return;
   t.textContent="";
-  t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Invariants","Config","Commit","Status"]
+  t.append(el("thead",null,el("tr",null,["Repo","Runner","Gate (fail_on)","Repository rules","Config","Commit","Status"]
     .map(h=>el("th",{scope:"col"},h)))));
   const tb=el("tbody");
   const list=repos.filter(r=>matchQ(q,r.name));
@@ -3004,7 +2989,7 @@ function renderSettings(){
     ["You",viewer.pii?"can see personal-data detail":"counts only"]]);
   fill("kvGitHub",[
     ["PR feed",settings.prs?"last "+settings.prs+" PRs per repo":"off — add --prs 30 to refresh"],
-    ["Token at refresh",settings.github_token?"set":"not set — private repos need GITHUB_TOKEN"],
+    ["GitHub access",settings.github_auth==="app"?"GitHub App":settings.github_token?"token":"none — private repos need GITHUB_TOKEN or a GitHub App"],
     ["Slack alerts",settings.alert_webhook?"on":"off"],
     ["Repos without a GitHub origin",noOrigin.length?noOrigin.join(", "):"none"]]);
   fill("kvHealth",[
@@ -3014,6 +2999,23 @@ function renderSettings(){
     ["Disk",R.disk?mb(R.disk.clone_bytes)+" clones · "+mb(R.disk.results_bytes)+" saved results":"not measured yet (the worker does it)"],
     ["Last cleanup",R.disk?localTime(R.disk.at)+" · "+R.disk.results_pruned+" results, "+(R.disk.clones_pruned||[]).length+" clones removed":"—"]]);
   loadPolicy();
+}
+
+/* a group heading shows only while one of its items does */
+function syncGroups(){
+  $$(".side .grp").forEach(g=>{let n=g.nextElementSibling,any=false;
+    while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden&&(!APP||n.dataset.s))any=true;n=n.nextElementSibling}
+    g.hidden=!any});
+}
+/* pages that are tabs of one another: Findings and Tracked by me, Shared tables and Service calls */
+function pageTabs(){
+  if(DESKTOP)return;   // the desktop app draws its own
+  const sets={find:[["audit","All findings"],["tracked","Tracked by me"]],arch:[["shared","Shared tables"],["crossrepo","Service calls"]]};
+  [["audit","find"],["tracked","find"],["shared","arch"],["crossrepo","arch"]].forEach(([sec,set])=>{
+    const head=$("#s-"+sec+" > .head");if(!head||head.nextElementSibling?.classList.contains("pg-tabs"))return;
+    head.after(el("nav",{class:"ws-tabs pg-tabs","data-set":set,"aria-label":set==="find"?"Findings":"Architecture"},
+      sets[set].map(([s,t])=>el("a",{href:"#"+s,"data-tab":s},t))));
+  });
 }
 
 /* ---------------- render ---------------- */
@@ -3031,22 +3033,9 @@ function render(){
       if(viewer.sso)chip.append(el("a",{class:"btn",href:"/oauth2/sign_out"},"Sign out"));
     }
   }
-  const flowNav=$('.nav-item[data-s="flow"]');
-  if(flowNav){
-    flowNav.hidden=!can("trace");
-    const grp=flowNav.previousElementSibling;
-    if(grp&&grp.classList.contains("grp")){
-      let sib=grp.nextElementSibling,any=false;
-      while(sib&&!sib.classList.contains("grp")){
-        if(sib.classList.contains("nav-item")&&!sib.hidden)any=true;
-        sib=sib.nextElementSibling;
-      }
-      grp.hidden=!any;
-    }
-  }
-  const nav=$("#entNavLbl");if(nav)nav.textContent=unitLabel();
-  renderOverview();renderRepos();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
-  $("#ovAsOf").textContent=asOf();
+  const flowNav=$('.nav-item[data-s="flow"]');if(flowNav)flowNav.hidden=!can("trace");
+  syncGroups();
+  renderOverview();renderShared();renderPII();renderInv();renderFlow();renderPRs();renderAlerts();renderSettings();
   renderStatus();
   hostedNav();
   const r=route();go(r.s||"overview",r.p);
@@ -3176,18 +3165,18 @@ function refsOf(slug){   // cached once the repo is cloned
 
 /* ---------------- repo map (views/map.js) ---------------- */
 let HOSTED=false, MODE="", TOOLS=false, DEFAULT_REPO="", DEMO_ONLY=false;
-const DATA_SECTIONS=["overview","prs","repos","shared","pii","alerts","settings"];   // they read dashboard.json
+const DATA_SECTIONS=["overview","prs","shared","pii","alerts","settings"];   // they read dashboard.json
 async function toolsOnly(){
   let c={};try{c=await LCJobs.request("api/config")}catch(e){}
   if(!c.hosted){showNoData();return}
   TOOLS=true;HOSTED=true;MODE=c.mode||"";DEFAULT_REPO=c.repo||"";DEMO_ONLY=!!c.demo_only;
   const org=$("#orgName");if(org)org.textContent=MODE==="local"?(APP?"Local workspace":"local"):NAME;
   $$(".side .hosted").forEach(n=>{n.hidden=false});
-  DATA_SECTIONS.forEach(x=>{const b=$('.nav-item[data-s="'+x+'"]');if(b)b.hidden=true});
+  DATA_SECTIONS.forEach(x=>$$('.nav-item[data-s="'+x+'"],#hostActions [data-s="'+x+'"]').forEach(b=>{b.hidden=true}));
+  const arch=$(".nav-item[data-arch]");if(arch){arch.dataset.s="crossrepo";arch.hidden=false}   // no shared tables without data
+  $$(".pg-tabs").forEach(t=>{if(t.dataset.set==="arch")t.hidden=true});
   if(DEMO_ONLY)$$(".nav-item[data-s]").forEach(b=>{b.hidden=b.dataset.s!=="impact"});   // a public demo server: examples only
-  $$(".side .grp").forEach(g=>{let n=g.nextElementSibling,any=false;
-    while(n&&!n.classList.contains("grp")){if(n.classList.contains("nav-item")&&!n.hidden&&(!APP||n.dataset.s))any=true;n=n.nextElementSibling}
-    g.hidden=!any});
+  syncGroups();
   $$("#s-inv > .card:not(#invRoot), #s-inv > .filters").forEach(c=>{c.hidden=true});   // the rule table reads dashboard.json
   REFRESH_OK="dashboard_job" in c;
   if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
@@ -3204,7 +3193,7 @@ function mapBtn(e){   // "Map →" on a repo's row or card, only where the serve
 }
 
 /* ---------------- drill-downs ----------------
-   A row anywhere (Impact report, Audit) names repo, branch, route, tables, rule and the other repos in play;
+   A row anywhere (Review changes, Findings) names repo, branch, route, tables, rule and the other repos in play;
    drill(kind,row) is the link to the view that explains it. Every view reads its state from the URL hash. */
 const DRILL={map:"Map →",trace:"Trace →",shared:"Shared with →",rule:"Rule →"};
 function drill(kind,row){
@@ -3253,7 +3242,7 @@ function ovJob(job,note){
   JOB=job||null;JOB_NOTE=note||"";
   const b=$("#ovRefresh"),busy=!!job&&(job.state==="queued"||job.state==="running");
   b.disabled=busy;b.querySelector("span").textContent=busy?"Refreshing…":"Refresh";
-  $("#ovAsOf").textContent=[asOf(),note||(job&&job.state==="failed"?"last refresh failed: "+(job.error||"unknown"):"")]
+  $("#ovAsOf").textContent=[RAW?overviewLine():asOf(),note||(job&&job.state==="failed"?"last refresh failed: "+(job.error||"unknown"):"")]
     .filter(Boolean).join(" · ");
   renderStatus();
   // the first build: the data views were hidden for want of data, so start the page over
@@ -3292,7 +3281,7 @@ function renderStatus(){
   if(bad.length)lines.push(el("p",null,el("span",{class:"st gf"},"unknown"),
     (bad.length===1?"1 repo couldn't be read, so its":bad.length+" repos couldn't be read, so their")+
       " findings are unknown, not zero: "+repoNames(bad)+".",
-    el("a",{href:"#repos"},"Details →")));
+    el("a",{href:"#overview"},"Details →")));
   if(noPrs.length)lines.push(el("p",null,el("span",{class:"st gf"},"PRs"),"Couldn't read the PRs of "+repoNames(noPrs)+".",
     el("a",{href:"#prs"},"Details →")));
   if((bad.length||noPrs.length)&&set.github_token===false)
@@ -3319,7 +3308,8 @@ function hostedNav(){
     CFGEDIT=c.repo_config||null;renderRepoConfig();
     const on=mapOn();
     $$(".side .hosted").forEach(n=>{n.hidden=!on});
-    if(on){renderOverview();renderRepos();renderPRs()}   // the "Map →" and "Impact →" buttons appear now
+    if(on){renderOverview();renderPRs()}   // the ⋯ links and "Review →" buttons appear now
+    syncGroups();
     REFRESH_OK="dashboard_job" in c;                   // the server says it can run the refresh (and that you may)
     $("#ovRefresh").hidden=!REFRESH_OK;
     if(c.dashboard_job)ovJob(c.dashboard_job);else renderStatus();
@@ -3375,7 +3365,6 @@ $("#prCheck").addEventListener("change",e=>{prCheck=e.target.value;renderPRs()})
 $("#prQ").addEventListener("input",e=>{prQ=e.target.value;renderPRs()});
 $("#flowQ").addEventListener("input",e=>{flowQ=e.target.value;renderFlow()});
 $("#flowEnt").addEventListener("change",e=>{flowEnt=e.target.value;renderFlow()});
-$("#repoQ").addEventListener("input",()=>renderRepos());
 $("#tableQ").addEventListener("input",()=>renderShared());
 $("#piiQ").addEventListener("input",()=>renderPII());
 $("#invQ").addEventListener("input",()=>renderInv());
@@ -3392,7 +3381,9 @@ $$("[data-tv]").forEach(b=>b.addEventListener("click",()=>{
   if(on){tv.textContent="";tv.append(TV[id]())}else renderOverview()}));
 
 /* router: #<section>?k=v… — the hash is the view's state, so every view and drill-down is a shareable link */
-const SECTIONS=["overview","prs","impact","audit","tracked","repos","shared","pii","inv","flow","map","crossrepo","alerts","settings"];
+const SECTIONS=["overview","prs","impact","audit","tracked","shared","pii","inv","flow","map","crossrepo","alerts","settings"];
+const MOVED={repos:"overview"};   // pages folded into another: old links still land
+const NAV_OF={tracked:"audit",crossrepo:"shared"};   // a tab lights its page's nav item
 function route(){const h=location.hash.slice(1),i=h.indexOf("?");
   return {s:i<0?h:h.slice(0,i),p:Object.fromEntries(new URLSearchParams(i<0?"":h.slice(i+1)))}}
 function hashOf(s,p){const q=new URLSearchParams();for(const k in p||{})if(p[k]!=null&&p[k]!=="")q.set(k,p[k]);
@@ -3412,6 +3403,7 @@ function go(s,p){p=p||{};desk?.remember(ROUTED);ROUTED=location.hash;
     if(!desk.valid(s)){s="overview";p={};setParams(s,p)}
     p=desk.enter(s,p);
   }
+  if(MOVED[s]&&!desk){s=MOVED[s];p={};setParams(s,p)}
   if(APP&&s!==state.section)scrollTopOfView();
   if(!SECTIONS.includes(s)&&!desk?.valid(s))s="overview";state.section=s;
   if($("#sections").classList.contains("open")){
@@ -3422,6 +3414,9 @@ function go(s,p){p=p||{};desk?.remember(ROUTED);ROUTED=location.hash;
   $$(".nav-item").forEach(b=>{
     if(b.dataset.s===s&&(!b.dataset.tab||b.dataset.tab===({watching:"saved",runs:""}[p.tab]??(p.tab||"saved"))))b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current")});
+  if(!desk&&!$('.nav-item[aria-current="page"]')&&NAV_OF[s])$('.side .nav-item[data-s="'+NAV_OF[s]+'"]')?.setAttribute("aria-current","page");
+  $$("#hostActions [data-s]").forEach(b=>b.toggleAttribute("aria-pressed",b.dataset.s===s));
+  $$(".pg-tabs a").forEach(a=>{if(a.dataset.tab===s)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
   if(APP){const l=$('.nav-item[aria-current="page"] .lbl');document.title="Lenscheck — "+(l?l.textContent:s)}   // the window's title bar
   tip.hide();
   if(desk){
@@ -3446,6 +3441,11 @@ function go(s,p){p=p||{};desk?.remember(ROUTED);ROUTED=location.hash;
   if(tracing)mountView("flow",$("#flowRoot"),p);else unmountView("flow");
   if(s==="flow"&&p.q&&!tracing&&!TOOLS){$("#flowQ").value=p.q;flowQ=p.q;renderFlow()}
 }
+$$("#hostActions [data-s]").forEach(b=>b.addEventListener("click",()=>{location.hash=b.dataset.s}));
+wireMenu($("#hostHelp"),$("#hostHelpMenu"));
+$("#hostHelpMenu").addEventListener("click",ev=>{const a=ev.target.closest("[data-act]");if(!a)return;
+  if(a.dataset.act==="keys")showKeys();else $("#about").showModal()});
+pageTabs();
 $$(".nav-item[data-s]").forEach(b=>b.addEventListener("click",()=>{if(route().s!==b.dataset.s)location.hash=b.dataset.s;else go(b.dataset.s,route().p);if(!desk)scrollTopOfView()}));
 window.addEventListener("hashchange",()=>{const r=route();go(r.s,r.p)});
 
@@ -3468,6 +3468,8 @@ function palCommands(){
                    {label:"Report an issue",symbol:icon("report"),run:()=>$("#reportIssue").click()},
                    {label:"Add repo",symbol:icon("folder"),run:()=>desk.add()},
                    {label:"Tracked findings",symbol:icon("track"),run:()=>{location.hash="tracked"}});
+  if(!desk)$$("#hostActions [data-s]").filter(b=>!b.hidden).forEach(b=>cmds.push({label:b.getAttribute("aria-label"),
+    symbol:b.querySelector(".ico"),hint:"view",run:()=>b.click()}));
   if(REFRESH_OK)cmds.push({label:"Refresh dashboard data",symbol:icon("refresh"),hint:"rebuild",run:startRefresh});
   cmds.push({label:"Toggle theme",symbol:$("#themeBtn .ico"),hint:"",run:()=>$("#themeBtn").click()},
             {label:"About Lenscheck",symbol:icon("info"),hint:"",run:()=>$("#about").showModal()});
@@ -3525,21 +3527,22 @@ async function openInBrowser(e){
     field.select();
   }
 }
+$("#commands").addEventListener("click",palOpen);
+document.addEventListener("keydown",e=>{
+  if(e.defaultPrevented||e.isComposing||e.altKey||$("dialog[open]"))return;
+  const mod=e.ctrlKey||e.metaKey;
+  if(!mod&&(e.key!=="?"||e.target.isContentEditable||e.target.closest?.("input,textarea,select")))return;
+  if(mod&&e.shiftKey)return;
+  const key=mod?"Ctrl+"+e.key.toUpperCase():e.key;
+  if(!APP&&key!=="Ctrl+K"&&key!=="?")return;   // a browser tab keeps its own reload and tab keys
+  const cmd=palCommands().find(c=>c.key===key);
+  if(cmd){e.preventDefault();if(!e.repeat)cmd.run()}
+});
 if(APP){
   $("#main").addEventListener("scroll",()=>tip.hide(),{passive:true});
-  $("#commands").addEventListener("click",palOpen);
   $("#keysBtn").addEventListener("click",showKeys);
   document.addEventListener("click",openInBrowser);
   document.addEventListener("auxclick",openInBrowser);
-  document.addEventListener("keydown",e=>{
-    if(e.defaultPrevented||e.isComposing||e.altKey||$("dialog[open]"))return;
-    const mod=e.ctrlKey||e.metaKey;
-    if(!mod&&(e.key!=="?"||e.target.isContentEditable||e.target.closest?.("input,textarea,select")))return;
-    if(mod&&e.shiftKey)return;
-    const key=mod?"Ctrl+"+e.key.toUpperCase():e.key;
-    const cmd=palCommands().find(c=>c.key===key);
-    if(cmd){e.preventDefault();if(!e.repeat)cmd.run()}
-  });
   // a local app has nothing to show without its server: say so once, and come back by itself
   let down=false;
   const beat=()=>fetch("healthz",{cache:"no-store"}).then(r=>r.ok,()=>false).then(ok=>{
@@ -3555,7 +3558,9 @@ if(APP){
 /* what views in their own file (web/views/*.js) may use */
 window.LC={el,$,$$,sevBadge,SEV,dot,icon,methodsText,can,drill,drillBtns,setParams,hashOf,shortSha,ago,localTime,spark,app:APP,
   get desktop(){return desk},
-  get mode(){return MODE},get defaultRepo(){return defaultRepo()},get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
+  get mode(){return MODE},get defaultRepo(){return defaultRepo()},
+  get monitored(){return desk?[]:OK_REPOS.map(r=>repoSlug(r.name)).filter(Boolean)},   // the repos the Overview ranks
+  get demoOnly(){return DEMO_ONLY},get tools(){return TOOLS},
   repoOk:v=>MODE==="local"?!!v&&!/^-/.test(v):/^[\w.-]+\/[\w.-]+$/.test(v),        // the server checks it again
   get repoHint(){return MODE==="local"?"/path/to/repo or git URL":"owner/name"},
   get branchHint(){return MODE==="local"?"working tree":"default branch"},

@@ -1,5 +1,5 @@
-/* Audit: what is risky on these branches now. Every endpoint and team-rule break of each repo and branch, at
-   the engine's severity (the Impact report's rule and row shape), with accepted findings shown but not counted,
+/* Findings: what is risky on these branches now. Every endpoint and team-rule break of each repo and branch, at
+   the engine's severity (the review's rule and row shape), with accepted findings shown but not counted,
    NEW against an optional base branch, "shared with" across the picked repos, and a trend line per branch.
 
    State lives in the URL: #audit?targets=o/a@dev:main,o/b&cross=1&med=1 (a ":base" compares that branch with
@@ -150,7 +150,7 @@
     if (S.err || V.policy_error) host.append(el("p", { class: "note" }, S.err || "Settings unreadable, so no finding is accepted: " + V.policy_error));
     if (V.throttled) host.append(el("p", { class: "note" }, "Refreshed a moment ago: press Refresh again in a minute."));
     if (!S.targets.length) {
-      host.append(el("p", { class: "note" }, "Add a repo above (" + L.repoHint + "). The first audit can take a minute."));
+      host.append(el("p", { class: "note" }, "Add a repo above (" + L.repoHint + "). The first scan can take a minute."));
       return;
     }
     if (V.cross && V.cross.state !== "fresh") host.append(el("p", { class: "note" }, "Shared tables: " + LCJobs.note(V.cross)));
@@ -169,7 +169,7 @@
     med.addEventListener("change", () => { S.med = med.checked; if (!S.med && S.sev === "🟡") S.sev = "all"; save(); draw(); });
     const only = el("input", { type: "checkbox", checked: S.onlyNew });
     only.addEventListener("change", () => { S.onlyNew = only.checked; table(); });
-    host.append(el("div", { class: "filters", role: "group", "aria-label": "Audit filters" },
+    host.append(el("div", { class: "filters", role: "group", "aria-label": "Findings filters" },
       el("div", { class: "seg" }, sevs.map(([k, label]) => el("button", { type: "button", "aria-pressed": String(S.sev === k),
         onclick: () => { S.sev = k; draw(); } }, KEY[k] ? L.dot(KEY[k]) : null, label))),
       el("label", { class: "note" }, med, " Show medium"),
@@ -215,6 +215,9 @@
     S = { host: host, targets: p.targets ? parse(p.targets) : remembered.map(t => ({ repo: t.repo, branch: t.branch || "", base: t.base || "" })),
           cross: p.cross === "1", med: p.med === "1", sev: "all", q: "", onlyNew: false, view: null, refs: {}, stop: null, err: "",
           tracked: null };
+    // nothing chosen yet: start with the repos the dashboard already watches (the server takes at most 20)
+    // shortcut: they are remembered like a manual choice, so a repo monitored later is not added; removing them all reseeds
+    if (!S.targets.length) S.targets = (L.monitored || []).slice(0, 20).map(repo => ({ repo: repo, branch: "", base: "" }));
     if (!S.targets.length && L.defaultRepo) S.targets = [{ repo: L.defaultRepo, branch: "", base: "" }];
     L.repos();
     load();

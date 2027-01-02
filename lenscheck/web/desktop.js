@@ -296,6 +296,7 @@ window.createDesktop = function (L, config, go) {
     const wrap = el("div", { class: "help-wrap" }, help, menu);
     $("#themeBtn").before(activity, prefs, wrap);
     $("#appActions")?.remove();
+    $("#hostActions")?.remove();   // the team dashboard's alerts, settings and help
   }
 
   function setup() {
@@ -313,7 +314,9 @@ window.createDesktop = function (L, config, go) {
         onclick: () => navigate(key, tab ? { tab } : {}) }, icon(symbol), el("span", { class: "lbl" }, label)));
     }
     function view(key) {
-      const b = $('.nav-item[data-s="' + key + '"]');
+      // crossrepo: the team dashboard's Architecture item, which opens on Shared tables there
+      const b = $('.nav-item[data-s="' + key + '"]') || (key === "crossrepo" ? $(".nav-item[data-arch]") : null);
+      b.dataset.s = key;
       b.hidden = false;
       $(".lbl", b).textContent = labels[key];
       buttons.push(b);

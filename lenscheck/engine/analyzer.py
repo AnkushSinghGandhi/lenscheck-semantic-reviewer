@@ -146,7 +146,7 @@ class Endpoint:
 
 # ---- repo config -----------------------------------------------------------------------
 
-CONFIG_PATH = os.path.join(".lenscheck", "config.json")
+CONFIG_PATH = ".lenscheck/config.json"   # "/" works as a path on Windows too, and reads the same in messages
 AUTH_KINDS = ("login", "app-key")
 CONFIG_LOGIN = "login per your config"       # the note on an endpoint whose login only the config vouches for
 CONFIG_SKIPPED = "its code is in a file your config skips: "   # + the file (ignore_paths)
@@ -1357,7 +1357,7 @@ class FactCollector(ast.NodeVisitor):
         if not (isinstance(expr.value, ast.Name) and expr.value.id in ("self", "cls") and self.self_type
                 and self.index is not None):
             return None
-        return _self_attr_types(self.index, self.self_type, os.path.join(self.index.root, self.file)).get(expr.attr)
+        return _self_attr_types(self.index, self.self_type, _abs(self.index, self.file)).get(expr.attr)
 
     def _typed_model(self, expr):
         """The repo model a receiver holds: `self` in a model method, or a local typed by an ORM fetch."""
@@ -1509,7 +1509,7 @@ class FactCollector(ast.NodeVisitor):
             sub, meth = _subscript_objects(f)
             if sub and isinstance(sub.value, ast.Name) and meth in ORM_READ | ORM_WRITE:
                 models = self.index.model_map(sub.value.id,
-                                              near=os.path.join(self.index.root, self.file))
+                                              near=_abs(self.index, self.file))
                 if models:
                     self.maybe_db.append((models, "write" if meth in ORM_WRITE else "read", fl, ln))
         if model and method:
@@ -1706,7 +1706,7 @@ class FactCollector(ast.NodeVisitor):
                     owner = self.ext_clients.get(_receiver_key(receiver) or "")
                     if not owner and isinstance(receiver, ast.Call):
                         owner = _client_of(receiver, self.index,
-                                           os.path.join(self.index.root, self.file) if self.index else None)
+                                           _abs(self.index, self.file) if self.index else None)
                     if owner and owner[0] == "twilio":
                         c = (f"twilio.{resource.attr}", owner[1])
                         if isinstance(f.value, ast.Call):
@@ -1714,11 +1714,11 @@ class FactCollector(ast.NodeVisitor):
                             destination = f.value
                 if not c and isinstance(f.value, ast.Call):
                     c = _client_of(f.value, self.index,
-                                   os.path.join(self.index.root, self.file) if self.index else None)
+                                   _abs(self.index, self.file) if self.index else None)
                     c = c or self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
-                    sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
+                    sfile = self.index.find_class(svc, near=_abs(self.index, self.file))[1]
                     lib = _http_lib(self.index, svc, sfile) if sfile else None
                     c = (lib, _HTTP_VERBS) if lib else None
                 if c and node not in self.twilio_lookups and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
@@ -1734,11 +1734,11 @@ class FactCollector(ast.NodeVisitor):
                 self.external.append((f"mail.{f.id}", "email", fl, ln))
             elif f.id[:1].islower() and self.index is not None and any(      # `bulk(es, actions)` from elasticsearch.helpers
                     m.split(".")[0] in _ES_LIBS for (m, _o, _l) in self.index.from_imports.get(
-                        os.path.join(self.index.root, self.file), {}).get(f.id, ())):
+                        _abs(self.index, self.file), {}).get(f.id, ())):
                 self.external.append((f"elasticsearch.{f.id}", "?", fl, ln))
             elif f.id == "urlopen" and self.index is not None and any(
                     m.startswith("urllib") for (m, _o, _l) in self.index.from_imports.get(
-                        os.path.join(self.index.root, self.file), {}).get("urlopen", ())):
+                        _abs(self.index, self.file), {}).get("urlopen", ())):
                 self.external.append(("urllib.urlopen", _dest_of(node, self.str_vars), fl, ln))
         # async: threading.Thread(target=fn)
         if _is_threading_thread(f):
@@ -1841,7 +1841,7 @@ class FactCollector(ast.NodeVisitor):
         if not isinstance(call, ast.Call) or self.index is None:
             return None
         f = call.func
-        imps = self.index.from_imports.get(os.path.join(self.index.root, self.file), {})
+        imps = self.index.from_imports.get(_abs(self.index, self.file), {})
         if isinstance(f, ast.Name):
             refs = [(m.split(".")[0], orig) for (m, orig, level) in imps.get(f.id, ()) if not level]
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in imps:
@@ -1860,7 +1860,7 @@ class FactCollector(ast.NodeVisitor):
         `self.build_session()` → SafeSession)."""
         if not isinstance(call, ast.Call) or self.index is None:
             return None
-        near = os.path.join(self.index.root, self.file)
+        near = _abs(self.index, self.file)
         f, c = call.func, _ctor_name(call)
         cfile = near
         if c and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):     # `http.SafeSession()`
@@ -1885,7 +1885,7 @@ class FactCollector(ast.NodeVisitor):
     def _note_client(self, target, value):
         v = value.value if isinstance(value, ast.Await) else value
         c = _client_of(v, self.index,
-                       os.path.join(self.index.root, self.file) if self.index is not None else None) \
+                       _abs(self.index, self.file) if self.index is not None else None) \
             or self._kafka_client(v) or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
@@ -1918,7 +1918,7 @@ class FactCollector(ast.NodeVisitor):
             # a bare class alias: a later `link_model.objects.filter()` now resolves to the real model
         if not model and self.index is not None and len(node.targets) == 1 \
                 and isinstance(node.targets[0], ast.Name):
-            union = _class_union(self.index, node.value, os.path.join(self.index.root, self.file))
+            union = _class_union(self.index, node.value, _abs(self.index, self.file))
             if not union and isinstance(node.value, ast.Call):
                 fn, ffile, _ = self._resolve_callee(node.value.func)
                 union = _return_classes(self.index, fn, ffile) if fn is not None else ()
@@ -1988,13 +1988,13 @@ class FactCollector(ast.NodeVisitor):
         # a parameter annotated with a model type resolves `param.save()` inside the body
         for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
             self.local_names.add(a.arg)          # a param (e.g. a callback) shadows any global name
-            lib = _anno_http(self.index, a.annotation, os.path.join(self.index.root, self.file)) \
+            lib = _anno_http(self.index, a.annotation, _abs(self.index, self.file)) \
                 if a.annotation is not None and self.index is not None else None
             if lib:                              # `session: SafeSession`: what it sends goes out
                 self.ext_clients[a.arg] = (lib, _HTTP_VERBS)
             m = _anno_model(a.annotation)
             if m and self.index is not None and self.index.find_class(m)[0] is None \
-                    and not _is_external_model(self.index, m, os.path.join(self.index.root, self.file)):
+                    and not _is_external_model(self.index, m, _abs(self.index, self.file)):
                 # `session: SessionDep` / `db: Session` is not a model: only a repo class names a table.
                 # An `Annotated[User, Depends(...)]` alias (`user: CurrentUser`) means its first type.
                 m = _annotated_aliases(self.index).get(m)
@@ -2192,7 +2192,7 @@ class FactCollector(ast.NodeVisitor):
             return self.inst_fields[key]
         if self.index is None:
             return None
-        near = os.path.join(self.index.root, self.file)
+        near = _abs(self.index, self.file)
         if isinstance(expr, ast.Name) and expr.id[:1].isupper() and expr.id not in self.known_models:
             return self.index.instance_const(expr.id, near=near)
         if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) \
@@ -4642,7 +4642,12 @@ def _score_pii(agg) -> Edge:
 
 
 def _rel(index, path):
-    return os.path.relpath(path, index.root) if path else ""
+    return os.path.relpath(path, index.root).replace(os.sep, "/") if path else ""
+
+
+def _abs(index, rel):
+    """The native path of a `_rel` path, so it matches the index's keys on Windows too."""
+    return os.path.join(index.root, *rel.split("/"))
 
 
 # ---- top-level -----------------------------------------------------------------------

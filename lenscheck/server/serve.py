@@ -12,6 +12,9 @@ Deployed (e.g. Render) it reads these env vars:
     LENSCHECK_ALLOWED_REPOS  comma-separated substrings; only matching repos may be reviewed
     LENSCHECK_BASE_PATH      serve under a sub-path, e.g. /lenscheck (behind a reverse proxy)
     GITHUB_TOKEN         for private repos / GitHub API rate limits
+    LENSCHECK_GITHUB_APP_ID              GitHub App ID
+    LENSCHECK_GITHUB_APP_KEY_FILE        GitHub App private key file path (mounted read-only)
+    LENSCHECK_GITHUB_APP_INSTALLATION_ID log in as one GitHub App installation instead of GITHUB_TOKEN (needs openssl)
     LENSCHECK_DEFAULT_REPO   default repo shown in the UI
     LENSCHECK_INVARIANTS     default invariant corpus path
     LENSCHECK_DASHBOARD_DIR  where `lenscheck dashboard refresh` wrote dashboard.json
@@ -36,7 +39,7 @@ import time
 import traceback
 import webbrowser
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlencode, urlparse, parse_qs
 
 from lenscheck.review import diff as diff_pr           # noqa: E402
@@ -1357,6 +1360,9 @@ def main(argv=None, app="full"):
                     help="folder of pre-baked reviews (with manifest.json) to serve as demos")
     ap.add_argument("--desktop", action="store_true", help="open a local developer workspace")
     args = ap.parse_args(argv)
+    if args.desktop:                  # the menu launcher's app.env and gh login, on every OS
+        from lenscheck.server import desktop
+        desktop.prepare_env()
 
     # auto-select the current git repo when no repo was given
     repo = args.repo or git_toplevel(os.getcwd())
@@ -1416,7 +1422,8 @@ def main(argv=None, app="full"):
     if args.desktop and not args.no_open:
         from lenscheck.server import desktop
         return desktop.launch(cfg, args.port, make_handler(cfg))
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
+    from lenscheck.server.desktop import Server      # a taken port fails on Windows too
+    srv = Server((args.host, args.port), make_handler(cfg))
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
     if app == "dashboard":
