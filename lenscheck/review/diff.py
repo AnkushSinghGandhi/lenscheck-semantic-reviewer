@@ -1189,7 +1189,7 @@ def _review_repo_slug(repo):
         return "/".join(_gh_owner_repo(repo)) if _is_github_url(repo) else None
     try:
         r = subprocess.run(["git", "-C", repo, "remote", "get-url", "origin"],
-                           capture_output=True, text=True, check=False)
+                           capture_output=True, text=True, encoding="utf-8", check=False)
     except Exception:
         return None
     url = (r.stdout or "").strip()

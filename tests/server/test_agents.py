@@ -1,6 +1,7 @@
 """Exercise the local adapters without using real provider accounts."""
 import json
 import os
+import sys
 import threading
 
 import pytest
@@ -10,6 +11,7 @@ from lenscheck.server import agents
 ANSWER = {"notes": [{"text": "Check.", "refs": ["F1"]}]}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs shell-script stand-ins as executables")
 @pytest.mark.parametrize("agent", ["claude", "codex", "gemini", "copilot", "custom"])
 def test_agent_protocol(tmp_path, monkeypatch, agent):
     cmd = tmp_path / ("my " + agent)
@@ -49,6 +51,7 @@ print(json.dumps(answer))
     assert agents.run(str(cmd), "Approved prompt", threading.Event(), agent, "test/model:latest") == ANSWER
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs shell-script stand-ins as executables")
 def test_connection_check_only_probes_local_wrapper(tmp_path, monkeypatch):
     cmd = tmp_path / "agent"
     cmd.write_text('#!/bin/sh\n[ "$1" = "--version" ] && [ -z "$(cat)" ] && echo version1\n')
@@ -95,6 +98,7 @@ def test_ollama_checks_local_models_before_sending(monkeypatch):
     assert seen[-3:] == ["tags", "show", "generate"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs shell-script stand-ins as executables")
 def test_cancel_stops_waiting_for_cli(tmp_path):
     exe = tmp_path / "slow"
     exe.write_text("#!/bin/sh\nexec sleep 10\n")

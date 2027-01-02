@@ -42,7 +42,7 @@ def gh_api(args, input_text=None):
         tok = ghauth.github_token()
         if tok:
             kw["env"] = dict(os.environ, GH_TOKEN=tok)
-    return subprocess.run(["gh", "api", *args], input=input_text, text=True,
+    return subprocess.run(["gh", "api", *args], input=input_text, text=True, encoding="utf-8",
                           capture_output=True, **kw)
 
 

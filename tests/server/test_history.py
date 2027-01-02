@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sys
 
 import pytest
 
@@ -161,6 +162,7 @@ def test_states_and_watched_inbox(tmp_path):
     conn.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_history_database_is_private(tmp_path):
     conn = history.connect(str(tmp_path))
     conn.close()

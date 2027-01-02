@@ -3,6 +3,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from lenscheck.server import desktop, picker
 
 
@@ -50,6 +52,7 @@ def test_choose_strips_a_trailing_separator_and_treats_osascript_cancel_as_empty
     assert picker.choose(["/usr/bin/osascript", "-e", "x"]) == ""
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="macOS paths use / ; os.path here is ntpath")
 def test_browser_found_in_the_mac_applications_folder(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(desktop.shutil, "which", lambda name: None)

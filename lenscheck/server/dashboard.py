@@ -28,6 +28,10 @@ try:
     import fcntl
 except ImportError:          # Windows: no cross-process lock, one refresher at a time is on you
     fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 from lenscheck.repo import crossrepo
 from lenscheck.server import digest
@@ -349,23 +353,23 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
 def _sync_one(dest, url, entry, env, run):
     """Clone `url` to `dest`, or fetch it and move the working tree to the remote's default branch."""
     if not os.path.isdir(os.path.join(dest, ".git")):
-        r = run(["git", "clone", "-q", "--filter=blob:none", url, dest], env=env, capture_output=True, text=True)
+        r = run(["git", "clone", "-q", "--filter=blob:none", url, dest], env=env, capture_output=True, text=True, encoding="utf-8")
         if r.returncode != 0:
             entry["error"] = "clone failed: " + _err_tail(r)
     else:
-        f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
+        f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True, encoding="utf-8")
         if f.returncode != 0:
             entry["error"] = "update failed: " + _err_tail(f)
         else:
             rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
-                     env=env, capture_output=True, text=True)
+                     env=env, capture_output=True, text=True, encoding="utf-8")
             if rs.returncode != 0:
                 rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
-                         env=env, capture_output=True, text=True)
+                         env=env, capture_output=True, text=True, encoding="utf-8")
             if rs.returncode != 0:
                 entry["error"] = "update failed: " + _err_tail(rs)
     if os.path.isdir(os.path.join(dest, ".git")):
-        h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
+        h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True, encoding="utf-8")
         entry["commit"] = (h.stdout or "").strip() or None
 
 
@@ -521,7 +525,7 @@ def _ci(path, slug, bot):
         except OSError:
             continue
         if re.search(r"uses:\s*\S*lenscheck", text, re.I):
-            workflow = os.path.relpath(fp, path)
+            workflow = os.path.relpath(fp, path).replace(os.sep, "/")
             m = re.search(r"^\s*fail_on:\s*['\"]?([\w-]+)", text, re.M)
             fail_on = m.group(1) if m else None      # a reusable workflow sets it remotely
             break
@@ -836,6 +840,19 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
     return results
 
 
+def _lock(f):
+    """An exclusive lock on an open file, released when it closes."""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX)
+    elif msvcrt:
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)   # gives up after ~10 s, so keep waiting
+                return
+            except OSError:
+                time.sleep(0.1)
+
+
 @contextlib.contextmanager
 def repo_lock(dest):
     """One process at a time changes a managed clone (clone, fetch, reset) or analyzes its working tree: the
@@ -844,8 +861,7 @@ def repo_lock(dest):
     parent, name = os.path.split(os.path.abspath(dest))
     os.makedirs(parent, exist_ok=True)
     with open(os.path.join(parent, f".{name}.lock"), "w") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        _lock(f)
         yield
 
 
@@ -854,8 +870,7 @@ def refresh_lock(out):
     """One refresh at a time per dashboard folder, across processes (worker, the server's Refresh, the CLI)."""
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "refresh.lock"), "w") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)      # released when the file closes
+        _lock(f)
         yield
 
 

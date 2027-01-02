@@ -39,7 +39,7 @@ import time
 import traceback
 import webbrowser
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlencode, urlparse, parse_qs
 
 from lenscheck.review import diff as diff_pr           # noqa: E402
@@ -1422,7 +1422,8 @@ def main(argv=None, app="full"):
     if args.desktop and not args.no_open:
         from lenscheck.server import desktop
         return desktop.launch(cfg, args.port, make_handler(cfg))
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(cfg))
+    from lenscheck.server.desktop import Server      # a taken port fails on Windows too
+    srv = Server((args.host, args.port), make_handler(cfg))
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
     url = f"http://{shown}:{args.port}{cfg['base_path'] or ''}/"
     if app == "dashboard":

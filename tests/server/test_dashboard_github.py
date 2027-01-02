@@ -232,7 +232,7 @@ def test_poll_saves_each_review_and_the_feed_shows_it(tmp_path):
     shop, out = _gh_shop(tmp_path), tmp_path / "out"
     dashboard.poll([str(shop)], str(out), fail_on="crit", review=_reviewer, post=lambda *a: None, fetch=_fetch())
 
-    bot = json.loads((out / "bot-reviews.json").read_text())
+    bot = json.loads((out / "bot-reviews.json").read_text(encoding="utf-8"))
     assert bot["repos"]["acme/shop"]["fail_on"] == "crit" and bot["repos"]["acme/shop"]["polled_at"]
     assert bot["repos"]["acme/shop"]["error"] is None
     rv = bot["reviews"]["acme/shop#7"]
@@ -261,7 +261,7 @@ def test_poll_records_a_repo_it_could_not_read_and_dry_runs_record_nothing(tmp_p
     def down(url):
         raise OSError("github is down")
     dashboard.poll([str(shop)], str(tmp_path / "out"), review=_reviewer, post=lambda *a: None, fetch=down)
-    bot = json.loads((tmp_path / "out" / "bot-reviews.json").read_text())
+    bot = json.loads((tmp_path / "out" / "bot-reviews.json").read_text(encoding="utf-8"))
     assert "github is down" in bot["repos"]["acme/shop"]["error"] and bot["reviews"] == {}
 
     dashboard.poll([str(shop)], str(tmp_path / "dry"), dry=True, review=_reviewer,
@@ -339,7 +339,7 @@ def test_poll_follows_the_branch_rules(tmp_path):
     actions = _policy_file(tmp_path / "p3.json", [{"base": "*", "fail_on": "violation"}], runner="actions")
     assert dashboard.poll([str(shop)], str(tmp_path / "o2"), policy=actions, **kw) == []
     assert reviews == [7]                                             # Actions owns the repo → the bot stays out
-    assert "acme/shop" not in json.loads((tmp_path / "o2" / "bot-reviews.json").read_text())["repos"]
+    assert "acme/shop" not in json.loads((tmp_path / "o2" / "bot-reviews.json").read_text(encoding="utf-8"))["repos"]
 
 
 def test_poll_keeps_the_last_good_policy_when_the_file_breaks(tmp_path):
@@ -358,7 +358,7 @@ def test_poll_keeps_the_last_good_policy_when_the_file_breaks(tmp_path):
     p.write_text("{broken")
     dashboard.poll([str(shop)], str(out), policy=src, **kw)
     assert reviewed == []                                             # still off, from the last good copy
-    assert json.loads((out / "bot-reviews.json").read_text())["policy_error"]
+    assert json.loads((out / "bot-reviews.json").read_text(encoding="utf-8"))["policy_error"]
 
     dashboard.poll([str(shop)], str(tmp_path / "fresh"), policy=src, fail_on="violation", **kw)
     assert reviewed == [1]                                            # no good copy yet → the old --fail-on behaviour
