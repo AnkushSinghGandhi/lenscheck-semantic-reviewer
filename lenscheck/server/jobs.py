@@ -40,6 +40,15 @@ TREND_KEEP = 90         # per-commit points kept in an audit's history, for its 
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
 _SAVE_LOCK = threading.Lock()  # also serialize threads on platforms without fcntl
+_BEGAN = {"last": 0.0, "lock": threading.Lock()}
+
+
+def _began():
+    """time.time(), strictly increasing in this process. Windows' clock can repeat a value for ~15 ms, and a tie
+    would let an older run replace a newer one. shortcut: two processes can still tie there; the later save wins."""
+    with _BEGAN["lock"]:
+        _BEGAN["last"] = max(time.time(), _BEGAN["last"] + 1e-6)
+        return _BEGAN["last"]
 
 
 def _now():
@@ -118,7 +127,7 @@ def target(spec):
 # ---- what is on disk right now (no network) --------------------------------------------------------------
 
 def _git(path, *args):
-    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -223,7 +232,7 @@ def _repo_branch(item):
         return item.get("repo"), item.get("branch")
     if gitutil.is_url(item):
         return item, None
-    if item.startswith(("/", "~", ".")):       # a path may hold an "@" of its own: the last one, if a ref follows
+    if item.startswith(("/", "~", ".")) or os.path.isabs(item):   # a path may hold an "@" of its own: the last one, if a ref follows
         if "@" in item and os.path.isdir(os.path.expanduser(item)):
             return item, None   # older links can name a literal folder containing @
         head, sep, tail = item.rpartition("@")
@@ -300,7 +309,7 @@ def _analyze(ctx, work):
             json.dump(work, f)
         try:
             r = subprocess.run([sys.executable, "-m", "lenscheck.server.jobrun", spec_file, out_file],
-                               capture_output=True, text=True, env=env, cwd=pkg_parent, timeout=ctx["timeout"])
+                               capture_output=True, text=True, encoding="utf-8", env=env, cwd=pkg_parent, timeout=ctx["timeout"])
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"analysis timed out after {ctx['timeout']}s")
         if r.returncode != 0:
@@ -315,7 +324,7 @@ def fetch_pr(ctx, path, slug, n):
     with dash.repo_lock(path):
         r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", "origin",
                             f"+pull/{n}/head:{PR_REF.format(n)}"], env=dash.git_env(ctx.get("token")),
-                           capture_output=True, text=True, timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
+                           capture_output=True, text=True, encoding="utf-8", timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
     if r.returncode != 0:
         raise RuntimeError(f"could not fetch PR #{n}: " + dash._err_tail(r))
     head = rev(path, PR_REF.format(n))
@@ -505,7 +514,7 @@ def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
             rec = store.get(*target(spec))
             if sha is None or (rec and rec["sha"] == sha):
                 continue
-            began = time.time()
+            began = _began()
             sha, data = runner(ctx, spec)
             _save(store, spec, sha, data, began)
             done.append(slug)
@@ -627,7 +636,7 @@ class Jobs:
         with self.slots:
             with self.lock:
                 job.update(state="running", started_at=_now())
-            began = time.time()
+            began = _began()
             try:
                 sha, data = self.runner(self.ctx, spec)
                 same = data.pop("_map", None) if spec["kind"] == "audit" and isinstance(data, dict) else None

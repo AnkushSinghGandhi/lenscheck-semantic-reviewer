@@ -136,6 +136,11 @@ def _candidates(repo, path, eps):
 
 
 def main(argv=None):
+    # Windows pipes default to the ANSI code page, which cannot print → or 🔴.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure") and \
+                (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Sample Lenscheck claims for human labeling.")
     ap.add_argument("repos", nargs="+", metavar="REPO")
     ap.add_argument("--out", default=None, help="output directory")

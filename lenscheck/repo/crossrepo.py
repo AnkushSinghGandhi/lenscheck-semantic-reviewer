@@ -36,7 +36,7 @@ def _resolve(spec):
         raise RuntimeError(f"refusing an option-like git ref: {branch!r}")
     wt = tempfile.mkdtemp(prefix="lc_crossrepo_")
     r = subprocess.run(["git", "-C", repo, "worktree", "add", "--detach", "--force", wt, branch],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         shutil.rmtree(wt, ignore_errors=True)
         raise RuntimeError(f"git worktree for {repo}@{branch} failed: {r.stderr.strip()[-200:]}")
@@ -242,7 +242,7 @@ def _task_links(per):
 def _repo_meta(path):
     """Commit + dirty flag of an analyzed repo, so a report says exactly which code it describes."""
     def git(*a):
-        r = subprocess.run(["git", "--no-optional-locks", "-C", path, *a], capture_output=True, text=True)
+        r = subprocess.run(["git", "--no-optional-locks", "-C", path, *a], capture_output=True, text=True, encoding="utf-8")
         return r.stdout.strip() if r.returncode == 0 else None
     return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
 
@@ -272,9 +272,9 @@ def _changed_files(repo_path, since):
     try:
         if since:
             r = subprocess.run(["git", "-C", repo_path, "diff", "--name-only", since],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8")
             return set(r.stdout.split())
-        r = subprocess.run(["git", "-C", repo_path, "status", "--porcelain"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", repo_path, "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8")
         return {ln[3:] for ln in r.stdout.splitlines() if ln.strip()}
     except Exception:
         return set()
@@ -366,8 +366,8 @@ def _clean_head(path):
     returns None → that repo always re-extracts, so a cached result is never stale.
     shortcut: only clean checkouts are cached; upgrade to a content fingerprint if dirty re-runs matter."""
     try:
-        h = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True)
-        st = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True)
+        h = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8")
+        st = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8")
         if h.returncode or st.returncode or st.stdout.strip():
             return None
         return h.stdout.strip()

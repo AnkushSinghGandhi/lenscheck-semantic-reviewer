@@ -35,8 +35,7 @@ jobs:
   other-os:
     name: other OS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # macOS must pass; Windows only reports until local repositories open there
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # reported, not required: the pytest (3.x) checks gate merges
     strategy:
       fail-fast: false
       matrix:
