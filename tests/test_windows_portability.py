@@ -43,3 +43,9 @@ def test_cli_prints_arrows_through_a_cp1252_pipe():
 
 def test_config_path_reads_the_same_everywhere():
     assert analyzer.CONFIG_PATH == ".lenscheck/config.json"
+
+
+def test_rel_paths_turn_back_into_native_index_keys(monkeypatch):
+    monkeypatch.setattr(analyzer.os.path, "join", ntpath.join)
+    index = SimpleNamespace(root="C:\\r\\svc")
+    assert analyzer._abs(index, "app/http.py") == "C:\\r\\svc\\app\\http.py"

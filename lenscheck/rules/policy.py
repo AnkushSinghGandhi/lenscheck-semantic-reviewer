@@ -393,7 +393,7 @@ def save(src, pol, sha, editor, http=None):
         d = os.path.dirname(path) or "."
         fd, tmp = tempfile.mkstemp(dir=d)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:   # the sha is of these exact bytes, on Windows too
                 f.write(text)
             os.replace(tmp, path)
         except OSError:
