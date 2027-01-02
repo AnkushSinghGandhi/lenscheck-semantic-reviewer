@@ -131,10 +131,9 @@ jobs:
           - os: macos-latest
             suffix: macos-arm64.dmg
             release: true
-          # shortcut: Windows builds and smoke-tests but is not released until local repositories open there; then set release: true
           - os: windows-latest
             suffix: windows-x64-setup.exe
-            release: false
+            release: true
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write        # attach the apps to the release
