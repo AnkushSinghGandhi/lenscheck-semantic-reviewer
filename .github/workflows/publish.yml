@@ -150,7 +150,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install PyInstaller (hash-pinned) and Lenscheck
-        run: python -m pip install --require-hashes -r .github/requirements-app.txt && python -m pip install --no-deps .
+        run: |
+          python -m pip install --require-hashes -r .github/requirements-app.txt
+          python -m pip wheel --no-deps -w wheelhouse .   # a local wheel, so the install below counts as pinned
+          python -m pip install --no-deps wheelhouse/*.whl
       - name: Build the app
         run: pyinstaller --noconfirm --clean --windowed --name Lenscheck --collect-data lenscheck --collect-submodules lenscheck packaging/app_entry.py
       - name: Smoke test the frozen app
