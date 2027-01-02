@@ -48,7 +48,7 @@ def resolve_apps(root):
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in _APP_SKIP]
         if "apps.py" in files:
-            apps_py[os.path.relpath(dirpath, root)] = os.path.basename(dirpath)
+            apps_py[os.path.relpath(dirpath, root).replace(os.sep, "/")] = os.path.basename(dirpath)
         for fn in files:
             if not (fn.endswith(".py") and "settings" in fn):
                 continue

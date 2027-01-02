@@ -1,4 +1,4 @@
-/* Shared by the dashboard's Audit tab and the map, review and cross-repo pages (hosted dashboard only).
+/* Shared by the dashboard's Findings tab and the map, review and cross-repo pages (hosted dashboard only).
 
    The server answers at once with the last saved result and starts a background job only when there is nothing
    saved. These helpers show that result, keep polling while a job runs, and let a person press Refresh to

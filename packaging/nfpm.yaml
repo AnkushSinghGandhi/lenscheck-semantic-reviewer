@@ -19,6 +19,7 @@ depends:
   - tar
 recommends:
   - gh                  # only `lenscheck post` and the dashboard's PR bot call it
+  - openssl             # GitHub App login signs its token request with it
 overrides:
   deb:
     depends:

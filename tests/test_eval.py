@@ -16,9 +16,9 @@ KEYS = {"id", "repo", "type", "route", "handler", "kind", "file", "line", "auth"
 
 def _sample(tmp_path, *extra):
     out = tmp_path / "s"
-    r = subprocess.run(SAMPLE + [BLOG, "--out", str(out), *extra], capture_output=True, text=True)
+    r = subprocess.run(SAMPLE + [BLOG, "--out", str(out), *extra], capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
-    items = [json.loads(line) for line in (out / "sample.jsonl").read_text().splitlines() if line.strip()]
+    items = [json.loads(line) for line in (out / "sample.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     return out, items, r
 
 
@@ -48,7 +48,7 @@ def test_sample_is_deterministic_and_respects_n(tmp_path):
 
 def test_label_page_embeds_the_sample_safely(tmp_path):
     out, items, _ = _sample(tmp_path)
-    page = (out / "label.html").read_text()
+    page = (out / "label.html").read_text(encoding="utf-8")
     data = page.split('<script type="application/json" id="sample">', 1)[1].split("</script>", 1)[0]
     assert json.loads(data) == items                                   # "</" is escaped, so it can't end the tag
     for s in ("Download labels", "localStorage", "True", "False", "Unsure"):
@@ -68,9 +68,9 @@ def test_score_reports_precision_and_false_alarms(tmp_path):
     lf.write_text(json.dumps(labels))
 
     r = subprocess.run(SCORE + [str(out / "sample.jsonl"), str(lf), "--json", str(tmp_path / "score.json")],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
-    s = json.loads((tmp_path / "score.json").read_text())
+    s = json.loads((tmp_path / "score.json").read_text(encoding="utf-8"))
     assert s["by_type"]["open_write"] == {"true": 0, "false": 1, "unsure": 0, "unlabeled": 0, "precision": 0.0}
     assert s["by_type"]["pii"]["unsure"] == 1 and s["by_type"]["pii"]["precision"] == 1.0
     assert s["by_type"]["external"]["unlabeled"] == 1
@@ -86,7 +86,7 @@ def test_score_handles_a_type_with_no_decided_labels(tmp_path):
     lf = tmp_path / "labels.json"
     lf.write_text(json.dumps({i["id"]: {"label": "unsure", "note": ""} for i in items}))
     r = subprocess.run(SCORE + [str(out / "sample.jsonl"), str(lf), "--json", str(tmp_path / "score.json")],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
-    s = json.loads((tmp_path / "score.json").read_text())
+    s = json.loads((tmp_path / "score.json").read_text(encoding="utf-8"))
     assert s["overall"]["precision"] is None and s["false_alarms"] == []

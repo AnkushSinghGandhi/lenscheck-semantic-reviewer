@@ -216,7 +216,7 @@ def _claude_cli(prompt, model, timeout=900):
            "--setting-sources", "project,local"]      # keep the user's ~/.claude/CLAUDE.md (language, style) out
     with tempfile.TemporaryDirectory(prefix="lc_narrate_") as cwd:     # no project files for it to wander into
         try:
-            r = subprocess.run(cmd, input=prompt, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+            r = subprocess.run(cmd, input=prompt, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
         except subprocess.TimeoutExpired:
             raise NarrateError(f"`claude` did not answer within {timeout}s")
     if r.returncode != 0:
