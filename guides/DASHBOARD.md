@@ -326,7 +326,8 @@ lenscheck dashboard worker --clone-dir /data/repos --out /data/dashboard \
   --alert-webhook "$SLACK_WEBHOOK"          # settings from LENSCHECK_POLICY; alerts + Monday digest to Slack
 ```
 
-Prefer cron / k8s / Actions? Run one cycle with `--once` on a schedule. `--once` skips the weekly digest,
+Prefer cron / k8s / Actions? Run one cycle with `--once` on a schedule. It exits 1 when the sync, poll or refresh
+step fails, so the scheduler shows a failed run. `--once` skips the weekly digest,
 so schedule `lenscheck dashboard digest --slack URL` yourself:
 
 ```bash

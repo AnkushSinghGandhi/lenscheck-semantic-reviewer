@@ -1,5 +1,50 @@
 # Changelog
 
+## 5.10.1 — 2027-01-02
+
+Measured on the 28 public evaluation repos: no endpoint, login check or severity changes.
+- In the four repos with a `src/` layout (dispatch, pretix, addons-server, sentry), facts now point at the right module
+  file.
+- Two sentry endpoints already stop at the walk budget. They now reach a slightly different set of deep facts.
+
+### Added
+
+- **`lenscheck mcp`, a read-only MCP server for coding agents.** It runs over stdio and offers three tools: the map,
+  provenance and flow.
+  - It does not run git status or build worktrees. That way an agent cannot make Lenscheck run a repo's own git helpers.
+  - `lenscheck init --agent` also writes `.mcp.json` for Claude Code ([#157], @shyamsundar-v3).
+
+### Changed
+
+- The engine now reads four more patterns:
+  - a project decorator that hands the view to another project decorator, followed to the real login check (up to three
+    levels) ([#152], @Shiva-Chunbuk);
+  - a `check_permissions()` override inherited from a base view ([#151], @Shiva-Chunbuk);
+  - a URL helper that returns several `path()` patterns, expanded where it is called ([#150], @Shiva-Chunbuk);
+  - absolute imports in `src/` and setuptools layouts ([#85], @namanraii).
+- Outside-call labels name the Twilio resource and method, for example `twilio.messages.create` ([#142], @guirbmuller).
+- Money paths: route and job names are split into words, CamelCase included. Only explicit non-money words such as
+  `border` are skipped, so `prepayment` and `reorder` still count ([#128], @namanraii).
+- Dashboard pages now ask only about the jobs still running, waiting up to 10 seconds between checks. Before, they
+  reloaded the whole saved report every 2.5 seconds ([#155], @wenayy).
+
+### Fixed
+
+- **PR reviews now start at the merge-base.** This covers `review --pr`, the GitHub Action and the PR bot. A branch that
+  is behind its base no longer shows the base's newer commits as removed or added endpoints ([#176]).
+- `lenscheck dashboard worker --once` exits 1 when the sync, poll or refresh step fails ([#167], @jay23606).
+
+[#85]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/85
+[#128]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/128
+[#142]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/142
+[#150]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/150
+[#151]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/151
+[#152]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/152
+[#155]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/155
+[#157]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/157
+[#167]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/167
+[#176]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/176
+
 ## 5.10.0 — 2027-01-02
 
 The analysis is unchanged: no engine code changed since 5.9.0.
