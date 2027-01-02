@@ -188,6 +188,20 @@ def test_poll_reviews_each_new_open_pr_head_once(tmp_path):
     assert dashboard.poll([str(shop)], out, **kw) == [] and len(posts) == 1   # same head → skipped
 
 
+def test_poll_reviews_every_open_pr_across_pages(tmp_path):
+    shop, reviews, posts, review, post = _bot(tmp_path, [])
+    many = [dict(OPEN, number=n, head={"sha": f"s{n}", "ref": "feat"}) for n in range(1, 121)]
+
+    def fetch(url):                     # GitHub pages: per_page items, page N (1-based)
+        if "/pulls?" in url:
+            per = int(url.split("per_page=")[1].split("&")[0])
+            page = int(url.split("&page=")[1]) if "&page=" in url else 1
+            return many[(page - 1) * per: page * per]
+        raise AssertionError(f"unexpected GitHub call: {url}")
+    dashboard.poll([str(shop)], str(tmp_path / "out"), review=review, post=post, fetch=fetch)
+    assert len(reviews) == 120, f"reviewed {len(reviews)} of 120 open PRs"
+
+
 def test_poll_retries_a_head_whose_post_failed(tmp_path):
     shop, reviews, posts, review, _ = _bot(tmp_path, [])
     out = str(tmp_path / "out")

@@ -707,6 +707,19 @@ def _post_github(slug, number, sha, res, blocked, dry):
     _set_status(slug, sha, state, desc, dry)
 
 
+def _open_prs(slug, fetch, max_pages=10):
+    """Every open PR of `slug`, 100 per page. Stops at a short page, or warns after `max_pages` if more remain."""
+    prs = []
+    for page in range(1, max_pages + 1):
+        batch = fetch(f"https://api.github.com/repos/{slug}/pulls?state=open&per_page=100&page={page}")
+        prs.extend(batch)
+        if len(batch) < 100:
+            return prs
+    if fetch(f"https://api.github.com/repos/{slug}/pulls?state=open&per_page=100&page={max_pages + 1}"):
+        print(f"warning: {slug} has more than {max_pages * 100} open PRs; the rest are not reviewed", file=sys.stderr)
+    return prs
+
+
 def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fetch=None,
          policy=None, status=None):
     """Review each new open-PR head once; post the review and record the sha in `bot-state.json`."""
@@ -764,7 +777,7 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
             bot["repos"].pop(slug, None)          # Actions (or nobody) owns it now: not a bot repo
             continue
         try:
-            prs = fetch(f"https://api.github.com/repos/{slug}/pulls?state=open&per_page=50")
+            prs = _open_prs(slug, fetch)
         except Exception as e:
             bot["repos"][slug] = {"polled_at": now, "fail_on": fail_on,
                                   "error": f"{type(e).__name__}: {e}"}
