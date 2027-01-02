@@ -131,10 +131,12 @@ jobs:
           - os: macos-latest
             suffix: macos-arm64.dmg
             icon: packaging/lenscheck.icns   # from lenscheck-mac.svg
+            window: webview.platforms.cocoa  # the app's own window (pywebview), loaded only at run time
             release: true
           - os: windows-latest
             suffix: windows-x64-setup.exe
             icon: packaging/lenscheck.ico    # from lenscheck.svg
+            window: webview.platforms.winforms
             release: true
     runs-on: ${{ matrix.os }}
     permissions:
@@ -156,7 +158,7 @@ jobs:
           python -m pip wheel --no-deps -w wheelhouse .   # a local wheel, so the install below counts as pinned
           python -m pip install --no-deps wheelhouse/*.whl
       - name: Build the app
-        run: pyinstaller --noconfirm --clean --windowed --name Lenscheck --icon ${{ matrix.icon }} --collect-data lenscheck --collect-submodules lenscheck packaging/app_entry.py
+        run: pyinstaller --noconfirm --clean --windowed --name Lenscheck --icon ${{ matrix.icon }} --hidden-import ${{ matrix.window }} --collect-data lenscheck --collect-submodules lenscheck packaging/app_entry.py
       - name: Smoke test the frozen app
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
@@ -171,6 +173,8 @@ jobs:
           if [ "$(cat smoke.txt)" != "True" ]; then echo "::error::smoke.txt did not contain True"; cat smoke.txt; exit 1; fi
           "$APP" -I -c "open('smoke2.txt','w').write('ok')"
           if [ "$(cat smoke2.txt)" != "ok" ]; then echo "::error::smoke2.txt did not contain ok"; cat smoke2.txt; exit 1; fi
+          "$APP" -c "import ${{ matrix.window }}; open('smoke-window.txt','w').write('ok')"
+          if [ "$(cat smoke-window.txt)" != "ok" ]; then echo "::error::the app cannot load its window (${{ matrix.window }})"; exit 1; fi
       - name: Package
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
