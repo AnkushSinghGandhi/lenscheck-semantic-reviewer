@@ -372,13 +372,21 @@ def _by_config(ep):
 
 
 MONEY_WORDS = ("payment", "order", "recharge", "invoice", "coupon")
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_WORD_SPLIT = re.compile(r"[^A-Za-z0-9]+")
+_NON_MONEY_WORDS = frozenset({"border", "borders", "recorder", "disorder"})
 
 
 def _money(ep, text, words=MONEY_WORDS):
     """(on a money path?, the why's note): `text` is the route (a job's: route + handler). The note is '' for a
     built-in word and ' (wallet: a money word from your config)' when only the repo config's `money_words` match."""
-    if any(k in text for k in words):
-        return True, ""
+    # shortcut: exclude only explicit non-money tokens; ambiguous words (e.g. reorder) stay money.
+    for token in _WORD_SPLIT.split(text):
+        # CamelCase exposes exact exclusions, but keep other parts adjacent so substring matches survive.
+        parts = (part.lower() for part in _CAMEL_BOUNDARY.split(token))
+        candidate = "".join(" " if part in _NON_MONEY_WORDS else part for part in parts)
+        if any(k in candidate for k in words):
+            return True, ""
     w = getattr(ep, "money_word", "")
     return bool(w), f" ({w}: a money word from your config)" if w else ""
 
@@ -442,7 +450,7 @@ def _job_risk(ep):
     pii = bool(ep.e6_pii.items) and ep.e6_pii.status in {"✓", "⚠", "?"}
     writes = any(":write" in t for t in items(ep, "e3_db_tables"))
     ext = bool(items(ep, "e4_external"))
-    money, money_note = _money(ep, (ep.route + ep.handler).lower())
+    money, money_note = _money(ep, f"{ep.route} {ep.handler}")
     if pii and ep.e6_pii.status == "✓":
         return HIGH, f"{noun} sends PII off-platform"
     if money and writes:
