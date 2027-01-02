@@ -137,6 +137,8 @@ jobs:
             suffix: windows-x64-setup.exe
             icon: packaging/lenscheck.ico    # from lenscheck.svg
             window: webview.platforms.winforms
+            # winforms loads edgechromium only at run time; importing it loads the bundled WebView2 DLLs
+            smoke_window: webview.platforms.winforms, webview.platforms.edgechromium
             release: true
     runs-on: ${{ matrix.os }}
     permissions:
@@ -173,8 +175,8 @@ jobs:
           if [ "$(cat smoke.txt)" != "True" ]; then echo "::error::smoke.txt did not contain True"; cat smoke.txt; exit 1; fi
           "$APP" -I -c "open('smoke2.txt','w').write('ok')"
           if [ "$(cat smoke2.txt)" != "ok" ]; then echo "::error::smoke2.txt did not contain ok"; cat smoke2.txt; exit 1; fi
-          "$APP" -c "import ${{ matrix.window }}; open('smoke-window.txt','w').write('ok')"
-          if [ "$(cat smoke-window.txt)" != "ok" ]; then echo "::error::the app cannot load its window (${{ matrix.window }})"; exit 1; fi
+          "$APP" -c "import ${{ matrix.smoke_window || matrix.window }}; open('smoke-window.txt','w').write('ok')"
+          if [ "$(cat smoke-window.txt)" != "ok" ]; then echo "::error::the app cannot load its window (${{ matrix.smoke_window || matrix.window }})"; exit 1; fi
       - name: Package
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
