@@ -1,4 +1,4 @@
-"""Lifecycle of the Linux menu launcher. An ordinary web server never owns an app window."""
+"""Lifecycle of the desktop app: its server, and its window (a native one on macOS and Windows, else a browser window). An ordinary web server never owns an app window."""
 import errno
 import json
 import os
@@ -115,6 +115,27 @@ def prepare_env() -> None:
                 pass
 
 
+def _native_window(url, directory):
+    """The app's own window (WKWebView on macOS, WebView2 on Windows), so the Dock and taskbar show Lenscheck.
+    False when pywebview is missing or cannot start; the caller then opens a browser window as before."""
+    if sys.platform not in ("darwin", "win32"):
+        return False
+    try:
+        import webview
+    except ImportError:
+        return False
+    webview.settings["ALLOW_DOWNLOADS"] = True   # exports are blob downloads
+    try:
+        webview.create_window("Lenscheck", url, width=1340, height=980, min_size=(900, 600))
+        # without WebView2 pywebview would fall back to IE11, which cannot run the dashboard
+        webview.start(private_mode=False, storage_path=os.path.join(directory, "webview"),
+                      gui="edgechromium" if sys.platform == "win32" else None)
+    except Exception as exc:
+        print(f"warning: the app window could not open ({exc}); using a browser window", file=sys.stderr)
+        return False
+    return True
+
+
 def launch(cfg, port, handler):
     directory = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "lenscheck")
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -130,8 +151,10 @@ def launch(cfg, port, handler):
     url += "dashboard?app"
     if cfg["token"]:
         url += "&" + urlencode({"token": cfg["token"]})
-    browser = _browser()
     try:
+        if _native_window(url, directory):
+            return
+        browser = _browser()
         if browser:
             subprocess.run([browser, "--window-size=1340,980", "--app=" + url, "--class=Lenscheck",
                             "--user-data-dir=" + os.path.join(directory, "window"), "--no-first-run",

@@ -19,6 +19,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# the desktop app's own window on macOS and Windows: pipx install 'lenscheck-semantic-reviewer[app]'
+app = ["pywebview>=6.2; sys_platform == 'darwin' or sys_platform == 'win32'"]
+
 [project.urls]
 Homepage = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
 Repository = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
