@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- the macOS app icon: lenscheck.svg's mark on Apple's rounded-square grid (824 px body on a 1024 canvas) -->
-  <defs>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
-      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".28"/>
-    </filter>
-  </defs>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="#5965d8" filter="url(#shadow)"/>
-  <rect x="104" y="104" width="816" height="816" rx="181" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="8"/>
-  <g transform="translate(236 236) scale(23)" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="10.5" cy="10.5" r="7.5"/>
-    <path d="m21 21-5.2-5.2M7.5 10.8l2.2 2.2 4-4.5"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><filter id="shadow" width="120%" height="125%" x="-10%" y="-10%"><feDropShadow dx="0" dy="12" flood-color="#000" flood-opacity=".28" stdDeviation="14"/></filter></defs><rect width="824" height="824" x="100" y="100" fill="#5965d8" filter="url(#shadow)" rx="185"/><rect width="816" height="816" x="104" y="104" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="8" rx="181"/><g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" transform="translate(236 236) scale(23)"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m21 21-5.2-5.2M7.5 10.8l2.2 2.2 4-4.5"/></g></svg>
