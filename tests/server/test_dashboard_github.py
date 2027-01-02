@@ -282,7 +282,7 @@ def test_settings_show_how_each_repo_is_reviewed(tmp_path, monkeypatch):
     assert data["repos"][0]["slug"] == "acme/shop"
     assert data["repos"][0]["ci"] == {"runner": None, "workflow": None, "fail_on": None,
                                       "polled_at": None, "poll_error": None}
-    assert data["settings"] == {"prs": 0, "github_token": False, "alert_webhook": False}
+    assert data["settings"] == {"prs": 0, "github_token": False, "github_auth": "none", "alert_webhook": False}
 
     _write(shop, ".github/workflows/review.yml", ACTION)
     ci = dashboard.refresh([str(shop)], str(out))["repos"][0]["ci"]
@@ -304,7 +304,7 @@ def test_settings_show_how_each_repo_is_reviewed(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     s = dashboard.refresh([str(shop)], str(out), prs=5, fetch=_fetch(),
                           alert_webhook="https://hooks.example/x")["settings"]
-    assert s == {"prs": 5, "github_token": True, "alert_webhook": True}
+    assert s == {"prs": 5, "github_token": True, "github_auth": "token", "alert_webhook": True}
 
 
 def _policy_file(path, rules, runner="bot"):
