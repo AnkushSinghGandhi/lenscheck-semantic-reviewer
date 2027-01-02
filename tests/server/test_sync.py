@@ -137,6 +137,19 @@ def test_worker_once_runs_sync_poll_refresh_and_survives_a_failing_step(tmp_path
     assert calls[-1][2] == 0                                                  # no backfill once data exists
 
 
+def test_worker_once_exits_nonzero_when_a_step_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(dashboard, "monitored_specs", lambda *a, **k: (["/x/shop"], {"acme/shop": {}}))
+    monkeypatch.setattr(dashboard, "poll", lambda *a, **k: None)
+    monkeypatch.setattr(dashboard, "refresh", lambda *a, **k: {})
+    out = tmp_path / "out"
+    assert dashboard.worker("file:/p.json", str(tmp_path / "c"), str(out), once=True) == 0   # clean run
+
+    def bad_poll(*a, **k):
+        raise RuntimeError("github is down")
+    monkeypatch.setattr(dashboard, "poll", bad_poll)
+    assert dashboard.worker("file:/p.json", str(tmp_path / "c"), str(out), once=True) == 1   # partial run
+
+
 def test_the_cli_has_sync_and_worker(tmp_path, monkeypatch):
     seen = {}
     monkeypatch.setattr(dashboard, "worker", lambda policy, clone_dir, out, **k: seen.update(
