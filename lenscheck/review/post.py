@@ -26,6 +26,8 @@ import subprocess
 import sys
 from urllib.parse import quote
 
+from lenscheck import ghauth
+
 MARKER = "<!-- semantic-review -->"
 MAX_INLINE = 10          # inline review comments per PR, worst first
 # One triage label per severity tier — the PR's worst signal picks exactly one.
@@ -35,8 +37,13 @@ _SEV_ORDER = ["🔴", "🟠", "🟡", "🟢"]
 
 
 def gh_api(args, input_text=None):
-    return subprocess.run(["gh", "api", *args], input=input_text, text=True,
-                          capture_output=True)
+    kw = {}
+    if ghauth.app_configured():
+        tok = ghauth.github_token()
+        if tok:
+            kw["env"] = dict(os.environ, GH_TOKEN=tok)
+    return subprocess.run(["gh", "api", *args], input=input_text, text=True, encoding="utf-8",
+                          capture_output=True, **kw)
 
 
 def post_sticky(repo, pr, body_file, dry):

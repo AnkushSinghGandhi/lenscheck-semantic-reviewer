@@ -1,4 +1,4 @@
-"""The hosted dashboard in a real browser: every view loads with no JS error, Audit refreshes, an Impact report's
+"""The hosted dashboard in a real browser: every view loads with no JS error, Findings refreshes, a review's
 drill-down buttons land on the right view, and a new commit shows as stale until Refresh.
 
 Drives headless Chrome over the DevTools protocol against a dashboard on two local bare repos, with the real
@@ -27,7 +27,7 @@ websockets = pytest.importorskip("websockets")
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
 pytestmark = pytest.mark.skipif(not CHROME, reason="no Chrome to drive")
 
-VIEWS = ["overview", "prs", "impact", "audit", "repos", "shared", "pii", "inv", "flow", "map", "crossrepo",
+VIEWS = ["overview", "prs", "impact", "audit", "tracked", "shared", "pii", "inv", "flow", "map", "crossrepo",
          "alerts", "settings"]
 INV = [{"id": "auth-before-write", "statement": "Authenticated access before any DB write", "severity": "critical",
         "baseline_exceptions": [], "confirmed": True}]
@@ -193,8 +193,11 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
                 await b.wait(f"!document.getElementById('s-{v}').hidden", 10)
             await asyncio.sleep(1)
             assert b.errors == [], b.errors
+            # the old Repositories page lives in the Overview now; its link still lands somewhere
+            await b.js("location.hash='repos'")
+            await b.wait("!document.getElementById('s-overview').hidden", 10)
 
-            # the Impact report of feat against main, and its drill-downs
+            # the review of feat against main, and its drill-downs
             await b.js("location.hash='impact?repo=acme/shop&base=main&head=feat'")
             await b.wait("document.querySelector('#impactRoot .verdict .big')", 180)
             assert await b.js("!!document.querySelector('#impactRoot .verdict .sev.crit')")      # the verdict's severity
@@ -229,7 +232,7 @@ def test_the_dashboard_in_a_browser(site, chrome, monkeypatch):
             assert not await b.js("!!document.querySelector('#s-flow .ip-others input')")   # Claude: local only
             assert head and b.errors == [], b.errors
 
-            # Audit: add, see the rows, refresh
+            # Findings: add, see the rows, refresh
             await b.js("location.hash='audit?targets=acme/shop'")
             await b.wait("document.querySelector('#auditRoot tbody tr td code')", 180)
             await b.js("[...document.querySelectorAll('#auditRoot .au-row button')].find(x=>x.innerText==='Refresh').click()")
@@ -416,7 +419,7 @@ def test_local_serve_opens_the_same_dashboard_on_this_machines_repo(local_site, 
             await b.call("Runtime.enable")
             await b.call("Page.enable")
             await b.go(local_site["url"] + "/dashboard")
-            # no dashboard data: the tools, landing on the Impact report of this repo
+            # no dashboard data: the tools, landing on Review changes for this repo
             await b.wait("!document.getElementById('s-impact').hidden", 20)
             await b.wait("document.querySelector('#impactRoot input')", 20)
             assert await b.js("document.querySelector('#impactRoot input').value") == local_site["repo"]
@@ -451,10 +454,11 @@ def test_app_scroll_and_pointer_tooltips(site, chrome):
             await b.call("Runtime.enable")
             await b.call("Emulation.setDeviceMetricsOverride", width=1280, height=510, mobile=False, deviceScaleFactor=1)
             await b.go(site["url"] + "/dashboard?app")
-            await b.wait("document.querySelector('#c-bar g rect')", 15)
+            await b.wait("document.querySelector('#scoreboard .scope-link')", 15)
             frame = """['nav.top','#sections'].map(s=>document.querySelector(s).getBoundingClientRect().top)"""
             initial = await b.js(frame)
-            for view, selector in [("overview", "#c-bar g rect"), ("shared", ".mx td[tabindex]")]:
+            # one snapshot draws no trend line, so the shared-tables matrix carries the pointer check
+            for view, selector in [("shared", ".mx td[tabindex]")]:
                 if view == "shared":
                     await b.js("document.querySelector('[data-s=shared]').click()")
                     await b.wait("!document.querySelector('#s-shared').hidden && !document.querySelector('main').scrollTop", 10)
@@ -478,7 +482,7 @@ def test_app_scroll_and_pointer_tooltips(site, chrome):
     asyncio.run(run())
 
 
-def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local_site, chrome, monkeypatch):
+def test_the_app_window_has_app_chrome_and_the_browser_tab_keeps_its_keys(local_site, chrome, monkeypatch):
     opened = []
     monkeypatch.setattr(serve.webbrowser, "open", lambda url, new: opened.append(url) or True)
     shown = "getComputedStyle(document.querySelector('%s')).display!=='none'"
@@ -489,29 +493,32 @@ def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local
             b = Browser(ws)
             await b.call("Runtime.enable")
             await b.call("Page.enable")
-            # a browser tab: the website footer, no About, the browser's keys
+            # a browser tab: Help instead of About, search, and only Ctrl+K and ? taken from the browser
             await b.go(local_site["url"] + "/dashboard")
             await b.wait("!document.getElementById('s-impact').hidden", 20)
-            assert await b.js(shown % ".credit") and not await b.js(shown % "#aboutBtn")
+            assert await b.js(shown % "#hostHelp") and not await b.js(shown % "#aboutBtn")
             assert not await b.js("!!document.querySelector('meta[name=theme-color]')")   # the browser's own colours
+            assert await b.js(shown % "#commands")
+            assert await b.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'2',ctrlKey:true,bubbles:true,cancelable:true}))")
             await b.js(key % "k")
-            assert not await b.js("document.getElementById('palette').open")
+            await b.wait("document.getElementById('palette').open", 5)
+            await b.js("document.getElementById('palette').close()")
             question = "new KeyboardEvent('keydown',{key:'?',shiftKey:true,bubbles:true})"
             await b.js(f"document.dispatchEvent({question})")
-            assert not await b.js("document.getElementById('shortcuts').open")
-            assert not await b.js(shown % "#commands")
+            assert await b.js("document.getElementById('shortcuts').open")
+            await b.js("document.getElementById('shortcuts').close()")
             assert await b.js("getComputedStyle(document.querySelector('main')).overflowY==='visible'")
             # Observe the default action after the dashboard's handlers, then cancel the real navigation.
             assert await b.js("""new Promise(done=>{
                 window.addEventListener('click',e=>{done(!e.defaultPrevented);e.preventDefault()},{once:true});
-                document.querySelector('.credit a').click();
+                document.querySelector('#hostHelpMenu a[href^=http]').click();
             })""")
 
             # the app window: About instead of the footer, a title per view, the palette and Ctrl+1…9
             await b.go(local_site["url"] + "/dashboard?app")
             await b.wait("!document.getElementById('s-impact').hidden", 20)
-            assert not await b.js(shown % ".credit") and await b.js(shown % "#aboutBtn")
-            assert await b.js("document.title") == "Lenscheck — Impact report"
+            assert not await b.js(shown % "#hostHelpWrap") and await b.js(shown % "#aboutBtn")
+            assert await b.js("document.title") == "Lenscheck — Review changes"
             # the title bar takes the top bar's colour, in either theme
             frame = "document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.querySelector('nav.top')).backgroundColor"
             assert await b.js(frame)
@@ -529,7 +536,7 @@ def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local
             await b.js(f"document.dispatchEvent({question})")
             assert await b.js("document.querySelector('#shortcuts').open")
             keys = await b.js("document.querySelector('#keyList').innerText")
-            assert all(k in keys for k in ["Ctrl+K", "Ctrl+R", "Ctrl+1", "Impact report", "?", "Audit"])
+            assert all(k in keys for k in ["Ctrl+K", "Ctrl+R", "Ctrl+1", "Review changes", "?", "Findings"])
             assert await b.js("""[...document.querySelectorAll('.nav-item[data-s]:not([hidden])')].slice(0,9)
                 .every((button,i)=>[...document.querySelectorAll('#keyList div')].some(row=>
                     row.querySelector('dt').textContent===button.querySelector('.lbl').textContent &&
@@ -544,8 +551,8 @@ def test_the_app_window_has_app_chrome_and_the_browser_tab_stays_as_it_was(local
             await b.wait("document.getElementById('palette').open", 5)
             assert await b.js("""[...document.querySelectorAll('#palList [role=option]')]
                 .every(item=>item.querySelector('.ico')?.getBBox().width>0)""")
-            await b.js("const q=document.getElementById('palQ');q.value='audit';q.dispatchEvent(new Event('input'))")
-            assert await b.js("document.querySelector('#palList li').innerText.startsWith('Audit')")
+            await b.js("const q=document.getElementById('palQ');q.value='findings';q.dispatchEvent(new Event('input'))")
+            assert await b.js("document.querySelector('#palList li').innerText.startsWith('Findings')")
             await b.js("document.getElementById('palQ').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
             await b.wait("!document.getElementById('s-audit').hidden && !document.getElementById('palette').open", 10)
             await b.js(key % "1")

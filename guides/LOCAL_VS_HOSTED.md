@@ -5,7 +5,7 @@ Lenscheck has one web UI, the dashboard. You start it in one of two ways:
 - **`lenscheck serve`** on your own machine. It reads the repos on your disk as they are.
 - **`lenscheck dashboard serve`** on a server for your team. It keeps its own clones of your GitHub repos.
 
-The pages are the same code: the Impact report, Audit, Repo map, Flow, Cross-repo and the rules work the same
+The pages are the same code: Review changes, Findings, Repo map, Trace flow, Architecture and Repository rules work the same
 way in both. What differs is where the repos come from and who can open the page.
 
 ```
@@ -22,19 +22,19 @@ way in both. What differs is where the repos come from and who can open the page
 | A repo is | a path on this machine, or a git URL (cloned once into a cache) | `owner/name`, cloned by the server |
 | Before an analysis | nothing: your working copy is never fetched, reset or checked out | its clone is fetched |
 | An empty branch means | your working tree, uncommitted changes included | the default branch |
-| Overview, PR feed and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
+| Overview, Pull requests and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file you started the server with | opens a pull request on the repo's `.lenscheck/invariants.json` |
 | **Ask AI** on a trace | yes (optional agent) | no |
 | Who can open it | this machine only, unless you add a token or an SSO proxy | your team through SSO; the data is trimmed per role on the server |
 | Saved results | `~/.cache/lenscheck/results` | `<dashboard dir>/results` |
 
-The same Impact report, side by side: on the left a branch of a working copy on a laptop, on the right the
+The same review, side by side: on the left a branch of a working copy on a laptop, on the right the
 team server with `acme/shop`. Note the repo field, the sidebar (only the tools until there is dashboard data)
 and **Reach into** (the other repos the team server watches).
 
 | `lenscheck serve` | `lenscheck dashboard serve` |
 |---|---|
-| ![lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the Impact report of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
+| ![lenscheck serve: the review of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the review of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
 
 ---
 
@@ -50,7 +50,7 @@ cd ~/code/shop
 lenscheck serve                 # opens http://127.0.0.1:8765/dashboard
 ```
 
-The page opens on the Impact report with this repo filled in. Click **Choose repo** to search recent
+The page opens on **Review changes** with this repo filled in. Click **Choose repo** to search recent
 repositories or **Browse folders…** to select a Git checkout on your computer. Select the folder that contains
 `.git`. You can also paste a path or Git URL. Folder browsing requires a local desktop with Zenity, KDialog
 or Python's Tkinter. The team dashboard lists the server's available clones and accepts `owner/name`.
@@ -69,7 +69,7 @@ lenscheck serve --repo https://github.com/acme/shop --pr 481     # GITHUB_TOKEN 
 `.lenscheck/journeys` or `.flows`, and leave the branch empty: the trace reads your working tree, and the page
 says *dirty* when it has changes git doesn't have yet. In a local session, tick **Offer AI explanations**
 to preview a single-repository trace and choose whether to send the prompt. Refreshing a trace never contacts
-an agent. **Repo map** and **Audit** read the working tree the same way.
+an agent. **Repo map** and **Findings** read the working tree the same way.
 
 ![lenscheck serve: a saved journey traced on the working tree, marked dirty](../docs/images/readme/local-flow.png)
 
@@ -79,7 +79,7 @@ an agent. **Repo map** and **Audit** read the working tree the same way.
 lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
 ```
 
-Reload the page: the Overview, Repositories, Shared tables, PII inventory and Invariants appear next to the tools.
+Reload the page: the Overview, Architecture, Personal data and Repository rules appear next to the tools.
 Run `refresh` again to update the numbers. Your working copies stay as they are.
 
 **5. Make a discovered rule a team rule (optional).** Start the server with the rules file it may write:
@@ -88,7 +88,7 @@ Run `refresh` again to update the numbers. Your working copies stay as they are.
 lenscheck serve --invariants .lenscheck/invariants.json
 ```
 
-In **Invariants**, **Find its rules** walks the repo's history (a rule needs some history to show up). **Confirm →**
+In **Repository rules**, **Find its rules** walks the repo's history (a rule needs some history to show up). **Confirm →**
 adds the rule to that file. Commit it: a review checks the rules of its base branch, so the rule is enforced once
 the commit is merged.
 
@@ -110,25 +110,48 @@ local server on the loopback interface and opens a 1340 × 980 window with syste
 Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
 links open in your default browser.
 
+On macOS (Apple silicon), download the app from the latest release: `Lenscheck-latest-macos-arm64.dmg`. Git must be installed. The app is not code-signed yet, so the first launch shows a warning: open **System Settings → Privacy & Security** and choose **Open Anyway**. On an Intel Mac, or if you prefer Python, install with `pipx install lenscheck-semantic-reviewer` (Python 3.9 or newer) and run `lenscheck serve --desktop`. The macOS and Windows apps open in their own window. On Windows that window needs the Microsoft Edge WebView2 runtime; without it the app opens a browser window instead. With pip or pipx, install `lenscheck-semantic-reviewer[app]` for that window; without it, and on Linux, the window opens in Chrome, Edge, Brave or Chromium when one is installed, otherwise in a browser tab. On 64-bit Windows, download and run `Lenscheck-latest-windows-x64-setup.exe`. It installs for your user only, with no admin prompt, and adds **Lenscheck** to the Start menu. Git for Windows must be installed. The installer is not code-signed yet, so SmartScreen shows **Windows protected your PC**: choose **More info** and then **Run anyway**.
+
 Use **Choose repo** for a checkout or enter its path or Git URL. **Add repo** leaves the others open.
 Workspace membership, branch choices, comparison bases and the selected scope are saved in
-`~/.config/lenscheck/workspace.json` (under `XDG_CONFIG_HOME` when configured). The **•••** menu
-lets you compare a branch with a base or remove a checkout from the workspace. This leaves its files alone.
+`~/.config/lenscheck/workspace.json` (under `XDG_CONFIG_HOME` when configured). Each repository's **⋯**
+menu opens its map, saved APIs and rules, and **Branch and comparison…** compares a branch with a base or
+removes the checkout from the workspace. Removing leaves its files alone.
 
-**Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes. A URL may need
-a clone or fetch during a scan. Only current results contribute to Critical and High counts.
-Select a count to open the matching **Findings**. Stale and failed scans keep their last report available.
-**Tracked by me** verifies a fix only after a complete audit of the current revision. If a file fails
+The sidebar has three groups: **Workspace** (Overview, Review changes, Findings), **Code** (Repo map, Trace
+flow, Architecture, Repository rules) and **Saved** (Saved APIs, Saved traces, Notes). The top bar holds the
+search (**Ctrl+K**), **Scan activity**, **Preferences** and **Help**.
+
+**Overview** reads saved local audits. Select **Scan** or **Scan all** to analyze changes; a scan also
+refreshes that checkout's **Repo map**. A URL may need a clone or fetch during a scan. Only current results
+contribute to Critical and High counts. Select a count in the summary strip to open the matching
+**Findings**. Stale and failed scans keep their last report available.
+**Tracked by me**, a tab in **Findings**, verifies a fix only after a complete audit of the current revision. If a file fails
 to parse or the checkout changes during a recheck, fix the problem and recheck. A later complete scan
 reopens a verified finding if it appears again. A stored team dashboard never enables team administration
 in the desktop window. A configured policy still applies to analysis. Repository rules are read-only here.
 
+### Skip files Python cannot parse
+
+A file Python cannot parse, such as a stray copy or old Python 2 code, marks every scan of its repository
+**Incomplete**. Select **Why?** on the repository row to see the files, then **Skip these files**. Lenscheck
+adds them to `ignore_paths` in that checkout's `.lenscheck/config.json` and scans again. An endpoint whose
+code is in a skipped file shows an unknown login, never a safe one, and the row says how many files were
+skipped. To undo, choose **Skipped files…** in the repository's **⋯** menu. Commit the config to share it
+with your team, or add `.lenscheck/` to `.git/info/exclude` to keep it on this computer.
+
+### Choose a mode
+
+**Preferences → Mode** sets how every local scan and review ranks a login Lenscheck could not see:
+**Strict** (Critical), **Balanced** (High, "verify", the default) or **Quiet** (a review shows only Critical
+and High). A connected team policy still decides for the repositories it names a mode for. Select **Scan all
+now** after changing it to update existing results.
+
 ### Adjust the workspace
 
-Drag the right edge of the sidebar, the gaps between **Overview** tiles, or the divider between
-**Needs attention** and **Tracked by me**. To use the keyboard, focus a divider with Tab and press
-the left or right arrow. Double-click a divider or press Enter to reset its row or the sidebar.
-The app saves widths in local browser storage. At narrow widths, the layout stacks automatically.
+Drag the right edge of the sidebar, or focus it with Tab and press the left or right arrow. Double-click it
+or press Enter to reset it. The app saves the width in local browser storage. At narrow widths, the layout
+stacks automatically.
 
 ### Switch repository maps
 
@@ -141,7 +164,7 @@ or rebuild a cleared result. Switching tabs in **Saved APIs** keeps you in saved
 ### Try incremental analysis
 
 **Preferences → Incremental analysis (Beta)** is off by default. The choice applies to all
-local working-tree maps in this workspace, including watchlist map refreshes. It survives a restart.
+local working-tree maps in this workspace, including map refreshes for watched APIs. It survives a restart.
 The first scan without a usable snapshot runs in full. Later maps can reuse unchanged endpoints from
 a local cache. The map shows how many entries it reused or why it ran a full analysis.
 
@@ -152,7 +175,7 @@ change reviews and scans of named branches keep their full analysis.
 
 ### Report an issue
 
-Choose **Report an issue** in the sidebar or search for it with **Ctrl+K**. GitHub opens the public
+Choose **Report an issue** in the **Help** menu (**?** in the top bar) or search for it with **Ctrl+K**. GitHub opens the public
 issue forms for bugs, incorrect findings and feature requests. **Email the maintainer** opens a draft
 in your email app. If you have no mail app configured, use **Copy email** instead. You decide what to
 include and when to submit. Remove sensitive details before sharing. For security issues, use the
@@ -169,8 +192,8 @@ If a working tree changes, refresh the report before opening source again.
 
 ### Save and watch an API
 
-In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from the
-**Saved APIs** tab or the **Saved APIs** link on its repository row in **Overview**.
+In **Repo map**, expand an HTTP endpoint and select **Bookmark API**. Reopen it from **Saved APIs** in the
+sidebar or **Saved APIs** in its repository's **⋯** menu in **Overview**.
 The desktop app keeps every version of the graph, evidence locations and analysis revision in
 `history.db` beside `workspace.json`, readable only by you. A version omits source files and survives
 cache cleanup. Bookmarks from an earlier release are imported once from `saved-apis.json`, which stays as it was.
@@ -199,14 +222,15 @@ baseline, reviewed, latest and note-linked versions stay) before you confirm.
 
 ### Find and keep local evidence
 
-Use **Global search** or type a query into **Ctrl+K** and choose **Search workspace**. Search reads
+Type a query into **Ctrl+K** and choose its last row, **Search workspace for …**. Search reads
 the last maps and findings for the configured branches, plus saved APIs, traces and personal notes.
 Results include endpoint handlers, models and tables represented in the map. A missing map is listed
 separately. Filter by checkout, type, HTTP method and severity. **Open evidence** reads the exact
 revision shown in the results. Back restores your query and filters. Searches and saved reads run no
 analysis. Open **Repo map** to build or refresh a missing map.
 
-**Library** brings together saved APIs, watched APIs, saved traces, notes and scan history. Use
+The **Saved** group holds saved APIs (**All** or **Watched**), saved traces and notes; **Scan activity** in
+the top bar lists recent scans. Use
 **Save trace** on a single-repository flow to keep its overview, steps and timeline. Reopening a saved
 trace works after the result cache is cleared. Snapshots omit embedded source excerpts and screenshots.
 **Add note** attaches local text to a finding, endpoint, saved API or saved trace. Notes keep the recorded
@@ -229,7 +253,7 @@ Existing histories stay separate.
 
 Choose **Manage collections** in the repository selector. Name a collection, check the repositories
 and save. A checkout can appear in several collections. Use the same menu to rename, duplicate or
-delete a collection. The selected collection filters Overview, Findings, Library and Global search.
+delete a collection. The selected collection filters Overview, Findings, the Saved pages and search.
 Review the checkout list before any multi-repo scan. Deleting a collection leaves the repositories intact.
 
 ### Explore relationships and coverage
@@ -299,7 +323,7 @@ each citing IDs in the prompt.
 
 The separate `lenscheck flow --explain` CLI command retains its own Claude settings and may include source excerpts.
 
-Press **?** outside a text field or choose **Keyboard shortcuts** in the command palette.
+Press **?** outside a text field, or choose **Keyboard shortcuts** in the **Help** menu or the command palette.
 **Ctrl+K** opens the palette, **Ctrl+1** through **Ctrl+9** select the first nine visible views
 and **Ctrl+R** reloads the data. A regular browser tab keeps its usual shortcuts.
 
@@ -343,7 +367,7 @@ the user's groups; the settings file maps them to five roles (viewer, engineer, 
 server trims the data per role, so a viewer never even receives per-endpoint detail.
 
 **4. What the team gets.** The Overview with the risk trend of every repo (and **Refresh**), the PR feed, and the
-Impact report of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
+review of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
 
 ![lenscheck dashboard serve: the Overview of every repo, with Refresh](../docs/images/readme/dashboard-overview.png)
 

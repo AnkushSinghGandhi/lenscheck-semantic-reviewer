@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from urllib.parse import urlencode
 
 import pytest
@@ -397,6 +398,7 @@ def test_assistant_needs_a_current_preview_and_never_changes_the_result(tmp_path
     assert runner.store.get(*jobs_mod.target(spec)) == report
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs shell-script stand-ins as executables")
 def test_assistance_cli_is_isolated_and_receives_only_the_preview(tmp_path, monkeypatch):
     from lenscheck.server import agents
     import threading
@@ -538,7 +540,8 @@ def test_watched_api_keeps_versions_and_reports_a_new_write_until_reviewed(tmp_p
     stop(restarted)
     again = request(restarted, "compare", id=item["id"], before=first["latest_id"], after=item["latest_id"])
     assert again["changes"] == diff["changes"]
-    assert oct(os.stat(tmp_path / "history.db").st_mode & 0o777) == "0o600"
+    if os.name != "nt":                                   # POSIX file modes
+        assert oct(os.stat(tmp_path / "history.db").st_mode & 0o777) == "0o600"
 
 
 def test_saved_apis_stay_readable_when_history_cannot_load(tmp_path, repo, stop, monkeypatch):
@@ -730,7 +733,8 @@ def test_desktop_library_uses_retained_evidence_and_checkout_boundaries(tmp_path
     note = library("note", kind="trace", title="purge", text="check access", ref=key, sha=rec["sha"])[1]["id"]
     assert library("note", id=note, text="verify permissions")[0] == 200
     path = tmp_path / "library.db"
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":                                   # POSIX file modes
+        assert path.stat().st_mode & 0o777 == 0o600
     index = library("index")[1]["map"]
     row = next(row for row in index["rows"] if "Order" in row["symbols"])
     evidence = dict(kind="map", sha=index["sha"], evidence=row["evidence"])

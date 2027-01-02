@@ -76,3 +76,39 @@ def test_django_auth_outside_permission_classes_is_not_open(repo):
 def test_aliased_base_view_inherits_its_permissions(repo):
     ep = by_route(analyze_repo(repo), "Aliased")
     assert "ApiKeyPermission" in auth_str(ep) and "inherited from KeyedAPIView" in auth_str(ep)
+
+
+def test_delegating_decorators_only_count_a_resolved_login_gate(tmp_path):
+    _write(tmp_path, "settings.py", "REST_FRAMEWORK = {}\n")
+    _write(tmp_path, "app/gates.py",
+           "from django.core.exceptions import PermissionDenied\n"
+           "def staff_required(view):\n"
+           "    def inner(request):\n"
+           "        if not request.user.is_staff: raise PermissionDenied\n"
+           "        return view(request)\n"
+           "    return inner\n"
+           "def personalize(view):\n"
+           "    def inner(request):\n"
+           "        request.theme = request.user.theme\n"
+           "        return view(request)\n"
+           "    return inner\n")
+    _write(tmp_path, "app/views.py",
+           "from django.views.decorators.cache import cache_page\n"
+           "from .gates import staff_required, personalize\n"
+           "def admin_page(view): return staff_required(cache_page(60)(view))\n"
+           "def dashboard(view): return admin_page(view)\n"
+           "def themed(view): return personalize(view)\n"
+           "def optional(view, staff_required=personalize): return staff_required(view)\n"
+           "def cycle(view): return other(view)\n"
+           "def other(view): return cycle(view)\n"
+           "@dashboard\ndef settings_view(request): pass\n"
+           "@themed\ndef home(request): pass\n"
+           "@optional\ndef profile(request): pass\n"
+           "@cycle\ndef loop(request): pass\n")
+    _write(tmp_path, "app/urls.py", "from django.urls import path\nfrom . import views\n"
+           "urlpatterns = [path('settings/', views.settings_view), path('home/', views.home),\n"
+           "               path('profile/', views.profile), path('loop/', views.loop)]\n")
+    eps = analyze_repo(str(tmp_path))
+    assert auth_str(by_route(eps, "settings")) == "@dashboard (custom)"
+    for route in ("home", "profile", "loop"):
+        assert is_open(by_route(eps, route)), route

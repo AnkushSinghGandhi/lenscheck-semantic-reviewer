@@ -148,7 +148,7 @@ class Endpoint:
 
 # ---- repo config -----------------------------------------------------------------------
 
-CONFIG_PATH = os.path.join(".lenscheck", "config.json")
+CONFIG_PATH = ".lenscheck/config.json"   # "/" works as a path on Windows too, and reads the same in messages
 AUTH_KINDS = ("login", "app-key")
 CONFIG_LOGIN = "login per your config"       # the note on an endpoint whose login only the config vouches for
 CONFIG_SKIPPED = "its code is in a file your config skips: "   # + the file (ignore_paths)
@@ -1309,6 +1309,7 @@ class FactCollector(ast.NodeVisitor):
         self.write_cols = {}   # (model, file, line) -> set of column names, or None = written, cols unknown
         self.where_only = set()  # ids of filter()/exclude() Call nodes that are only an UPDATE/DELETE
                                  # WHERE clause (no SELECT) — their read must not be recorded
+        self.twilio_lookups = set()  # resource selectors already reported with their final method
         self.external = []     # (root, dest, file, line)
         self.async_ = []       # (mechanism, target, file, line)
         self.pii = []          # (attr, file, line)
@@ -1406,7 +1407,7 @@ class FactCollector(ast.NodeVisitor):
         if not (isinstance(expr.value, ast.Name) and expr.value.id in ("self", "cls") and self.self_type
                 and self.index is not None):
             return None
-        return _self_attr_types(self.index, self.self_type, os.path.join(self.index.root, self.file)).get(expr.attr)
+        return _self_attr_types(self.index, self.self_type, _abs(self.index, self.file)).get(expr.attr)
 
     def _typed_model(self, expr):
         """The repo model a receiver holds: `self` in a model method, or a local typed by an ORM fetch."""
@@ -1558,7 +1559,7 @@ class FactCollector(ast.NodeVisitor):
             sub, meth = _subscript_objects(f)
             if sub and isinstance(sub.value, ast.Name) and meth in ORM_READ | ORM_WRITE:
                 models = self.index.model_map(sub.value.id,
-                                              near=os.path.join(self.index.root, self.file))
+                                              near=_abs(self.index, self.file))
                 if models:
                     self.maybe_db.append((models, "write" if meth in ORM_WRITE else "read", fl, ln))
         if model and method:
@@ -1746,26 +1747,33 @@ class FactCollector(ast.NodeVisitor):
                 self.external.append((f"{root}.{f.attr}", _dest_of(node, self.str_vars), fl, ln))
             else:                               # a call on a variable that holds an outside client / mail object
                 c = self.ext_clients.get(_receiver_key(f.value) or "")
-                # Twilio exposes operations through a resource, e.g. client.messages.create().
-                if not c and isinstance(f.value, ast.Attribute):
-                    receiver = f.value.value
+                # client.messages.create() and client.messages(sid).fetch() each make one call.
+                # shortcut: only one resource level is tracked, not chains such as client.api.v2010.accounts.
+                destination = node
+                resource = f.value.func if isinstance(f.value, ast.Call) else f.value
+                if not c and isinstance(resource, ast.Attribute):
+                    receiver = resource.value
                     owner = self.ext_clients.get(_receiver_key(receiver) or "")
                     if not owner and isinstance(receiver, ast.Call):
                         owner = _client_of(receiver, self.index,
-                                           os.path.join(self.index.root, self.file) if self.index else None)
+                                           _abs(self.index, self.file) if self.index else None)
                     if owner and owner[0] == "twilio":
-                        c = owner
+                        c = (f"twilio.{resource.attr}", owner[1])
+                        if isinstance(f.value, ast.Call):
+                            self.twilio_lookups.add(f.value)
+                            destination = f.value
                 if not c and isinstance(f.value, ast.Call):
                     c = _client_of(f.value, self.index,
-                                   os.path.join(self.index.root, self.file) if self.index else None)
+                                   _abs(self.index, self.file) if self.index else None)
                     c = c or self._kafka_client(f.value) or self._repo_client(f.value)
                 if not c and isinstance(f.value, ast.Attribute) and self._self_service(f.value):
                     svc = self._self_service(f.value)
-                    sfile = self.index.find_class(svc, near=os.path.join(self.index.root, self.file))[1]
+                    sfile = self.index.find_class(svc, near=_abs(self.index, self.file))[1]
                     lib = _http_lib(self.index, svc, sfile) if sfile else None
                     c = (lib, _HTTP_VERBS) if lib else None
-                if c and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
-                    self.external.append((f"{c[0]}.{f.attr}", "email" if c[0] == "mail" else _dest_of(node, self.str_vars), fl, ln))
+                if c and node not in self.twilio_lookups and (c[1] is None or f.attr in c[1]) and f.attr not in _CLIENT_SETUP:
+                    dest = "email" if c[0] == "mail" else _dest_of(destination, self.str_vars)
+                    self.external.append((f"{c[0]}.{f.attr}", dest, fl, ln))
                     if c[0] in _KAFKA_PRODUCERS:
                         kafka_sink = f"{c[0]}.{f.attr}"
             es = self._es_call(node, f) if len(self.external) == n_ext else None
@@ -1776,11 +1784,11 @@ class FactCollector(ast.NodeVisitor):
                 self.external.append((f"mail.{f.id}", "email", fl, ln))
             elif f.id[:1].islower() and self.index is not None and any(      # `bulk(es, actions)` from elasticsearch.helpers
                     m.split(".")[0] in _ES_LIBS for (m, _o, _l) in self.index.from_imports.get(
-                        os.path.join(self.index.root, self.file), {}).get(f.id, ())):
+                        _abs(self.index, self.file), {}).get(f.id, ())):
                 self.external.append((f"elasticsearch.{f.id}", "?", fl, ln))
             elif f.id == "urlopen" and self.index is not None and any(
                     m.startswith("urllib") for (m, _o, _l) in self.index.from_imports.get(
-                        os.path.join(self.index.root, self.file), {}).get("urlopen", ())):
+                        _abs(self.index, self.file), {}).get("urlopen", ())):
                 self.external.append(("urllib.urlopen", _dest_of(node, self.str_vars), fl, ln))
         # async: threading.Thread(target=fn)
         if _is_threading_thread(f):
@@ -1883,7 +1891,7 @@ class FactCollector(ast.NodeVisitor):
         if not isinstance(call, ast.Call) or self.index is None:
             return None
         f = call.func
-        imps = self.index.from_imports.get(os.path.join(self.index.root, self.file), {})
+        imps = self.index.from_imports.get(_abs(self.index, self.file), {})
         if isinstance(f, ast.Name):
             refs = [(m.split(".")[0], orig) for (m, orig, level) in imps.get(f.id, ()) if not level]
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id not in imps:
@@ -1902,7 +1910,7 @@ class FactCollector(ast.NodeVisitor):
         `self.build_session()` → SafeSession)."""
         if not isinstance(call, ast.Call) or self.index is None:
             return None
-        near = os.path.join(self.index.root, self.file)
+        near = _abs(self.index, self.file)
         f, c = call.func, _ctor_name(call)
         cfile = near
         if c and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):     # `http.SafeSession()`
@@ -1927,7 +1935,7 @@ class FactCollector(ast.NodeVisitor):
     def _note_client(self, target, value):
         v = value.value if isinstance(value, ast.Await) else value
         c = _client_of(v, self.index,
-                       os.path.join(self.index.root, self.file) if self.index is not None else None) \
+                       _abs(self.index, self.file) if self.index is not None else None) \
             or self._kafka_client(v) or self._repo_client(v)
         key = _receiver_key(target) if target is not None else None
         if c and key:
@@ -1960,7 +1968,7 @@ class FactCollector(ast.NodeVisitor):
             # a bare class alias: a later `link_model.objects.filter()` now resolves to the real model
         if not model and self.index is not None and len(node.targets) == 1 \
                 and isinstance(node.targets[0], ast.Name):
-            union = _class_union(self.index, node.value, os.path.join(self.index.root, self.file))
+            union = _class_union(self.index, node.value, _abs(self.index, self.file))
             if not union and isinstance(node.value, ast.Call):
                 fn, ffile, _ = self._resolve_callee(node.value.func)
                 union = _return_classes(self.index, fn, ffile) if fn is not None else ()
@@ -2030,13 +2038,13 @@ class FactCollector(ast.NodeVisitor):
         # a parameter annotated with a model type resolves `param.save()` inside the body
         for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
             self.local_names.add(a.arg)          # a param (e.g. a callback) shadows any global name
-            lib = _anno_http(self.index, a.annotation, os.path.join(self.index.root, self.file)) \
+            lib = _anno_http(self.index, a.annotation, _abs(self.index, self.file)) \
                 if a.annotation is not None and self.index is not None else None
             if lib:                              # `session: SafeSession`: what it sends goes out
                 self.ext_clients[a.arg] = (lib, _HTTP_VERBS)
             m = _anno_model(a.annotation)
             if m and self.index is not None and self.index.find_class(m)[0] is None \
-                    and not _is_external_model(self.index, m, os.path.join(self.index.root, self.file)):
+                    and not _is_external_model(self.index, m, _abs(self.index, self.file)):
                 # `session: SessionDep` / `db: Session` is not a model: only a repo class names a table.
                 # An `Annotated[User, Depends(...)]` alias (`user: CurrentUser`) means its first type.
                 m = _annotated_aliases(self.index).get(m)
@@ -2234,7 +2242,7 @@ class FactCollector(ast.NodeVisitor):
             return self.inst_fields[key]
         if self.index is None:
             return None
-        near = os.path.join(self.index.root, self.file)
+        near = _abs(self.index, self.file)
         if isinstance(expr, ast.Name) and expr.id[:1].isupper() and expr.id not in self.known_models:
             return self.index.instance_const(expr.id, near=near)
         if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name) \
@@ -3390,11 +3398,11 @@ def _is_auth_mixin(name):
 _DENY = re.compile(r"PermissionDenied|Forbidden|Unauthori[sz]ed|NotAuthenticated|redirect_to_login")
 
 
-def _is_auth_gate(fn):
+def _is_auth_gate(fn, index=None, file=None, _seen=()):
     """A repo-defined decorator that reads the requesting user AND has a deny path (`raise
     PermissionDenied`, `HttpResponseForbidden`, `redirect_to_login`, or wraps a Django auth decorator).
     Both are required: calling an open view authed would hide a real hole.
-    shortcut: one level deep, a custom decorator that only delegates to another custom one reads open."""
+    shortcut: follow at most three direct returns of a local or explicitly imported decorator."""
     user = deny = False
     for n in ast.walk(fn):
         if isinstance(n, ast.Call) and _dotted(n.func).split(".")[-1] in DJANGO_AUTH_DECORATORS:
@@ -3404,7 +3412,32 @@ def _is_auth_gate(fn):
         nm = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
         if nm and (_DENY.search(nm) or nm in DJANGO_AUTH_DECORATORS):
             deny = True
-    return user and deny
+    if user and deny:
+        return True
+    if index is None or len(_seen) >= 3 or fn in _seen:
+        return False
+
+    # Only an unconditional `return gate(view)` (possibly wrapping the view) delegates the check.
+    body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    call = body[0].value if len(body) == 1 and isinstance(body[0], ast.Return) else None
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.args):
+        return False
+    params = fn.args.posonlyargs + fn.args.args
+    view, _ = _unwrap_view(call.args[0])
+    if not params or not isinstance(view, ast.Name) or view.id != params[0].arg:
+        return False
+    name = call.func.id
+    if any(isinstance(a, ast.arg) and a.arg == name for a in ast.iter_child_nodes(fn.args)):
+        return False
+    if name in index.from_imports.get(file, {}):
+        gate, owner = index.find_func_imported(name, file)
+    else:
+        gate, owner = index.find_func(name, near=file, toplevel_only=True)
+        if owner != file:
+            return False
+    if gate is None or _config_auth(index, gate.name) == "app-key":
+        return False
+    return _is_auth_gate(gate, index, owner, _seen + (fn,))
 
 
 _LOGIN_MIDDLEWARE = "django.contrib.auth.middleware.LoginRequiredMiddleware"   # only Django's own: never a namesake
@@ -3477,18 +3510,17 @@ def _deco_auth(decos, index=None):
         elif name in DJANGO_AUTH_DECORATORS:
             out.append(f"@{name}")
         elif name and index is not None:
-            fn, _ = index.find_func(name, toplevel_only=True)
-            if fn is not None and _is_auth_gate(fn):
+            fn, file = index.find_func(name, toplevel_only=True)
+            if fn is not None and _is_auth_gate(fn, index, file):
                 out.append(f"@{name} (custom)")
     return out
 
 
-def _check_permissions_gate(cls):
+def _check_permissions_gate(fn):
     """DRF `check_permissions()` overridden to reject anonymous callers before any branch on the method:
     `if not request.user.is_authenticated: raise PermissionDenied()` (awx). One that denies only on POST is not a
     login (D9: which method runs can't be read).
-    shortcut: the class's own override only, not a base's; upgrade when a repo puts it on a base view."""
-    fn = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "check_permissions"), None)
+    shortcut: only the effective repo override is read, not a check delegated to super()."""
     for st in fn.body if fn is not None else ():
         if not isinstance(st, ast.If) or st.orelse or any(
                 isinstance(n, ast.Attribute) and n.attr == "method" for n in ast.walk(st.test)):
@@ -3504,7 +3536,7 @@ def _check_permissions_gate(cls):
     return False
 
 
-def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
+def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None, check_permissions=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
     authn_gate = False
@@ -3530,7 +3562,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
     if hits:
         found = (found or []) + hits
-    if _check_permissions_gate(cls):        # it replaces the permission list's check, so an open list no longer opens it
+    # Pass the resolved override only on the view: a base must not restore a check the view replaced.
+    if _check_permissions_gate(check_permissions):
         found = [f for f in found or [] if not allows_anyone(f)] + ["check_permissions() rejects anonymous (custom)"]
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
@@ -4053,7 +4086,7 @@ def _analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_action
                         implicit_db += [(vmodel, k, vrel, vline) for k in kinds]
                         if verb not in ep.methods:
                             ep.methods.append(verb)
-        auth = _auth_of(cls, index, file=cfile)
+        auth = _auth_of(cls, index, file=cfile, check_permissions=class_methods.get("check_permissions"))
         if url_auth:
             auth = (auth or []) + url_auth
         drf = _is_drf_class(index, cls, cfile)
@@ -4684,7 +4717,12 @@ def _score_pii(agg) -> Edge:
 
 
 def _rel(index, path):
-    return os.path.relpath(path, index.root) if path else ""
+    return os.path.relpath(path, index.root).replace(os.sep, "/") if path else ""
+
+
+def _abs(index, rel):
+    """The native path of a `_rel` path, so it matches the index's keys on Windows too."""
+    return os.path.join(index.root, *rel.split("/"))
 
 
 # ---- top-level -----------------------------------------------------------------------
