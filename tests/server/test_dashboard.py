@@ -58,7 +58,7 @@ def test_single_repo_groups_by_app_and_still_finds_shared_tables(tmp_path):
     out = tmp_path / "out"
     data = dashboard.refresh([str(shop)], str(out))
 
-    on_disk = json.loads((out / "dashboard.json").read_text())
+    on_disk = json.loads((out / "dashboard.json").read_text(encoding="utf-8"))
     assert on_disk == data and data["schema"] == 1 and data["unit"] == "app"
     assert data["totals"]["repos"] == 1 and data["totals"]["endpoints"] == 2
     assert data["totals"]["crit"] == 1 and data["totals"]["open_writes"] == 1

@@ -211,11 +211,13 @@ def _rules_text(path, rev):
             return None
         return text if text.strip() else None
     r = subprocess.run(["git", "-C", path, "show", f"{rev}:.lenscheck/invariants.json"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     return r.stdout if r.returncode == 0 and r.stdout.strip() else None
 
 
 def main(argv):
+    from lenscheck.cli import utf8_stdout
+    utf8_stdout()
     with open(argv[1], encoding="utf-8") as f:
         work = json.load(f)
     with open(argv[2], "w", encoding="utf-8") as f:

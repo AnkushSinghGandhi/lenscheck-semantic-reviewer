@@ -1,5 +1,217 @@
 # Changelog
 
+## 5.10.0 — 2027-01-02
+
+The analysis is unchanged: no engine code changed since 5.9.0.
+
+### Changed
+
+- **The macOS and Windows apps open in their own window.** They no longer open in a Chrome window.
+  - The window uses the system web engine: WKWebView on macOS and WebView2 on Windows. It comes from
+    [pywebview](https://pywebview.flowrl.com/) 6.2.1.
+  - The Dock, Cmd-Tab and the taskbar now show Lenscheck, and the apps no longer need Chrome, Edge or Brave.
+  - If the window cannot start, the app opens a browser window as before. On Windows the app checks for the WebView2
+    runtime first, because without it pywebview would quietly use Internet Explorer, which cannot run the dashboard.
+    Linux keeps the browser window.
+  - With pip: `pipx install 'lenscheck-semantic-reviewer[app]'` adds the window to `lenscheck serve --desktop`. The
+    plain install is unchanged and has no dependencies ([#173]).
+  - The `.dmg` and the Windows installer are about 13 MB each, up from 10–11 MB, because they carry the libraries
+    the window needs.
+  - The Windows window was tested in CI only: the app builds, installs and loads its window backend and the WebView2
+    libraries.
+- **The apps carry the Lenscheck icon.** Before, they showed PyInstaller's default icon ([#172]).
+  - On macOS it is drawn on Apple's rounded-square grid.
+  - On Windows it is used for the app, the Start menu entry, the installer and the uninstaller.
+
+[#172]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/172
+[#173]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/173
+
+## 5.9.0 — 2027-01-02
+
+The analysis is unchanged: on the public evaluation repos, 5.9.0 gives byte-identical output to 5.8.0.
+
+### Added
+
+- **The desktop app on macOS and Windows.** Git must be installed. Neither app is code-signed yet, so the first
+  launch needs one extra click.
+  - macOS (Apple silicon): `Lenscheck-latest-macos-arm64.dmg`. Choose **Open Anyway** in System Settings → Privacy &
+    Security. On an Intel Mac, run `pipx install lenscheck-semantic-reviewer` and `lenscheck serve --desktop`
+    ([#159], [#162]).
+  - Windows (64-bit): `Lenscheck-latest-windows-x64-setup.exe` installs for your user only, with no admin prompt,
+    and adds Lenscheck to the Start menu. SmartScreen asks once: choose **More info** and then **Run anyway**
+    ([#170]).
+  - The folder picker uses each system's own dialog. The app window opens in Chrome, Edge, Brave or Chromium from
+    the standard install folders.
+  - `serve --desktop` reads `~/.config/lenscheck/app.env` on every OS, as plain `KEY=VALUE` lines.
+- **GitHub App login for the team dashboard.** Set `LENSCHECK_GITHUB_APP_ID`, `LENSCHECK_GITHUB_APP_KEY_FILE` and
+  `LENSCHECK_GITHUB_APP_INSTALLATION_ID`, and the dashboard reads GitHub with an installation token instead of a
+  personal `GITHUB_TOKEN`. GitHub expires each token after an hour; Lenscheck gets a new one before that. Settings
+  shows which login is in use and the last login error. `openssl` is needed; the Docker image has it ([#168]).
+
+### Changed
+
+- **The team dashboard gives each job one home**, like the desktop app ([#163]):
+  - Search (Ctrl K), Alerts, Settings and Help are in the top bar.
+  - The sidebar has three groups: Team, Code and Across repos.
+  - Findings opens with the monitored repos (up to 20) and has a Tracked by me tab.
+  - Architecture holds Shared tables and Service calls.
+  - The Repositories page is folded into the Overview table, whose ⋯ menu opens a repo's map, findings and rules.
+  - The Overview has one summary strip and one trend chart.
+
+  Role trimming, counts and severities are unchanged.
+- The team dashboard and the desktop app use the same page names: Review changes, Findings, Repository rules, Trace
+  flow, Architecture and Personal data. Old links keep working ([#160], [#163]).
+- The website shows the dark app screenshots in both site themes ([#164]), and the roadmap says what signing the
+  macOS and Windows apps costs ([#161]).
+
+### Fixed
+
+- Lenscheck works on Windows ([#165]):
+  - Reports use `/` paths.
+  - Text is read and written as UTF-8.
+  - Saved settings keep their exact bytes.
+  - Result files are locked.
+  - A folder whose name contains `@` stays one folder.
+  - The app never shares a port with another server.
+  - A late run cannot replace a newer result when two runs start in the same clock tick.
+  - A file rewritten with the same size and time is read again.
+
+### Maintenance
+
+- Tests run on macOS and Windows in CI, and the Windows job must pass ([#159], [#170]).
+- The desktop builds install Lenscheck from a local wheel, with hash-pinned build tools ([#166]).
+
+[#159]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/159
+[#160]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/160
+[#161]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/161
+[#162]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/162
+[#163]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/163
+[#164]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/164
+[#165]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/165
+[#166]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/166
+[#168]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/168
+[#170]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/170
+
+## 5.8.0 — 2027-01-01
+
+Measured against 5.7.0 on the 28 public evaluation repos (8,131 endpoints): no endpoint, login result or Critical
+or High finding changed. 78 facts were added (outside calls and tables, listed below), and 9 `<instance>` reads on
+taiga-back now name their table.
+
+### Added
+
+- **A desktop workspace for your own repos.** Open **Lenscheck** from the applications menu or run
+  `lenscheck serve --desktop`:
+  - An Overview of several local repos.
+  - Review changes, Findings, Repo map, Trace flow, Architecture and Repository rules.
+  - Saved APIs, with their history, watched changes and a side-by-side compare.
+  - Saved traces, notes, scan activity, search across evidence, and repository collections.
+  - An optional AI assistant, off by default.
+
+  Everything stays on your computer ([#136], [#137], [#140], [#141], [#143], [#147]).
+- **Review your uncommitted work**: Review changes compares a base with the files on disk, before you commit ([#144]).
+- **`ignore_paths` in `.lenscheck/config.json`** skips files Python cannot parse, such as old copies or Python 2 files,
+  which otherwise mark every scan incomplete. It is never silent:
+  - A scan lists the skipped files.
+  - An endpoint whose code is in a skipped file says so, and its login stays unknown.
+  - A PR that changes a skipped file gets a "Partial review" verdict.
+
+  A PR is checked with its base branch's config, so it cannot skip its own files. In the desktop app, an incomplete
+  scan offers "Skip these files" ([#147]).
+- **Mode in the desktop Preferences**: strict, balanced or quiet for every local scan and review. A connected team
+  policy still decides for the repos it names ([#147]).
+- **Incremental analysis (Beta, off by default)**: a repeat local map can reuse endpoints whose files did not change.
+  Turn it on in Preferences. Findings, reviews and branch scans still run in full ([#147]).
+- **`lenscheck review --evidence FILE`** writes a small, versioned record of what a review analyzed:
+  - the revisions and engine
+  - the mode and config digests
+  - the unread and skipped files
+  - the verdict counts
+
+  The Action uploads it with the other review files. The schema and examples ship in `lenscheck/contracts/` ([#153]).
+- **More outside calls are found**:
+  - Kafka producers, with the topic as the destination ([#86], thanks @Square-4).
+  - Slack SDK clients, and a call on a client built in the same expression, such as
+    `boto3.client("s3").get_object()` ([#90], thanks @guirbmuller).
+  - Twilio REST resources ([#91], thanks @guirbmuller).
+  - HTTP clients typed as `Optional[...]`, `Union[...]` or `X | None` ([#89], thanks @guirbmuller).
+
+  On the public evaluation repos this adds outside calls to 9 endpoints (sentry 1, zulip 8). The other libraries are
+  not used that way there.
+- **Tables loaded with `apps.get_model("app", "Model")`** are read like a direct import ([#92], thanks @yogesh2902).
+  On taiga-back, 52 endpoints gain 69 table facts, with no severity change.
+- **`lenscheck flow --max-readers N`**: a flow skips a table read by more than N endpoints, unless `--follow` names
+  it ([#88], thanks @adarshdesigner-in).
+- Security rules are tagged with their OWASP Top 10:2025 category ([#98]).
+- A GitLab CI recipe in SETUP.md ([#106], thanks @himanshu748).
+- The dashboard pages through rule findings with more than 200 routes ([#115], thanks @wenayy).
+- The PR feed can filter checks that did not run ([#149]).
+
+### Changed
+
+- **Faster scans**: each file is read and parsed once per run. A full map takes 12.6 → 9.6 s on netbox, 5.7 → 3.9 s
+  on saleor and 22.5 → 20.3 s on zulip. Results are identical ([#146]).
+- A new outside call on a changed endpoint whose route mentions `invoice` or `coupon` ranks 🟠, like payment and
+  order ([#84], thanks @namanraii).
+- The landing page and dashboard have a new look ([#125]), and the README demo has a dark version ([#129]). The
+  dashboard respects `prefers-reduced-motion` ([#87], thanks @adarshdesigner-in).
+- The digest counts a repo as live when any workflow uses the Action ([#135], thanks @A2-37).
+- The Action docs say `inline` is off by default and list `upload_sarif` ([#154]).
+- The website leads with the desktop app and says plainly what is free (the engine, desktop app, Action and team
+  dashboard) and what Lenscheck Org, a paid service for organisations in early pilot, adds.
+
+### Fixed
+
+- `lenscheck review --out` crashed on Windows, where files defaulted to cp1252; `lenscheck invariants` could fail the
+  same way. Both now read and write UTF-8 ([#139], thanks @Loki-27).
+- The digest counted a repo it could not read as "not adopted". It now says how many it could not read ([#135]).
+- The PR feed showed a skipped or neutral Lenscheck check as passed ([#134], thanks @adarshdesigner-in).
+- A dashboard job that finished late could replace a newer result ([#127], thanks @Primaverah).
+- A multi-table endpoint's tables came out in a different order in each process ([#145]).
+
+### Maintenance
+
+- User docs moved to `guides/`, `demo/` was removed, and packaging files moved ([#108]).
+- New PRs get a welcome comment ([#107]).
+- A flaky cache test is isolated ([#109]).
+- Images are smaller ([#94]).
+- Two code scanning alerts are closed ([#148]).
+
+[#84]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/84
+[#86]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/86
+[#87]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/87
+[#88]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/88
+[#89]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/89
+[#90]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/90
+[#91]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/91
+[#92]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/92
+[#94]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/94
+[#98]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/98
+[#106]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/106
+[#107]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/107
+[#108]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/108
+[#109]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/109
+[#115]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/115
+[#125]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/125
+[#127]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/127
+[#129]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/129
+[#134]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/134
+[#135]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/135
+[#136]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/136
+[#137]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/137
+[#139]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/139
+[#140]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/140
+[#141]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/141
+[#143]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/143
+[#144]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/144
+[#145]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/145
+[#146]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/146
+[#147]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/147
+[#148]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/148
+[#149]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/149
+[#153]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/153
+[#154]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/154
+
 ## 5.7.0 — 2026-12-28
 
 ### Added

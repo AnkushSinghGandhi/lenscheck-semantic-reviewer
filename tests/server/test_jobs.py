@@ -55,8 +55,10 @@ def _jobs(tmp_path, fake):
     return Jobs(Store(str(tmp_path / "results")), ctx, runner=fake.runner, resolver=fake.resolver)
 
 
-def _settle(jobs, job):
-    for _ in range(200):
+def _settle(jobs, job, timeout=30):
+    # a real job starts a Python process, which can take seconds on a busy Windows runner
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
         if jobs.get_job(job["id"])["state"] in ("done", "failed"):
             return jobs.get_job(job["id"])
         time.sleep(0.02)

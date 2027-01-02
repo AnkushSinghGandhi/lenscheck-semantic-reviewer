@@ -31,6 +31,7 @@ from lenscheck.rules import enforce as enforce_mod                  # noqa: E402
 from lenscheck.review import deps as deps_mod                        # noqa: E402
 from lenscheck.repo import xrepo_graph                             # noqa: E402
 from lenscheck.review import runtime as runtime_merge                           # noqa: E402
+from lenscheck import ghauth                                                    # noqa: E402
 
 CRIT, HIGH, MED, LOW = "🔴", "🟠", "🟡", "🟢"
 # How unknown findings are ranked and how much the PR comment shows. A confirmed 🔴 is 🔴 in every mode.
@@ -1172,7 +1173,7 @@ def _gh_owner_repo(url):
 def _github_json(api):
     req = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": "lenscheck"})
-    tok = os.environ.get("GITHUB_TOKEN")
+    tok = ghauth.github_token()
     if tok:
         req.add_header("Authorization", f"Bearer {tok}")
     return json.load(urllib.request.urlopen(req, timeout=30))
@@ -1188,7 +1189,7 @@ def _review_repo_slug(repo):
         return "/".join(_gh_owner_repo(repo)) if _is_github_url(repo) else None
     try:
         r = subprocess.run(["git", "-C", repo, "remote", "get-url", "origin"],
-                           capture_output=True, text=True, check=False)
+                           capture_output=True, text=True, encoding="utf-8", check=False)
     except Exception:
         return None
     url = (r.stdout or "").strip()
@@ -1203,6 +1204,12 @@ def resolve_github_pr(url, local, n):
     api = f"https://api.github.com/repos/{owner}/{repo}/pulls/{n}"
     data = _github_json(api)
     base_sha, head_sha = data["base"]["sha"], data["head"]["sha"]
+    # review what the PR adds: a two-dot diff from the base tip shows the base's newer commits reversed
+    try:
+        cmp = _github_json(f"https://api.github.com/repos/{owner}/{repo}/compare/{base_sha}...{head_sha}")
+        base_sha = (cmp.get("merge_base_commit") or {}).get("sha") or base_sha
+    except Exception as exc:
+        print(f"warning: could not read PR {n}'s merge-base ({exc}); reviewing from the base tip", file=sys.stderr)
 
     def fetch_ref(label, local_ref, *refs):
         last = ""

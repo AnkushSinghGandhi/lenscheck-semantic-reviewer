@@ -47,7 +47,9 @@ nothing. It turns a big diff into the few things a reviewer must check:
 
 <sub>Every screenshot here comes from `acme`, a small demo organisation built for these docs.</sub>
 
-**Free and open source.** No account, no API key, no paid tier. It runs on your laptop or in your CI.
+**Free and open source.** No account, no API key, no seat limit. The engine, the desktop app, the GitHub Action and
+the team dashboard are free and run on your laptop, in your CI or on your own server. Only Lenscheck Org, for
+organisations with many teams (in early pilot), is paid, and it never hides a finding.
 
 ---
 
@@ -94,14 +96,14 @@ LENSCHECK_POLICY=github:OWNER/REPO/lenscheck-policy.json@main   # a private repo
 
 Your code stays on your machine; only the rules file is read.
 
-`lenscheck serve` opens the **Impact report**:
+`lenscheck serve` opens **Review changes**:
 
 - the verdict
 - the team rules the change breaks
 - the other repos it reaches
 - for every finding: its flow graph, its lines in the diff and the exact `file:line` to read
 
-![The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph](docs/images/readme/review-ui.png)
+![Review changes: the verdict, what changed worst first, and one change opened into its before → after flow graph](docs/images/readme/review-ui.png)
 
 New to it? The **[tutorial](https://lenscheck.dev/tutorial.html)** walks through it step by step, first on your
 laptop, then for a team.
@@ -362,16 +364,17 @@ endpoints share a table, auth before write, and where personal data goes
 
 ## Support the project
 
-Lenscheck is free, with no paid tier. To help it keep going:
+Everything in this repo is free. To help it keep going:
 
 - ⭐ **Star the repo.** It helps other teams find it.
-- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).**
+- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).** Sponsorships first pay for signed macOS and Windows installers: about $607 the first year,
+  then $228 a year ([what it buys](https://lenscheck.dev/community.html#signing)).
 - 📣 **Tell us you use it** in [Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
 
 ## License
 
 [Apache License 2.0](LICENSE). Use it, change it, self-host it, or ship it inside your own product or service.
-Keep the license and the [NOTICE](NOTICE). There is no paid tier.
+Keep the license and the [NOTICE](NOTICE).
 
 <p align="center"><sub>Made by <a href="https://warriorwhocodes.com">Ankush Singh Gandhi</a> ·
 <a href="https://lenscheck.dev">lenscheck.dev</a> · ⭐ Star the repo if Lenscheck caught something for you.</sub></p>
