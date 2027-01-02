@@ -505,7 +505,7 @@ def make_handler(cfg):
                 if base:
                     bv = view(base)
                     t["base"] = {"branch": base["branch"], "state": bv["state"], "sha": bv.get("sha"),
-                                 "error": bv.get("error")}
+                                 "error": bv.get("error"), "job": bv.get("job")}
                     if bv.get("data") is not None:
                         seen = {jobs_mod.row_key(r) for r in jobs_mod.audit_rows(base["repo"], base["branch"],
                                                                                  bv.get("sha"), bv["data"])}

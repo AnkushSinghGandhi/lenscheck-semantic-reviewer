@@ -4,14 +4,14 @@
    saved. These helpers show that result, keep polling while a job runs, and let a person press Refresh to
    recompute it against the newest commits.
 
-     LCJobs.show(path, render)      GET `path`; render(view) now, and again whenever a running job finishes
+     LCJobs.show(path, render)      GET `path`; render(view) now and once more when all its jobs finish
      LCJobs.refresh(bodies, path, render)   POST /api/jobs for each body, then show(path, render)
      LCJobs.post(body)              POST one job body; resolves to {jobs: [{job, note}]}
      LCJobs.note(view)              the "as of 14:02 · abc1234 · newer commit available" line
 */
 (function () {
   var TOKEN = new URLSearchParams(location.search).get("token") || "";
-  var POLL_MS = 2500;
+  var POLL_MS = 2500, MAX_POLL_MS = 10000;
 
   function withToken(path) {
     if (!TOKEN) return path;
@@ -21,30 +21,62 @@
   function request(path, init) {
     return fetch(withToken(path), init).then(function (r) {
       return r.json().then(function (body) {
-        if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+        if (!r.ok) {
+          var error = new Error(body.error || ("HTTP " + r.status));
+          error.status = r.status;
+          throw error;
+        }
         return body;
       });
     });
   }
 
-  function running(view) {
-    var views = view && view.targets ? view.targets : [view];
-    return views.some(function (v) { return v && v.state === "running"; });
+  function runningIds(view) {
+    var ids = new Set();
+    function add(v) {
+      if (v && v.state === "running" && v.job) ids.add(v.job.id);
+    }
+    if (view.targets) {
+      view.targets.forEach(function (t) { add(t); add(t.base); });
+      add(view.cross);
+    } else add(view);
+    return Array.from(ids);
   }
 
-  /* Render the saved result, then keep asking while any job on it runs. Returns stop(). */
+  function status(id) {
+    return request("api/jobs/" + encodeURIComponent(id)).catch(function (e) {
+      if (e.status === 404) return null;  // finished jobs can age out of the job table
+      throw e;
+    });
+  }
+
+  /* Keep the saved result visible until all the jobs on it settle. Returns stop(). */
   function show(path, render, onError) {
     var stopped = false, timer = null;
-    function tick() {
+    function fail(e) {
+      if (!stopped && onError) onError(e);
+    }
+    function poll(ids, delay) {
+      timer = setTimeout(function () {
+        Promise.all(ids.map(status)).then(function (jobs) {
+          if (stopped) return;
+          var pending = ids.filter(function (id, i) {
+            return jobs[i] && (jobs[i].state === "queued" || jobs[i].state === "running");
+          });
+          if (pending.length) poll(pending, Math.min(delay * 2, MAX_POLL_MS));
+          else load();
+        }).catch(fail);
+      }, delay);
+    }
+    function load() {
       request(path).then(function (view) {
         if (stopped) return;
         render(view);
-        if (running(view)) timer = setTimeout(tick, POLL_MS);
-      }).catch(function (e) {
-        if (!stopped && onError) onError(e);
-      });
+        var ids = runningIds(view);
+        if (!stopped && ids.length) poll(ids, POLL_MS);
+      }).catch(fail);
     }
-    tick();
+    load();
     return function () { stopped = true; clearTimeout(timer); };
   }
 
