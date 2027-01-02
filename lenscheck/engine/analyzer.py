@@ -24,6 +24,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+from lenscheck.engine.source_roots import setuptools_source_dirs
+
 # ---- config --------------------------------------------------------------------------
 
 SKIP_DIRS = {".git", "venv", ".venv", "node_modules", "__pycache__", "migrations",
@@ -280,6 +282,8 @@ class RepoIndex:
         self.reuse_out = {}
         self.reused = 0
         self.root = root
+        self._real_root = os.path.realpath(root)
+        self.source_roots = self._discover_source_roots()
         # a PR review passes the base's config, so a PR cannot change the rules it is checked by
         self.config = load_config(root) if config is None else config
         # personal data: the built-in names plus the config's `pii_fields` (read by every FactCollector)
@@ -329,6 +333,51 @@ class RepoIndex:
         self._sources: dict[str, str] = {}          # path -> text, and path -> module tree: every pass reads and
         self._trees: dict[str, ast.Module] = {}     # parses a file once per run
         self._build()
+
+    def _inside_repo(self, path: str) -> bool:
+        try:
+            return os.path.commonpath([self._real_root, os.path.realpath(path)]) == self._real_root
+        except (OSError, ValueError):
+            return False
+
+    def _discover_source_roots(self) -> list[str]:
+        """Return ordered directories inside `self.root` to resolve absolute imports against:
+        the repo root itself, `src/` if present, and any setuptools `where` / `package-dir`
+        directories declared in `pyproject.toml` that stay inside the repo."""
+        roots = [self.root]
+        seen = {self._real_root}
+
+        def _add(rel: str) -> None:
+            if not isinstance(rel, str) or not rel.strip():
+                return
+            cand = os.path.normpath(os.path.join(self.root, rel))
+            if not self._inside_repo(cand):
+                return
+            real_cand = os.path.realpath(cand)
+            if real_cand not in seen and os.path.isdir(cand):
+                seen.add(real_cand)
+                roots.append(cand)
+
+        _add("src")
+        pyproject = os.path.join(self.root, "pyproject.toml")
+        if os.path.isfile(pyproject) and self._inside_repo(pyproject):
+            try:
+                with open(pyproject, encoding="utf-8") as fh:
+                    for directory in setuptools_source_dirs(fh.read()):
+                        _add(directory)
+            except (OSError, UnicodeError):
+                pass
+        return roots
+
+    def _resolve_abs_module(self, module: str | None, name: str) -> str | None:
+        if not module:
+            return None
+        parts = module.split(".")
+        for src_root in self.source_roots:
+            f = os.path.join(src_root, *parts, name + ".py")
+            if os.path.isfile(f) and self._inside_repo(f):
+                return f
+        return None
 
     def _touch(self, file):
         if self._frame is not None and file:
@@ -411,6 +460,7 @@ class RepoIndex:
             "mod_parts": {k: [list(t) for t in v] for k, v in self._mod_parts.items()},
             "pkg_dirs": sorted([list(t) for t in self._pkg_dirs]),
             "py_names": sorted(self.py_names),
+            "source_roots": [rel(p) for p in self.source_roots],   # a pyproject change moves where imports resolve
             "signal_connects": [list(x) for x in self.signal_connects],
             "url_files": [rel(p) for p in self.url_files],
             "class_models": self.class_models,
@@ -537,10 +587,10 @@ class RepoIndex:
                 aliases.update({a.asname: a.name for a in node.names if a.asname})
                 if not node.level:
                     # `from pkg.sub import mod` — a repo module imported absolutely; `mod.fn()` follows like a
-                    # relative one. shortcut: resolved against the repo root only (not a src/ layout or sys.path)
+                    # relative one. Checked against repo root plus src/ and setuptools source roots inside the repo.
                     for alias in node.names:
-                        f = os.path.join(self.root, *(node.module or "").split("."), alias.name + ".py")
-                        if node.module and os.path.isfile(f):
+                        f = self._resolve_abs_module(node.module, alias.name)
+                        if f:
                             mod_imports[alias.asname or alias.name] = f
                         elif node.module:
                             pending.append((path, alias.asname or alias.name, node.module.split(".") + [alias.name]))

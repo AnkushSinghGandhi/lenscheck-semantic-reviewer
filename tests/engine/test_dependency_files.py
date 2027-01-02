@@ -69,3 +69,6 @@ def test_the_fingerprint_moves_with_repo_wide_facts_only(tmp_path):
     assert fp(tmp_path / "d", **{"shop/unrelated.py": FILES["shop/unrelated.py"] + "class Extra:\n    pass\n"}) != base
     assert fp(tmp_path / "e", **{".lenscheck/config.json": json.dumps({"pii_fields": ["nickname"]})}) != base
     assert fp(tmp_path / "f", **{"shop/models.py": FILES["shop/models.py"] + "    class Meta:\n        db_table = 'refunds'\n"}) != base
+    # pyproject moves where absolute imports resolve, so reuse must not trust the old answers
+    pyproject = "[tool.setuptools.packages.find]\nwhere = ['lib']\n"
+    assert fp(tmp_path / "g", **{"lib/__init__.py": ""}) != fp(tmp_path / "h", **{"lib/__init__.py": "", "pyproject.toml": pyproject})
