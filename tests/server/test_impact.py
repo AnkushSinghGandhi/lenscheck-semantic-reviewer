@@ -1,4 +1,4 @@
-"""The Impact report and the Overview refresh of the hosted dashboard (dashboard v2, phases 1–2)."""
+"""Review changes (the impact view) and the Overview refresh of the hosted dashboard (dashboard v2, phases 1–2)."""
 import json
 import os
 import shutil

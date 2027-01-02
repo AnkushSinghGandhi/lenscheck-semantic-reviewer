@@ -84,7 +84,7 @@ def test_refresh_reads_the_settings_saved_next_to_the_dashboard(tmp_path, monkey
               ["remote", "add", "origin", "git@github.com:local/shop.git"]):
         subprocess.run(["git", "-C", str(shop), *a], check=True, capture_output=True)
     assert dashboard.main(["refresh", str(shop), "--out", str(out)]) == 0
-    assert json.loads((out / "dashboard.json").read_text())["repos"][0]["accepted_count"] == 1
+    assert json.loads((out / "dashboard.json").read_text(encoding="utf-8"))["repos"][0]["accepted_count"] == 1
 
 
 def test_the_settings_page_explains_read_only_and_where_it_saves():

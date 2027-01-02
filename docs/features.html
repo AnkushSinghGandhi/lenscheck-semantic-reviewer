@@ -128,7 +128,7 @@
     <span class="pill"><b>N repos</b> not just two</span>
     <span class="pill"><b>repo@branch</b> compare any branches</span>
     <span class="pill"><b>--writes-only</b> drop read-only noise</span>
-    <span class="pill">searchable HTML + a <b>Cross-repo</b> tab in the UI</span>
+    <span class="pill">searchable HTML + an <b>Architecture</b> page in the UI</span>
   </div>
 </div></section>
 
@@ -139,10 +139,10 @@
   <p class="lead">Same facts, three surfaces — pick whatever fits your workflow.</p>
   <div class="grid g3">
     <div class="card"><div class="ico">⌨️</div><h3>CLI</h3><p><code>lenscheck review</code> — a ranked review right in your terminal or CI logs.</p></div>
-    <div class="card"><div class="ico">🖥️</div><h3>Dashboard <span style="color:var(--muted);font-size:11px">· on-prem</span></h3><p><code>lenscheck serve</code> — the Impact report with each change's flow graph, diff and where to look, plus the repo map and flows, on your working copies. The team runs the same page with <code>lenscheck dashboard serve</code>.</p></div>
+    <div class="card"><div class="ico">🖥️</div><h3>Dashboard <span style="color:var(--muted);font-size:11px">· on-prem</span></h3><p><code>lenscheck serve</code> — Review changes, with each change's flow graph, diff and where to look, plus the repo map and flows, on your working copies. The team runs the same page with <code>lenscheck dashboard serve</code>.</p></div>
     <div class="card"><div class="ico">🤖</div><h3>GitHub Action</h3><p>A sticky comment, inline notes, and an optional merge gate on every pull request.</p></div>
   </div>
-  <div class="shot" style="margin-top:22px"><img src="images/readme/review-ui.png?v=20261230g" alt="The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph" width="2880" height="2204" loading="lazy"></div>
+  <div class="shot" style="margin-top:22px"><img src="images/readme/review-ui.png?v=20261230g" alt="Review changes: the verdict, what changed worst first, and one change opened into its before → after flow graph" width="2880" height="2204" loading="lazy"></div>
 </div></section>
 
 <!-- repobrain skill -->
@@ -183,7 +183,7 @@
     <details><summary>Does it run my code?</summary><p>Never. It reads code statically and analyzes clean git snapshots (via <code>git archive</code>) in a temp folder — it doesn't execute anything or touch your working tree. Safe to point at any repo.</p></details>
     <details><summary>Which backend frameworks does it support?</summary><p>Django, Django REST Framework, Flask and FastAPI today — the lens is endpoint-centric (routes, auth, db, effects). On a repo it can't read it simply finds nothing to report, so it never invents false alarms. Express/Node, Spring Boot, Rails and more are on the roadmap.</p></details>
     <details><summary>Do I need GitHub Advanced Security?</summary><p>No. The review, PR comments, labels, gating, and the org roll-up all work without it.</p></details>
-    <details><summary>Is it free?</summary><p>Lenscheck is free and open source (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>: use, self-host, modify and redistribute it). There is no hosted service, no account and no paid tier: it all runs on your machine or in your CI.</p></details>
+    <details><summary>Is it free?</summary><p>Lenscheck is free and open source (<a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/LICENSE">Apache License 2.0</a>: use, self-host, modify and redistribute it). Every feature on this page is free, with no account and nothing to sign up for: it runs on your machine or in your CI. Lenscheck Org, a paid service for organisations with many teams, is in early pilot, and it never hides a finding.</p></details>
   </div>
 </div></section>
 

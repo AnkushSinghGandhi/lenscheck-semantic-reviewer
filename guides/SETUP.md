@@ -80,9 +80,10 @@ jobs:
 | `mode` | `balanced` | `strict` · `balanced` · `quiet`: how a finding with an unknown login is ranked and how much the comment shows ([modes](#review-modes)) |
 | `invariants` | — | path to your confirmed rules file (step 3), e.g. `.lenscheck/invariants.json` |
 | `comment` | `true` | post / update the sticky PR comment |
-| `inline` | `true` | pin each finding to its changed line |
+| `inline` | `false` | pin each finding to its changed line |
 | `label` | `true` | apply one `lenscheck:*` label |
 | `scan_deps` | `true` | look up bumped dependencies on PyPI (off = no network, shown as ⚠) |
+| `upload_sarif` | `false` | upload the full report to GitHub code scanning (requires `security-events: write` and GitHub Advanced Security for private repos) |
 | `policy` | — | branch rules file: `github:OWNER/REPO/PATH@REF` or a path ([branch rules](#branch-rules)) |
 | `policy_token` | `github_token` | token that can read the policy repo |
 | `github_token` | `${{ github.token }}` | for PR data and posting |
@@ -127,7 +128,7 @@ comment shows ([our rule](../README.md#our-rule-never-hide-a-real-critical)):
 
 Set it with the Action's `mode` input, `lenscheck review --mode quiet`, `lenscheck map --mode strict`,
 `LENSCHECK_MODE`, or per repo in the settings file / the dashboard's Settings page (`"mode": "strict"` next to
-`"runner"`). The settings file wins over the input. The dashboard's Audit, repo map and trend follow the repo's
+`"runner"`). The settings file wins over the input. The dashboard's Findings, repo map and trend follow the repo's
 mode too; switching to or from `strict` restarts the trend, since its counts are not comparable. With
 `fail_on: crit`, `strict` also fails the build on a finding whose login is unknown.
 
@@ -216,7 +217,7 @@ lenscheck serve                              # → http://127.0.0.1:8765/dashboa
 ```
 
 `--backfill 12` replays 12 weeks of git history, so the trend isn't empty on day one; re-run `refresh` to update
-the numbers. The Impact report, Repo map, Flow and the other tools run on your working copies as they are (never
+the numbers. Review changes, Repo map, Flow and the other tools run on your working copies as they are (never
 fetched or reset). On your own machine you are the admin: **Settings** is editable and saves to
 `~/.cache/lenscheck/dashboard/policy.json`. How the laptop and the team server differ, step by step with
 screenshots of both: **[LOCAL_VS_HOSTED.md](LOCAL_VS_HOSTED.md)**.
@@ -270,8 +271,8 @@ Full deployment guide — Kubernetes, cron, scheduled Actions, every env var: **
 
 | | |
 |---|---|
-| **Every repo, worst first** — open one for its apps, or its map<br>![Every repo worst first, each with Open → and Map →](../docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](../docs/images/readme/dashboard-shared.png) |
-| **PII inventory** — every endpoint that touches personal data, and where it goes<br>![PII inventory](../docs/images/readme/dashboard-pii.png) | **Invariants** — each confirmed rule × repo, with accepted findings<br>![Invariants by repo](../docs/images/readme/dashboard-inv.png) |
+| **Every repo, worst first** — its ⋯ opens the map, findings and rules<br>![Every repo worst first, with its ⋯ menu](../docs/images/readme/dashboard-drill.png) | **Shared tables across services**<br>![Tables written or read by more than one repo, and where data leaves](../docs/images/readme/dashboard-shared.png) |
+| **Personal data** — every endpoint that touches personal data, and where it goes<br>![Personal data](../docs/images/readme/dashboard-pii.png) | **Repository rules** — each confirmed rule × repo, with accepted findings<br>![Repository rules by repo](../docs/images/readme/dashboard-inv.png) |
 
 **Settings** — how each repo is reviewed, branch rules, monitored repos, roles and accepted findings,
 all editable from the page (with a `github:` settings file, saving opens a pull request):
@@ -325,7 +326,7 @@ between the base and the head of a PR.
 | Command | What it does |
 |---|---|
 | `lenscheck review` | review a PR, branch range or commit |
-| `lenscheck serve` | the dashboard on your machine: Impact report, repo map, flow, cross-repo and rules, on your working copies |
+| `lenscheck serve` | the dashboard on your machine: Review changes, repo map, flow, cross-repo and rules, on your working copies |
 | `lenscheck init` | add the GitHub Action to a repo |
 | `lenscheck invariants` | discover, confirm, enforce and blame your codebase's rules |
 | `lenscheck dashboard` | `refresh` · `serve` · `worker` · `sync` · `poll` · `digest` — the org dashboard ([guide](DASHBOARD.md)) |
@@ -375,15 +376,15 @@ Set `GITHUB_TOKEN` for private repos and to avoid GitHub API rate limits.
 
 ```bash
 cd /path/to/repo && lenscheck serve      # opens http://127.0.0.1:8765/dashboard on this repo
-lenscheck serve --pr 481                 # straight into a PR's Impact report (the repo as its GitHub URL)
+lenscheck serve --pr 481                 # straight into a PR's review (the repo as its GitHub URL)
 lenscheck serve --base A --head B        # or two branches, --commit SHA, --merge SHA
 ```
 
 The same dashboard the team server runs, on your own machine: a repo is a path (or a git URL), and an empty
-branch means your working tree, uncommitted changes included. The **Impact report** takes a PR, two branches, a
+branch means your working tree, uncommitted changes included. **Review changes** takes a PR, two branches, a
 merge or a commit; every change opens into its flow graph (`route → handler → tables / external / jobs`, PII
 flagged), its lines in the diff and **Where to look**, with filters and a link per change. **Repo map**,
-**Flow** (with optional *Ask AI*), **Cross-repo**, **Audit** and rule discovery sit in the sidebar. Each
+**Trace flow** (with optional *Ask AI*), **Architecture**, **Findings** and **Repository rules** sit in the sidebar. Each
 result is saved for the commit it read and refreshed in the background. Options: `--repo <path-or-url>` ·
 `--port 8765` · `--invariants <file>` (where **Confirm →** adds a discovered rule) · `--demo-dir <dir>` ·
 `--host` · `--no-open`. Old links to `/app`, `/map`, `/crossrepo` and `/flow` open the matching view.

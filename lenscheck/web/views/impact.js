@@ -1,4 +1,4 @@
-/* The Impact report: "is this change safe?", one page per PR, branch pair, merge or commit.
+/* Review changes: "is this change safe?", one page per PR, branch pair, merge or commit.
 
    One job computes every section (the review, the repo's team rules at the base, accepted findings, the reach
    into the other repos), so they all describe the same commits. Severity always comes from the engine:

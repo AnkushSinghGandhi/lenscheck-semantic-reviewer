@@ -73,10 +73,15 @@ def test_twilio_external_calls(tmp_path):
            '    Client(SID, TOKEN).messages.create(to=request.user.phone, body="Hello")\n'
            '    client = Client(SID, TOKEN)\n'
            '    client.calls.create(to=request.user.phone)\n'
+           '    client.messages("SM123").fetch()\n'
            "def local(request):\n    LocalClient().messages.create()\n")
     ext = {e.route: e.e4_external.items for e in analyze_repo(str(r))}
     assert not ext["local/"]
-    assert any(x.startswith("twilio.create") for x in ext["notify/"]), ext["notify/"]
+    assert sorted(item.split(" @ ")[0] for item in ext["notify/"]) == [
+        "twilio.calls.create -> ?",
+        "twilio.messages.create -> ?",
+        "twilio.messages.fetch -> SM123",
+    ]
 
 
 def test_slack_sdk_external_calls(tmp_path):

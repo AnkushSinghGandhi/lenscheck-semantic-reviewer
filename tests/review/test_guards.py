@@ -192,6 +192,6 @@ def test_both_places_render_guard_findings():
     import os
     web = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "lenscheck", "web")
     impact = open(os.path.join(web, "views", "impact.js"), encoding="utf-8").read()
-    assert "R.guards" in impact and "Guard " in impact                      # the Impact report
+    assert "R.guards" in impact and "Guard " in impact                      # Review changes
     dash = open(os.path.join(web, "dashboard.html"), encoding="utf-8").read()
     assert "p.review.guards" in dash and "Guard changes" in dash            # the PR feed
