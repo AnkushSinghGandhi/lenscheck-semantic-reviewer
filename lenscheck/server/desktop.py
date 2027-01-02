@@ -1,9 +1,10 @@
-"""Lifecycle of the Linux menu launcher. An ordinary web server never owns an app window."""
+"""Lifecycle of the desktop app: its server, and its window (a native one on macOS and Windows, else a browser window). An ordinary web server never owns an app window."""
 import errno
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -30,13 +31,24 @@ def _running(directory):
     return None
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already in use, and requests then reach
+    # either one. Exclusive use makes a taken port fail there as it does elsewhere.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def _bind(port, handler):
     try:
-        return ThreadingHTTPServer(("127.0.0.1", port), handler)
+        return Server(("127.0.0.1", port), handler)
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
+        if exc.errno not in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
             raise
-        return ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        return Server(("127.0.0.1", 0), handler)
 
 
 def _browser() -> "str | None":
@@ -95,12 +107,36 @@ def prepare_env() -> None:
         gh = shutil.which("gh")
         if gh:
             try:
-                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=10)
+                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, encoding="utf-8", timeout=10)
                 token = result.stdout.strip()
                 if result.returncode == 0 and token:
                     os.environ["GITHUB_TOKEN"] = token
             except (OSError, subprocess.SubprocessError):
                 pass
+
+
+def _native_window(url, directory):
+    """The app's own window (WKWebView on macOS, WebView2 on Windows), so the Dock and taskbar show Lenscheck.
+    False when pywebview is missing or cannot start; the caller then opens a browser window as before."""
+    if sys.platform not in ("darwin", "win32"):
+        return False
+    try:
+        import webview
+    except ImportError:
+        return False
+    webview.settings["ALLOW_DOWNLOADS"] = True   # exports are blob downloads
+    try:
+        if sys.platform == "win32":
+            from webview.platforms import winforms
+            # without the WebView2 runtime pywebview quietly uses IE11, which cannot run the dashboard
+            if winforms.renderer != "edgechromium":
+                raise RuntimeError("the WebView2 runtime is not installed")
+        webview.create_window("Lenscheck", url, width=1340, height=980, min_size=(900, 600))
+        webview.start(private_mode=False, storage_path=os.path.join(directory, "webview"))
+    except Exception as exc:
+        print(f"warning: the app window could not open ({exc}); using a browser window", file=sys.stderr)
+        return False
+    return True
 
 
 def launch(cfg, port, handler):
@@ -118,8 +154,10 @@ def launch(cfg, port, handler):
     url += "dashboard?app"
     if cfg["token"]:
         url += "&" + urlencode({"token": cfg["token"]})
-    browser = _browser()
     try:
+        if _native_window(url, directory):
+            return
+        browser = _browser()
         if browser:
             subprocess.run([browser, "--window-size=1340,980", "--app=" + url, "--class=Lenscheck",
                             "--user-data-dir=" + os.path.join(directory, "window"), "--no-first-run",

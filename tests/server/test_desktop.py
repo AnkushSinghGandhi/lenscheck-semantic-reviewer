@@ -1,5 +1,7 @@
 """App-menu ownership, profile selection and saved workspace error handling."""
 import json
+import sys
+import types
 import urllib.request
 from pathlib import Path
 
@@ -70,3 +72,88 @@ def test_desktop_can_rescan_a_changed_worktree_immediately(tmp_path, stop, repo)
         assert code == 202
         job = response["jobs"][0]
         assert not job["note"] and _settle(runner, job["job"])["state"] == "done"
+
+
+
+def _app(tmp_path, stop, monkeypatch, platform, renderer="edgechromium", **webview):
+    """A desktop launcher on `platform` with a fake pywebview; returns (cfg, port, handler, data directory, fake).
+    `renderer` is the engine pywebview's Windows backend picked."""
+    ordinary, runner = _local(tmp_path, stop, "", local_owner=True)
+    cfg = {"local_owner": True, "desktop": True, "jobs": runner, "mode": "local", "base_path": "", "token": ""}
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(desktop.sys, "platform", platform)
+    monkeypatch.setattr(desktop.shutil, "which", lambda exe: "/fake/chrome")
+    fake = types.SimpleNamespace(settings={}, create_window=lambda *a, **k: None, start=lambda *a, **k: None)
+    fake.__dict__.update(webview)
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setitem(sys.modules, "webview.platforms", types.SimpleNamespace(
+        winforms=types.SimpleNamespace(renderer=renderer)))
+    return cfg, ordinary.server_port, serve.make_handler(cfg), tmp_path / "lenscheck", fake
+
+
+def _no_browser(args, check):
+    raise AssertionError("browser subprocess should not run")
+
+
+def test_native_window_is_the_app_window_on_macos(tmp_path, stop, monkeypatch):
+    windows, starts, local = [], [], []
+
+    def start(*args, **kwargs):
+        starts.append(kwargs)
+        local.append(desktop._running(str(directory)))
+        assert local[0]                                   # the server is up while the window is open
+    cfg, port, handler, directory, fake = _app(tmp_path, stop, monkeypatch, "darwin", start=start,
+                                               create_window=lambda *a, **k: windows.append((a, k)))
+    monkeypatch.setattr(desktop.subprocess, "run", _no_browser)
+    desktop.launch(cfg, port, handler)
+    assert len(windows) == 1 and len(starts) == 1
+    args, kwargs = windows[0]
+    assert args[0] == "Lenscheck" and args[1].startswith(local[0]) and args[1].endswith("dashboard?app")
+    assert kwargs["width"] == 1340 and kwargs["height"] == 980
+    assert starts[0]["private_mode"] is False and starts[0]["storage_path"] == str(directory / "webview")
+    assert fake.settings["ALLOW_DOWNLOADS"] is True
+    assert desktop._running(str(directory)) is None       # closing the window stopped the server
+
+
+def test_native_window_uses_webview2_on_windows(tmp_path, stop, monkeypatch):
+    starts = []
+    cfg, port, handler, directory, _ = _app(tmp_path, stop, monkeypatch, "win32", start=lambda *a, **k: starts.append(k))
+    monkeypatch.setattr(desktop.subprocess, "run", _no_browser)
+    desktop.launch(cfg, port, handler)
+    assert len(starts) == 1
+    assert desktop._running(str(directory)) is None
+
+
+def test_windows_without_webview2_opens_a_browser_window(tmp_path, stop, monkeypatch, capsys):
+    # pywebview falls back to IE11 instead of failing, so the launcher must check the engine itself
+    starts, runs = [], []
+    cfg, port, handler, directory, _ = _app(tmp_path, stop, monkeypatch, "win32", renderer="mshtml",
+                                            start=lambda *a, **k: starts.append(k))
+    monkeypatch.setattr(desktop.subprocess, "run", lambda args, check: runs.append(args))
+    desktop.launch(cfg, port, handler)
+    assert starts == [] and len(runs) == 1 and any(a.startswith("--app=") for a in runs[0])
+    assert "WebView2 runtime is not installed" in capsys.readouterr().err
+    assert desktop._running(str(directory)) is None
+
+
+def test_native_window_failure_falls_back_to_the_browser(tmp_path, stop, monkeypatch, capsys):
+    def start(*args, **kwargs):
+        raise RuntimeError("no WebView2")
+    cfg, port, handler, directory, _ = _app(tmp_path, stop, monkeypatch, "darwin", start=start)
+    runs = []
+    monkeypatch.setattr(desktop.subprocess, "run", lambda args, check: runs.append(args))
+    desktop.launch(cfg, port, handler)
+    assert len(runs) == 1 and any(a.startswith("--app=") for a in runs[0])
+    assert "warning: the app window could not open" in capsys.readouterr().err
+    assert desktop._running(str(directory)) is None
+
+
+def test_linux_keeps_the_browser_window(tmp_path, stop, monkeypatch):
+    opened = []
+    cfg, port, handler, directory, _ = _app(tmp_path, stop, monkeypatch, "linux",
+                                            create_window=lambda *a, **k: opened.append(a))
+    runs = []
+    monkeypatch.setattr(desktop.subprocess, "run", lambda args, check: runs.append(args))
+    desktop.launch(cfg, port, handler)
+    assert opened == [] and len(runs) == 1
+    assert desktop._running(str(directory)) is None
