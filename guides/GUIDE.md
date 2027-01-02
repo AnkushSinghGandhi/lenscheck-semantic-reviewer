@@ -282,7 +282,7 @@ lenscheck review https://github.com/owner/repo --pr 123
 | Flag | What it does |
 |------|--------------|
 | *(nothing)* | Review the **current branch vs. the default branch**. The zero-effort mode. |
-| `--pr 123` | Review a real GitHub Pull Request by number (needs a GitHub URL as the repo). |
+| `--pr 123` | Review a real GitHub Pull Request by number (needs a GitHub URL as the repo). It starts at the PR's merge-base, as GitHub's "Files changed" does. |
 | `--base X --head Y` | Review the difference between two refs (branches, tags, or commit SHAs). |
 | `--commit SHA` | Review a single commit (compares it against its parent). |
 | `--merge SHA` | Review a merge commit (compares its two parents). |

@@ -83,6 +83,12 @@ curl -LO https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releas
 docker run --rm -v "$PWD:/repo" ghcr.io/ankushsinghgandhi/lenscheck lenscheck map /repo   # no install at all
 ```
 
+On a Mac (Apple silicon) or Windows, download the desktop app instead:
+[`Lenscheck-latest-macos-arm64.dmg`](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/Lenscheck-latest-macos-arm64.dmg)
+or [`Lenscheck-latest-windows-x64-setup.exe`](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/Lenscheck-latest-windows-x64-setup.exe).
+It opens in its own window, and Git must be installed. The apps are not code-signed yet, so the first launch asks once:
+on macOS choose **Open Anyway** in System Settings → Privacy & Security, and on Windows choose **More info** → **Run anyway**.
+
 The .deb and .rpm also add **Lenscheck** to your app menu: one click opens the dashboard in its own window (with
 Chrome, Chromium, Edge or Brave installed; otherwise in a browser tab). Closing the window stops the UI that click
 started; a second click while it runs opens another window on it.
