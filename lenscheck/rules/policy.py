@@ -24,6 +24,11 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
 
+try:
+    from lenscheck import ghauth
+except ImportError:          # policy.py is copied and run alone by the Action, before lenscheck is installed
+    ghauth = None
+
 FAIL_ON = ("off", "none", "violation", "crit")
 RUNNERS = ("actions", "bot", "off")
 MODES = ("strict", "balanced", "quiet")       # mirrors lenscheck.review.diff.MODES
@@ -300,9 +305,9 @@ def parse_source(src):
 
 def github_http(method, url, body=None, token=None):
     """Minimal GitHub REST call. HTTP statuses are returned; network errors raise. The token defaults to the
-    settings one (LENSCHECK_POLICY_TOKEN, else GITHUB_TOKEN)."""
+    settings one (LENSCHECK_POLICY_TOKEN, else the dashboard's GitHub token)."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "lenscheck"}
-    tok = token or os.environ.get("LENSCHECK_POLICY_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    tok = token or os.environ.get("LENSCHECK_POLICY_TOKEN") or (ghauth.github_token() if ghauth else None)
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
     data = None

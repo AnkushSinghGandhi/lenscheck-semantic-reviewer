@@ -366,6 +366,7 @@ jobs:
   re-read every cycle — a merged "add repo" PR takes effect on the next cycle.
 - Private repos need `GITHUB_TOKEN` with **Contents: read**. Set `LENSCHECK_GIT_BASE` for GitHub
   Enterprise (defaults to `https://github.com/`).
+
 - Clones are partial (`--filter=blob:none`): full history for `--backfill`, blobs fetched lazily.
 - A repo removed from the list stops being analyzed; its clone stays on disk.
 
@@ -391,8 +392,25 @@ The settings for `serve`:
 | `LENSCHECK_RESULTS_DAYS` | worker: days a saved result is kept (default 30) |
 | `LENSCHECK_CLONE_DAYS` | worker: days an on-demand clone may sit unused before it is removed (default 30) |
 
-`serve` also needs `GITHUB_TOKEN` (**Contents: read** on the repos people may pick) to clone private repos on demand.
+`serve` also needs `GITHUB_TOKEN` or the GitHub App below (**Contents: read** on the repos people may pick) to clone private repos on demand.
 Saved results live in `<dashboard dir>/results`.
+
+### GitHub App login (instead of a token)
+
+The dashboard can log in as a GitHub App installation instead of reading `GITHUB_TOKEN`. Nobody has to create or
+rotate a personal token.
+
+1. Register a GitHub App owned by the organization, with **Only on this account**.
+2. Give it the repository permissions **Metadata: read**, **Contents: read** and **Pull requests: read**.
+   - The PR bot also needs **Commit statuses: write** and **Pull requests: write**.
+   - Saving Settings through a pull request needs **Contents: write** and **Pull requests: write** on the policy repo.
+3. Install it on the repositories the dashboard watches, and download a private key.
+4. Set `LENSCHECK_GITHUB_APP_ID` (the App ID or its client ID), `LENSCHECK_GITHUB_APP_KEY_FILE` (the key's path;
+   mount it read-only) and `LENSCHECK_GITHUB_APP_INSTALLATION_ID`.
+
+The dashboard mints a one-hour installation token and replaces it 5 minutes before it expires. When both the App and
+`GITHUB_TOKEN` are set, the App wins. Signing needs the `openssl` command: the Docker image includes it and the .deb
+recommends it. One dashboard uses one installation. Settings shows **GitHub access: GitHub App**.
 
 Without `LENSCHECK_PII_GROUPS` everyone sees everything (the right default on your laptop). With it,
 the server strips the per-endpoint PII detail from the JSON for everyone else; counts stay.
