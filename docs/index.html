@@ -322,14 +322,15 @@
 <header class="hero"><div class="wrap">
   <div class="hero-grid">
     <div>
-      <a class="announce" href="community.html#new"><b>New</b> The Lenscheck desktop app <span aria-hidden="true">→</span></a>
+      <a class="announce" href="community.html#new"><b>New</b> Lenscheck for macOS <span aria-hidden="true">→</span></a>
       <h1>Catch risky changes before you push.</h1>
       <p class="sub">The free Lenscheck desktop app reviews your <b>Django, Flask and FastAPI</b> code on your own machine, uncommitted work included. See which endpoints became public, what data leaves your app and which checks got weaker.</p>
       <div class="hero-links">
-        <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg></a>
+        <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/Lenscheck-latest-macos-arm64.dmg">Download for macOS <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg></a>
+        <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb</a>
         <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm">Download .rpm</a>
       </div>
-      <p class="hero-fine">For Ubuntu, Debian, Fedora and RHEL. Then open <b>Lenscheck</b> from your applications menu. Other systems, CI and teams: <a href="#see">every way to run it</a>.</p>
+      <p class="hero-fine">For Macs with Apple silicon (the first launch needs <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/blob/main/guides/LOCAL_VS_HOSTED.md#using-the-installed-app">one extra click</a>) and for Ubuntu, Debian, Fedora and RHEL. Windows is next. CI and teams: <a href="#see">every way to run it</a>.</p>
     </div>
 
     <figure class="sample tabs" aria-label="Example review of a pull request in the Acme demo">
@@ -718,7 +719,7 @@
   <div class="setup">
     <div class="st">
       <span class="num">01</span>
-      <div><h3>Start with the desktop app</h3><p>Install it, open <b>Lenscheck</b> from your applications menu, add a repo and select <b>Scan</b>. Or review the branch you're on from the terminal. Download the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb"><code>.deb</code></a> or <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm"><code>.rpm</code></a> from the latest release; both run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
+      <div><h3>Start with the desktop app</h3><p>Install it, open <b>Lenscheck</b>, add a repo and select <b>Scan</b>. Or review the branch you're on from the terminal. Download the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/Lenscheck-latest-macos-arm64.dmg"><code>.dmg</code></a> for macOS (Apple silicon, Git installed), or the <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb"><code>.deb</code></a> or <a href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck-latest.noarch.rpm"><code>.rpm</code></a> for Linux, which run on the system Python.</p><span class="chip">2 minutes · nothing to configure</span></div>
       <div class="codeblock"><div class="bar"><span class="label">terminal</span><button class="copy" type="button" data-copy="lenscheck serve --desktop&#10;lenscheck review">Copy</button></div>
 <pre><span class="muted"># install, one of:</span>
 <span class="tok-cmd">pip</span> install lenscheck-semantic-reviewer
@@ -749,7 +750,7 @@
     </div>
     <div class="st">
       <span class="num">04</span>
-      <div><h3>See every repo</h3><p>One free dashboard for your team. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest. For a server, run the Docker image <code>ghcr.io/ankushsinghgandhi/lenscheck</code>.</p><span class="chip">an hour · one small server</span></div>
+      <div><h3>See every repo</h3><p>One free dashboard for your team. A worker keeps the clones fresh, reviews PRs on repos without Actions and posts a weekly digest. It can sign in to GitHub as your own GitHub App, so the server holds no one's personal token and each access token expires within an hour. For a server, run the Docker image <code>ghcr.io/ankushsinghgandhi/lenscheck</code>.</p><span class="chip">an hour · one small server</span></div>
       <div class="codeblock"><div class="bar"><span class="label">laptop, or a server behind SSO</span><button class="copy" type="button" data-copy="lenscheck dashboard refresh ~/code/* --backfill 12&#10;lenscheck serve">Copy</button></div>
 <pre><span class="tok-cmd">lenscheck</span> dashboard refresh ~/code/* --backfill 12
 <span class="tok-cmd">lenscheck</span> serve             <span class="muted"># → 127.0.0.1:8765/dashboard</span>
@@ -786,7 +787,8 @@
   <h2>Review your next change before you push.</h2>
   <p>Install the desktop app, add a repo and scan. Nothing to sign up for.</p>
   <div class="cta">
-    <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb</a>
+    <a class="btn primary" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/Lenscheck-latest-macos-arm64.dmg">Download for macOS</a>
+    <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/releases/latest/download/lenscheck_latest_all.deb">Download .deb</a>
     <a class="btn ghost" href="#setup">Other ways to install</a>
     <a class="btn ghost" href="https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer">Star on GitHub</a>
   </div>
