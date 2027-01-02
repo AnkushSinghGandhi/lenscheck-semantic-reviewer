@@ -15,7 +15,8 @@ The analysis is unchanged: no engine code changed since 5.9.0.
     Linux keeps the browser window.
   - With pip: `pipx install 'lenscheck-semantic-reviewer[app]'` adds the window to `lenscheck serve --desktop`. The
     plain install is unchanged and has no dependencies ([#173]).
-  - The macOS `.dmg` is about 26 MB, up from 11 MB, because it carries the macOS bindings the window needs.
+  - The `.dmg` and the Windows installer are about 13 MB each, up from 10–11 MB, because they carry the libraries
+    the window needs.
   - The Windows window was tested in CI only: the app builds, installs and loads its window backend and the WebView2
     libraries.
 - **The apps carry the Lenscheck icon.** Before, they showed PyInstaller's default icon ([#172]).
