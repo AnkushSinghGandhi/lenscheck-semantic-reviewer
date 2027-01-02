@@ -1,5 +1,30 @@
 # Changelog
 
+## 5.10.0 — 2027-01-02
+
+The analysis is unchanged: no engine code changed since 5.9.0.
+
+### Changed
+
+- **The macOS and Windows apps open in their own window.** They no longer open in a Chrome window.
+  - The window uses the system web engine: WKWebView on macOS and WebView2 on Windows. It comes from
+    [pywebview](https://pywebview.flowrl.com/) 6.2.1.
+  - The Dock, Cmd-Tab and the taskbar now show Lenscheck, and the apps no longer need Chrome, Edge or Brave.
+  - If the window cannot start, the app opens a browser window as before. On Windows the app checks for the WebView2
+    runtime first, because without it pywebview would quietly use Internet Explorer, which cannot run the dashboard.
+    Linux keeps the browser window.
+  - With pip: `pipx install 'lenscheck-semantic-reviewer[app]'` adds the window to `lenscheck serve --desktop`. The
+    plain install is unchanged and has no dependencies ([#173]).
+  - The macOS `.dmg` is about 26 MB, up from 11 MB, because it carries the macOS bindings the window needs.
+  - The Windows window was tested in CI only: the app builds, installs and loads its window backend and the WebView2
+    libraries.
+- **The apps carry the Lenscheck icon.** Before, they showed PyInstaller's default icon ([#172]).
+  - On macOS it is drawn on Apple's rounded-square grid.
+  - On Windows it is used for the app, the Start menu entry, the installer and the uninstaller.
+
+[#172]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/172
+[#173]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/173
+
 ## 5.9.0 — 2027-01-02
 
 The analysis is unchanged: on the public evaluation repos, 5.9.0 gives byte-identical output to 5.8.0.

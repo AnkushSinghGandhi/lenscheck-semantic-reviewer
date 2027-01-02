@@ -126,10 +126,13 @@ def _native_window(url, directory):
         return False
     webview.settings["ALLOW_DOWNLOADS"] = True   # exports are blob downloads
     try:
+        if sys.platform == "win32":
+            from webview.platforms import winforms
+            # without the WebView2 runtime pywebview quietly uses IE11, which cannot run the dashboard
+            if winforms.renderer != "edgechromium":
+                raise RuntimeError("the WebView2 runtime is not installed")
         webview.create_window("Lenscheck", url, width=1340, height=980, min_size=(900, 600))
-        # without WebView2 pywebview would fall back to IE11, which cannot run the dashboard
-        webview.start(private_mode=False, storage_path=os.path.join(directory, "webview"),
-                      gui="edgechromium" if sys.platform == "win32" else None)
+        webview.start(private_mode=False, storage_path=os.path.join(directory, "webview"))
     except Exception as exc:
         print(f"warning: the app window could not open ({exc}); using a browser window", file=sys.stderr)
         return False
