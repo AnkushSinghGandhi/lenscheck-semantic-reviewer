@@ -122,6 +122,93 @@ jobs:
           name: linux-packages
           path: dist/
 
+  desktop-apps:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            suffix: macos-arm64.dmg
+            icon: packaging/lenscheck.icns   # from lenscheck-mac.svg
+            window: webview.platforms.cocoa  # the app's own window (pywebview), loaded only at run time
+            release: true
+          - os: windows-latest
+            suffix: windows-x64-setup.exe
+            icon: packaging/lenscheck.ico    # from lenscheck.svg
+            window: webview.platforms.winforms
+            # winforms loads edgechromium only at run time; importing it loads the bundled WebView2 DLLs
+            smoke_window: webview.platforms.winforms, webview.platforms.edgechromium
+            release: true
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write        # attach the apps to the release
+      id-token: write        # sign the files keyless with cosign (provenance, not OS code signing)
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install PyInstaller (hash-pinned) and Lenscheck
+        run: |
+          python -m pip install --require-hashes -r .github/requirements-app.txt
+          python -m pip wheel --no-deps -w wheelhouse .   # a local wheel, so the install below counts as pinned
+          python -m pip install --no-deps wheelhouse/*.whl
+      - name: Build the app
+        run: pyinstaller --noconfirm --clean --windowed --name Lenscheck --icon ${{ matrix.icon }} --hidden-import ${{ matrix.window }} --collect-data lenscheck --collect-submodules lenscheck packaging/app_entry.py
+      - name: Smoke test the frozen app
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            APP="dist/Lenscheck.app/Contents/MacOS/Lenscheck"
+            ICON="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' dist/Lenscheck.app/Contents/Info.plist)"
+            # PyInstaller puts its own icon there when --icon is missing, so compare with ours
+            cmp "${{ matrix.icon }}" "dist/Lenscheck.app/Contents/Resources/${ICON%.icns}.icns" || { echo "::error::the app does not carry packaging/lenscheck.icns ($ICON)"; exit 1; }
+          else
+            APP="dist/Lenscheck/Lenscheck.exe"
+          fi
+          "$APP" -c "import importlib.resources as r, lenscheck.contracts; open('smoke.txt','w').write(str(r.files('lenscheck.web').joinpath('dashboard.html').is_file()))"
+          if [ "$(cat smoke.txt)" != "True" ]; then echo "::error::smoke.txt did not contain True"; cat smoke.txt; exit 1; fi
+          "$APP" -I -c "open('smoke2.txt','w').write('ok')"
+          if [ "$(cat smoke2.txt)" != "ok" ]; then echo "::error::smoke2.txt did not contain ok"; cat smoke2.txt; exit 1; fi
+          "$APP" -c "import ${{ matrix.smoke_window || matrix.window }}; open('smoke-window.txt','w').write('ok')"
+          if [ "$(cat smoke-window.txt)" != "ok" ]; then echo "::error::the app cannot load its window (${{ matrix.smoke_window || matrix.window }})"; exit 1; fi
+      - name: Package
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            hdiutil create -volname Lenscheck -srcfolder dist/Lenscheck.app -ov -format UDZO "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}"
+          else
+            # Inno Setup is on GitHub's Windows images; MSYS_NO_PATHCONV keeps bash from rewriting its /D switch
+            MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=${VERSION}" packaging/windows/lenscheck.iss
+          fi
+          cp "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}" "dist/Lenscheck-latest-${{ matrix.suffix }}"
+          ls -l dist
+      - name: Smoke test the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          APP_DIR="$(cygpath -u "$RUNNER_TEMP")/lc-install"
+          MSYS_NO_PATHCONV=1 "dist/Lenscheck-${VERSION}-${{ matrix.suffix }}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$APP_DIR")"
+          "$APP_DIR/Lenscheck.exe" -c "open('smoke3.txt','w').write('ok')"
+          if [ "$(cat smoke3.txt)" != "ok" ]; then echo "::error::the installed app did not run"; exit 1; fi
+          test -f "$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Lenscheck.lnk" || { echo "::error::no Start menu entry"; exit 1; }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name == 'release' && matrix.release
+      - name: Attach to the release, signed
+        if: github.event_name == 'release' && matrix.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in dist/Lenscheck-*-${{ matrix.suffix }}; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"; done
+          gh release upload "${{ github.event.release.tag_name }}" dist/Lenscheck-*-${{ matrix.suffix }} dist/Lenscheck-*-${{ matrix.suffix }}.sigstore.json --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/Lenscheck-*-${{ matrix.suffix }}
+
   image:
     needs: [version, packages]
     runs-on: ubuntu-latest

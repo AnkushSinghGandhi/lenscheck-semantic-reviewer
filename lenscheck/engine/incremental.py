@@ -35,7 +35,7 @@ def hashes(index, files):
     for rel in files:
         if rel not in seen:
             try:
-                text = index.source(os.path.join(index.root, rel))
+                text = index.source(A._abs(index, rel))
             except (OSError, UnicodeDecodeError, ValueError):
                 text = None
             seen[rel] = hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest() if text is not None else ""

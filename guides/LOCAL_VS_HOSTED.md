@@ -5,7 +5,7 @@ Lenscheck has one web UI, the dashboard. You start it in one of two ways:
 - **`lenscheck serve`** on your own machine. It reads the repos on your disk as they are.
 - **`lenscheck dashboard serve`** on a server for your team. It keeps its own clones of your GitHub repos.
 
-The pages are the same code: the Impact report, Audit, Repo map, Flow, Cross-repo and the rules work the same
+The pages are the same code: Review changes, Findings, Repo map, Trace flow, Architecture and Repository rules work the same
 way in both. What differs is where the repos come from and who can open the page.
 
 ```
@@ -22,19 +22,19 @@ way in both. What differs is where the repos come from and who can open the page
 | A repo is | a path on this machine, or a git URL (cloned once into a cache) | `owner/name`, cloned by the server |
 | Before an analysis | nothing: your working copy is never fetched, reset or checked out | its clone is fetched |
 | An empty branch means | your working tree, uncommitted changes included | the default branch |
-| Overview, PR feed and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
+| Overview, Pull requests and the other data pages | after `lenscheck dashboard refresh`; run it again to update | kept fresh by the worker, and **Refresh** on the Overview |
 | **Confirm →** on a discovered rule | adds it to the `--invariants` file you started the server with | opens a pull request on the repo's `.lenscheck/invariants.json` |
 | **Ask AI** on a trace | yes (optional agent) | no |
 | Who can open it | this machine only, unless you add a token or an SSO proxy | your team through SSO; the data is trimmed per role on the server |
 | Saved results | `~/.cache/lenscheck/results` | `<dashboard dir>/results` |
 
-The same Impact report, side by side: on the left a branch of a working copy on a laptop, on the right the
+The same review, side by side: on the left a branch of a working copy on a laptop, on the right the
 team server with `acme/shop`. Note the repo field, the sidebar (only the tools until there is dashboard data)
 and **Reach into** (the other repos the team server watches).
 
 | `lenscheck serve` | `lenscheck dashboard serve` |
 |---|---|
-| ![lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the Impact report of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
+| ![lenscheck serve: the review of a local branch, the repo given as a path, only the tools in the sidebar](../docs/images/readme/local-impact.png) | ![lenscheck dashboard serve: the review of acme/shop, with every page in the sidebar](../docs/images/readme/review-ui.png) |
 
 ---
 
@@ -50,7 +50,7 @@ cd ~/code/shop
 lenscheck serve                 # opens http://127.0.0.1:8765/dashboard
 ```
 
-The page opens on the Impact report with this repo filled in. Click **Choose repo** to search recent
+The page opens on **Review changes** with this repo filled in. Click **Choose repo** to search recent
 repositories or **Browse folders…** to select a Git checkout on your computer. Select the folder that contains
 `.git`. You can also paste a path or Git URL. Folder browsing requires a local desktop with Zenity, KDialog
 or Python's Tkinter. The team dashboard lists the server's available clones and accepts `owner/name`.
@@ -69,7 +69,7 @@ lenscheck serve --repo https://github.com/acme/shop --pr 481     # GITHUB_TOKEN 
 `.lenscheck/journeys` or `.flows`, and leave the branch empty: the trace reads your working tree, and the page
 says *dirty* when it has changes git doesn't have yet. In a local session, tick **Offer AI explanations**
 to preview a single-repository trace and choose whether to send the prompt. Refreshing a trace never contacts
-an agent. **Repo map** and **Audit** read the working tree the same way.
+an agent. **Repo map** and **Findings** read the working tree the same way.
 
 ![lenscheck serve: a saved journey traced on the working tree, marked dirty](../docs/images/readme/local-flow.png)
 
@@ -79,7 +79,7 @@ an agent. **Repo map** and **Audit** read the working tree the same way.
 lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12
 ```
 
-Reload the page: the Overview, Repositories, Shared tables, PII inventory and Invariants appear next to the tools.
+Reload the page: the Overview, Architecture, Personal data and Repository rules appear next to the tools.
 Run `refresh` again to update the numbers. Your working copies stay as they are.
 
 **5. Make a discovered rule a team rule (optional).** Start the server with the rules file it may write:
@@ -88,7 +88,7 @@ Run `refresh` again to update the numbers. Your working copies stay as they are.
 lenscheck serve --invariants .lenscheck/invariants.json
 ```
 
-In **Invariants**, **Find its rules** walks the repo's history (a rule needs some history to show up). **Confirm →**
+In **Repository rules**, **Find its rules** walks the repo's history (a rule needs some history to show up). **Confirm →**
 adds the rule to that file. Commit it: a review checks the rules of its base branch, so the rule is enforced once
 the commit is merged.
 
@@ -109,6 +109,8 @@ Open **Lenscheck** from the applications menu or run `lenscheck serve --desktop`
 local server on the loopback interface and opens a 1340 × 980 window with system controls. If another service occupies port 8765,
 Lenscheck chooses an available port. The toolbar and sidebar stay in place as you scroll. External HTTPS
 links open in your default browser.
+
+On macOS (Apple silicon), download the app from the latest release: `Lenscheck-latest-macos-arm64.dmg`. Git must be installed. The app is not code-signed yet, so the first launch shows a warning: open **System Settings → Privacy & Security** and choose **Open Anyway**. On an Intel Mac, or if you prefer Python, install with `pipx install lenscheck-semantic-reviewer` (Python 3.9 or newer) and run `lenscheck serve --desktop`. The macOS and Windows apps open in their own window. On Windows that window needs the Microsoft Edge WebView2 runtime; without it the app opens a browser window instead. With pip or pipx, install `lenscheck-semantic-reviewer[app]` for that window; without it, and on Linux, the window opens in Chrome, Edge, Brave or Chromium when one is installed, otherwise in a browser tab. On 64-bit Windows, download and run `Lenscheck-latest-windows-x64-setup.exe`. It installs for your user only, with no admin prompt, and adds **Lenscheck** to the Start menu. Git for Windows must be installed. The installer is not code-signed yet, so SmartScreen shows **Windows protected your PC**: choose **More info** and then **Run anyway**.
 
 Use **Choose repo** for a checkout or enter its path or Git URL. **Add repo** leaves the others open.
 Workspace membership, branch choices, comparison bases and the selected scope are saved in
@@ -365,7 +367,7 @@ the user's groups; the settings file maps them to five roles (viewer, engineer, 
 server trims the data per role, so a viewer never even receives per-endpoint detail.
 
 **4. What the team gets.** The Overview with the risk trend of every repo (and **Refresh**), the PR feed, and the
-Impact report of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
+review of any PR by number. Everything under Explore drills into the same repos as `owner/name`.
 
 ![lenscheck dashboard serve: the Overview of every repo, with Refresh](../docs/images/readme/dashboard-overview.png)
 

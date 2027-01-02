@@ -1,4 +1,4 @@
-/* Tracked: findings someone marked from the Audit, with their status (open → resolved → verified). A person marks
+/* Tracked: findings someone marked from Findings, with their status (open → resolved → verified). A person marks
    one resolved; only Recheck verifies it: the server runs the audit on the newest code (locally: the working tree)
    and verifies the finding when it is gone or below high. The list lives on the server (tracked.json); this page
    polls it while a recheck runs. State in the URL: #tracked?status=all. Mounted by dashboard.html (window.LC). */

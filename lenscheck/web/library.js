@@ -370,7 +370,7 @@ window.createLibrary = function (L, tools) {
         } catch (e) { status.textContent = e.message; }
       }, "ghost"));
       const secondary = r.body || [...new Set([r.why, r.handler, r.loc, ...(r.symbols || [])].filter(Boolean))].join(" · ");
-      const kindName = { map: "Map scan", audit: "Audit", review: "Review", flow: "Trace" };
+      const kindName = { map: "Map scan", audit: "Findings scan", review: "Review", flow: "Trace" };
       const chip = r.type === "Scan" ? kindName[r.kind] || r.kind : r.type;
       return el("div", { class: "ws-item lib-row" }, el("span", { class: "chip" }, chip),
         el("div", { class: "detail" }, el("strong", null, r.type === "Scan" ? name(r.repo) :

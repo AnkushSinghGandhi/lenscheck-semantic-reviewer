@@ -21,12 +21,13 @@ reads and the Slack POST are the only network calls and are injectable for tests
 import argparse
 import base64
 import json
-import os
 import re
 import sys
 import urllib.error
 import urllib.request
 from urllib.parse import quote
+
+from lenscheck import ghauth
 
 # Single source of truth for the label names is the poster that applies them.
 try:
@@ -51,7 +52,7 @@ def github_get(url):
     private repos). Raises on any non-200 so callers can tell 'unknown' from 'zero'."""
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": "lenscheck"})
-    tok = os.environ.get("GITHUB_TOKEN")
+    tok = ghauth.github_token()
     if tok:
         req.add_header("Authorization", f"Bearer {tok}")
     return json.load(urllib.request.urlopen(req, timeout=30))
@@ -165,8 +166,8 @@ def main():
     ap.add_argument("--repos", help="optional file of owner/repo lines → adds an adoption line")
     ap.add_argument("--slack", help="Slack incoming-webhook URL to post the digest to")
     args = ap.parse_args()
-    if not os.environ.get("GITHUB_TOKEN"):
-        print("warning: no GITHUB_TOKEN set — org search will be rate-limited or empty",
+    if not ghauth.github_token():
+        print("warning: no GitHub token (GITHUB_TOKEN or a GitHub App) — org search will be rate-limited or empty",
               file=sys.stderr)
     run(args.org, repos_file=args.repos, slack=args.slack)
 
