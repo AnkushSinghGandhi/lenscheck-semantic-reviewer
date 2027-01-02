@@ -232,7 +232,7 @@ def test_poll_saves_each_review_and_the_feed_shows_it(tmp_path):
     shop, out = _gh_shop(tmp_path), tmp_path / "out"
     dashboard.poll([str(shop)], str(out), fail_on="crit", review=_reviewer, post=lambda *a: None, fetch=_fetch())
 
-    bot = json.loads((out / "bot-reviews.json").read_text())
+    bot = json.loads((out / "bot-reviews.json").read_text(encoding="utf-8"))
     assert bot["repos"]["acme/shop"]["fail_on"] == "crit" and bot["repos"]["acme/shop"]["polled_at"]
     assert bot["repos"]["acme/shop"]["error"] is None
     rv = bot["reviews"]["acme/shop#7"]
@@ -261,7 +261,7 @@ def test_poll_records_a_repo_it_could_not_read_and_dry_runs_record_nothing(tmp_p
     def down(url):
         raise OSError("github is down")
     dashboard.poll([str(shop)], str(tmp_path / "out"), review=_reviewer, post=lambda *a: None, fetch=down)
-    bot = json.loads((tmp_path / "out" / "bot-reviews.json").read_text())
+    bot = json.loads((tmp_path / "out" / "bot-reviews.json").read_text(encoding="utf-8"))
     assert "github is down" in bot["repos"]["acme/shop"]["error"] and bot["reviews"] == {}
 
     dashboard.poll([str(shop)], str(tmp_path / "dry"), dry=True, review=_reviewer,
@@ -282,7 +282,7 @@ def test_settings_show_how_each_repo_is_reviewed(tmp_path, monkeypatch):
     assert data["repos"][0]["slug"] == "acme/shop"
     assert data["repos"][0]["ci"] == {"runner": None, "workflow": None, "fail_on": None,
                                       "polled_at": None, "poll_error": None}
-    assert data["settings"] == {"prs": 0, "github_token": False, "alert_webhook": False}
+    assert data["settings"] == {"prs": 0, "github_token": False, "github_auth": "none", "alert_webhook": False}
 
     _write(shop, ".github/workflows/review.yml", ACTION)
     ci = dashboard.refresh([str(shop)], str(out))["repos"][0]["ci"]
@@ -304,7 +304,7 @@ def test_settings_show_how_each_repo_is_reviewed(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     s = dashboard.refresh([str(shop)], str(out), prs=5, fetch=_fetch(),
                           alert_webhook="https://hooks.example/x")["settings"]
-    assert s == {"prs": 5, "github_token": True, "alert_webhook": True}
+    assert s == {"prs": 5, "github_token": True, "github_auth": "token", "alert_webhook": True}
 
 
 def _policy_file(path, rules, runner="bot"):
@@ -339,7 +339,7 @@ def test_poll_follows_the_branch_rules(tmp_path):
     actions = _policy_file(tmp_path / "p3.json", [{"base": "*", "fail_on": "violation"}], runner="actions")
     assert dashboard.poll([str(shop)], str(tmp_path / "o2"), policy=actions, **kw) == []
     assert reviews == [7]                                             # Actions owns the repo → the bot stays out
-    assert "acme/shop" not in json.loads((tmp_path / "o2" / "bot-reviews.json").read_text())["repos"]
+    assert "acme/shop" not in json.loads((tmp_path / "o2" / "bot-reviews.json").read_text(encoding="utf-8"))["repos"]
 
 
 def test_poll_keeps_the_last_good_policy_when_the_file_breaks(tmp_path):
@@ -358,7 +358,7 @@ def test_poll_keeps_the_last_good_policy_when_the_file_breaks(tmp_path):
     p.write_text("{broken")
     dashboard.poll([str(shop)], str(out), policy=src, **kw)
     assert reviewed == []                                             # still off, from the last good copy
-    assert json.loads((out / "bot-reviews.json").read_text())["policy_error"]
+    assert json.loads((out / "bot-reviews.json").read_text(encoding="utf-8"))["policy_error"]
 
     dashboard.poll([str(shop)], str(tmp_path / "fresh"), policy=src, fail_on="violation", **kw)
     assert reviewed == [1]                                            # no good copy yet → the old --fail-on behaviour

@@ -1,5 +1,97 @@
 # Changelog
 
+## 5.10.0 — 2027-01-02
+
+The analysis is unchanged: no engine code changed since 5.9.0.
+
+### Changed
+
+- **The macOS and Windows apps open in their own window.** They no longer open in a Chrome window.
+  - The window uses the system web engine: WKWebView on macOS and WebView2 on Windows. It comes from
+    [pywebview](https://pywebview.flowrl.com/) 6.2.1.
+  - The Dock, Cmd-Tab and the taskbar now show Lenscheck, and the apps no longer need Chrome, Edge or Brave.
+  - If the window cannot start, the app opens a browser window as before. On Windows the app checks for the WebView2
+    runtime first, because without it pywebview would quietly use Internet Explorer, which cannot run the dashboard.
+    Linux keeps the browser window.
+  - With pip: `pipx install 'lenscheck-semantic-reviewer[app]'` adds the window to `lenscheck serve --desktop`. The
+    plain install is unchanged and has no dependencies ([#173]).
+  - The `.dmg` and the Windows installer are about 13 MB each, up from 10–11 MB, because they carry the libraries
+    the window needs.
+  - The Windows window was tested in CI only: the app builds, installs and loads its window backend and the WebView2
+    libraries.
+- **The apps carry the Lenscheck icon.** Before, they showed PyInstaller's default icon ([#172]).
+  - On macOS it is drawn on Apple's rounded-square grid.
+  - On Windows it is used for the app, the Start menu entry, the installer and the uninstaller.
+
+[#172]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/172
+[#173]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/173
+
+## 5.9.0 — 2027-01-02
+
+The analysis is unchanged: on the public evaluation repos, 5.9.0 gives byte-identical output to 5.8.0.
+
+### Added
+
+- **The desktop app on macOS and Windows.** Git must be installed. Neither app is code-signed yet, so the first
+  launch needs one extra click.
+  - macOS (Apple silicon): `Lenscheck-latest-macos-arm64.dmg`. Choose **Open Anyway** in System Settings → Privacy &
+    Security. On an Intel Mac, run `pipx install lenscheck-semantic-reviewer` and `lenscheck serve --desktop`
+    ([#159], [#162]).
+  - Windows (64-bit): `Lenscheck-latest-windows-x64-setup.exe` installs for your user only, with no admin prompt,
+    and adds Lenscheck to the Start menu. SmartScreen asks once: choose **More info** and then **Run anyway**
+    ([#170]).
+  - The folder picker uses each system's own dialog. The app window opens in Chrome, Edge, Brave or Chromium from
+    the standard install folders.
+  - `serve --desktop` reads `~/.config/lenscheck/app.env` on every OS, as plain `KEY=VALUE` lines.
+- **GitHub App login for the team dashboard.** Set `LENSCHECK_GITHUB_APP_ID`, `LENSCHECK_GITHUB_APP_KEY_FILE` and
+  `LENSCHECK_GITHUB_APP_INSTALLATION_ID`, and the dashboard reads GitHub with an installation token instead of a
+  personal `GITHUB_TOKEN`. GitHub expires each token after an hour; Lenscheck gets a new one before that. Settings
+  shows which login is in use and the last login error. `openssl` is needed; the Docker image has it ([#168]).
+
+### Changed
+
+- **The team dashboard gives each job one home**, like the desktop app ([#163]):
+  - Search (Ctrl K), Alerts, Settings and Help are in the top bar.
+  - The sidebar has three groups: Team, Code and Across repos.
+  - Findings opens with the monitored repos (up to 20) and has a Tracked by me tab.
+  - Architecture holds Shared tables and Service calls.
+  - The Repositories page is folded into the Overview table, whose ⋯ menu opens a repo's map, findings and rules.
+  - The Overview has one summary strip and one trend chart.
+
+  Role trimming, counts and severities are unchanged.
+- The team dashboard and the desktop app use the same page names: Review changes, Findings, Repository rules, Trace
+  flow, Architecture and Personal data. Old links keep working ([#160], [#163]).
+- The website shows the dark app screenshots in both site themes ([#164]), and the roadmap says what signing the
+  macOS and Windows apps costs ([#161]).
+
+### Fixed
+
+- Lenscheck works on Windows ([#165]):
+  - Reports use `/` paths.
+  - Text is read and written as UTF-8.
+  - Saved settings keep their exact bytes.
+  - Result files are locked.
+  - A folder whose name contains `@` stays one folder.
+  - The app never shares a port with another server.
+  - A late run cannot replace a newer result when two runs start in the same clock tick.
+  - A file rewritten with the same size and time is read again.
+
+### Maintenance
+
+- Tests run on macOS and Windows in CI, and the Windows job must pass ([#159], [#170]).
+- The desktop builds install Lenscheck from a local wheel, with hash-pinned build tools ([#166]).
+
+[#159]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/159
+[#160]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/160
+[#161]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/161
+[#162]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/162
+[#163]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/163
+[#164]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/164
+[#165]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/165
+[#166]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/166
+[#168]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/168
+[#170]: https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/pull/170
+
 ## 5.8.0 — 2027-01-01
 
 Measured against 5.7.0 on the 28 public evaluation repos (8,131 endpoints): no endpoint, login result or Critical

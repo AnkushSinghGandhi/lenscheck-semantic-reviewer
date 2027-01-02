@@ -70,7 +70,16 @@ def cmd_init(argv):
     return 0
 
 
+def utf8_stdout():
+    """Windows pipes default to the ANSI code page, which cannot print → or 🔴."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure") and \
+                (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main():
+    utf8_stdout()
     if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
         try:
             version = metadata.version("lenscheck-semantic-reviewer")

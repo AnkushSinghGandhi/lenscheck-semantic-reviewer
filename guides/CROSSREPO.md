@@ -51,7 +51,7 @@ Or in the dashboard: `lenscheck serve` → **Cross-repo** in the sidebar → add
 row opens into who writes and who reads it, and **Shared with →** on any endpoint lands here with that route
 picked. The result is saved for the commits it read and refreshed in the background. On the team server
 (`lenscheck dashboard serve`) the repos are `owner/name`. `--schema`, `--db` and `--changed` are command-line
-options; in the dashboard, a change's reach into the other repos is part of its Impact report
+options; in the dashboard, a change's reach into the other repos is part of its review (Review changes)
 (**Other repos affected**), from the same walk as `--changed` below.
 
 ## Change impact

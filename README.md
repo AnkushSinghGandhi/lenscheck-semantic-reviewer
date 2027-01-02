@@ -96,14 +96,14 @@ LENSCHECK_POLICY=github:OWNER/REPO/lenscheck-policy.json@main   # a private repo
 
 Your code stays on your machine; only the rules file is read.
 
-`lenscheck serve` opens the **Impact report**:
+`lenscheck serve` opens **Review changes**:
 
 - the verdict
 - the team rules the change breaks
 - the other repos it reaches
 - for every finding: its flow graph, its lines in the diff and the exact `file:line` to read
 
-![The Impact report: the verdict, what changed worst first, and one change opened into its before → after flow graph](docs/images/readme/review-ui.png)
+![Review changes: the verdict, what changed worst first, and one change opened into its before → after flow graph](docs/images/readme/review-ui.png)
 
 New to it? The **[tutorial](https://lenscheck.dev/tutorial.html)** walks through it step by step, first on your
 laptop, then for a team.
@@ -388,7 +388,8 @@ endpoints share a table, auth before write, and where personal data goes
 Everything in this repo is free. To help it keep going:
 
 - ⭐ **Star the repo.** It helps other teams find it.
-- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).**
+- 💜 **[Sponsor on GitHub](https://github.com/sponsors/ankushsinghgandhi).** Sponsorships first pay for signed macOS and Windows installers: about $607 the first year,
+  then $228 a year ([what it buys](https://lenscheck.dev/community.html#signing)).
 - 📣 **Tell us you use it** in [Discussions](https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer/discussions).
 
 ## License

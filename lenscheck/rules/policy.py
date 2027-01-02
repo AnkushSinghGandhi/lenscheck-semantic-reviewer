@@ -24,6 +24,11 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
 
+try:
+    from lenscheck import ghauth
+except ImportError:          # policy.py is copied and run alone by the Action, before lenscheck is installed
+    ghauth = None
+
 FAIL_ON = ("off", "none", "violation", "crit")
 RUNNERS = ("actions", "bot", "off")
 MODES = ("strict", "balanced", "quiet")       # mirrors lenscheck.review.diff.MODES
@@ -300,9 +305,9 @@ def parse_source(src):
 
 def github_http(method, url, body=None, token=None):
     """Minimal GitHub REST call. HTTP statuses are returned; network errors raise. The token defaults to the
-    settings one (LENSCHECK_POLICY_TOKEN, else GITHUB_TOKEN)."""
+    settings one (LENSCHECK_POLICY_TOKEN, else the dashboard's GitHub token)."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "lenscheck"}
-    tok = token or os.environ.get("LENSCHECK_POLICY_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    tok = token or os.environ.get("LENSCHECK_POLICY_TOKEN") or (ghauth.github_token() if ghauth else None)
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
     data = None
@@ -393,7 +398,7 @@ def save(src, pol, sha, editor, http=None):
         d = os.path.dirname(path) or "."
         fd, tmp = tempfile.mkstemp(dir=d)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:   # the sha is of these exact bytes, on Windows too
                 f.write(text)
             os.replace(tmp, path)
         except OSError:

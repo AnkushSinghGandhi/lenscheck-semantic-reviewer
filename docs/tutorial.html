@@ -60,7 +60,7 @@
   <h1>Your laptop, or your team</h1>
   <p class="lede">Lenscheck has one web UI, the dashboard. <b>lenscheck serve</b> starts it on your own machine and reads
   your repos as they are on disk. <b>lenscheck dashboard serve</b> starts it on a server for your team and keeps its own
-  clones of your GitHub repos. The Impact report, Audit, Repo map, Flow, Cross-repo and the rules are the same code in
+  clones of your GitHub repos. Review changes, Findings, Repo map, Trace flow, Architecture and Repository rules are the same code in
   both; what differs is where the repos come from and who can open the page.</p>
 
   <h2 id="differ">What differs</h2>
@@ -75,23 +75,23 @@
     <tr><td>A repo is</td><td>a path on this machine, or a git URL (cloned once into a cache)</td><td><code>owner/name</code>, cloned by the server</td></tr>
     <tr><td>Before an analysis</td><td>nothing: your working copy is never fetched, reset or checked out</td><td>its clone is fetched</td></tr>
     <tr><td>An empty branch means</td><td>your working tree, uncommitted changes included</td><td>the default branch</td></tr>
-    <tr><td>Overview, PR feed and the other data pages</td><td>after <code>lenscheck dashboard refresh</code>; run it again to update</td><td>kept fresh by the worker, and <b>Refresh</b> on the Overview</td></tr>
+    <tr><td>Overview, Pull requests and the other data pages</td><td>after <code>lenscheck dashboard refresh</code>; run it again to update</td><td>kept fresh by the worker, and <b>Refresh</b> on the Overview</td></tr>
     <tr><td><b>Confirm →</b> on a discovered rule</td><td>adds it to the <code>--invariants</code> file you started the server with</td><td>opens a pull request on the repo's <code>.lenscheck/invariants.json</code></td></tr>
     <tr><td><b>Ask AI</b> on a trace</td><td>yes (optional agent)</td><td>no</td></tr>
     <tr><td>Who can open it</td><td>this machine only, unless you add a token or an SSO proxy</td><td>your team through SSO; the data is trimmed per role on the server</td></tr>
     <tr><td>Saved results</td><td><code>~/.cache/lenscheck/results</code></td><td><code>&lt;dashboard dir&gt;/results</code></td></tr>
   </table>
-  <p>The same Impact report on both. Look at the repo field, the sidebar (only the tools until there is dashboard data)
+  <p>The same review on both. Look at the repo field, the sidebar (only the tools until there is dashboard data)
   and <b>Reach into</b>, the other repos the team server watches.</p>
   <div class="pair">
-    <figure class="shot"><img src="images/readme/local-impact.png?v=20261230g" alt="lenscheck serve: the Impact report of a local branch, the repo given as a path, only the tools in the sidebar" width="2880" height="2318" loading="lazy"><figcaption>lenscheck serve · a path, your branches, the tools</figcaption></figure>
-    <figure class="shot"><img src="images/readme/review-ui.png?v=20261230g" alt="lenscheck dashboard serve: the Impact report of acme/shop, every page in the sidebar" width="2880" height="2204" loading="lazy"><figcaption>lenscheck dashboard serve · owner/name, every page</figcaption></figure>
+    <figure class="shot"><img src="images/readme/local-impact.png?v=20261230g" alt="lenscheck serve: the review of a local branch, the repo given as a path, only the tools in the sidebar" width="2880" height="2318" loading="lazy"><figcaption>lenscheck serve · a path, your branches, the tools</figcaption></figure>
+    <figure class="shot"><img src="images/readme/review-ui.png?v=20261230g" alt="lenscheck dashboard serve: the review of acme/shop, every page in the sidebar" width="2880" height="2204" loading="lazy"><figcaption>lenscheck dashboard serve · owner/name, every page</figcaption></figure>
   </div>
 
   <h2 id="laptop">On your laptop: <code>lenscheck serve</code></h2>
   <p>About five minutes and nothing to configure. Needs Python 3.9+, plus <code>git</code> and <code>tar</code>.</p>
   <ol class="steps">
-    <li id="l-start"><b>Start it in your repo.</b> The page opens on the Impact report with this repo filled in.
+    <li id="l-start"><b>Start it in your repo.</b> The page opens on <b>Review changes</b> with this repo filled in.
 <pre><code>pip install lenscheck-semantic-reviewer    # or the .deb / .rpm from the latest release
 cd ~/code/shop
 lenscheck serve                 # opens http://127.0.0.1:8765/dashboard</code></pre>
@@ -109,14 +109,14 @@ lenscheck serve                 # opens http://127.0.0.1:8765/dashboard</code></
     tree, and says <i>dirty</i> when it has changes git doesn't have yet. In a local session, tick <b>Offer AI explanations</b>
     to preview a single-repository trace and choose whether to send the prompt. Refreshing a trace never contacts
     an agent. <b>Repo map</b> and
-    <b>Audit</b> read the working tree the same way.
+    <b>Findings</b> read the working tree the same way.
     <figure class="shot"><img src="images/readme/local-flow.png?v=20261230g" alt="lenscheck serve: a saved journey traced on the working tree, marked dirty" width="2880" height="2602" loading="lazy"><figcaption>a journey from .flows, traced on the working tree</figcaption></figure></li>
-    <li id="l-all"><b>See all your repos (optional).</b> Reload the page afterwards: the Overview, Repositories, Shared
-    tables, PII inventory and Invariants appear next to the tools. Run <code>refresh</code> again to update the numbers;
+    <li id="l-all"><b>See all your repos (optional).</b> Reload the page afterwards: the Overview, Architecture,
+    Personal data and Repository rules appear next to the tools. Run <code>refresh</code> again to update the numbers;
     your working copies stay as they are.
 <pre><code>lenscheck dashboard refresh ~/code/shop ~/code/billing --name acme --backfill 12</code></pre></li>
     <li id="l-rules"><b>Make a discovered rule a team rule (optional).</b> Start the server with the rules file it may
-    write. In <b>Invariants</b>, <b>Find its rules</b> walks the repo's history (a rule needs some history to show up), and
+    write. In <b>Repository rules</b>, <b>Find its rules</b> walks the repo's history (a rule needs some history to show up), and
     <b>Confirm →</b> adds one to that file. Commit it: a review checks the rules of its base branch, so the rule is
     enforced once the commit is merged.
 <pre><code>lenscheck serve --invariants .lenscheck/invariants.json</code></pre></li>
@@ -157,7 +157,7 @@ LENSCHECK_TRUST_PROXY=1 lenscheck dashboard serve      # 127.0.0.1:8765, behind 
     your ingress passes the user's groups; the settings file maps them to five roles (viewer, engineer, security, lead,
     admin), and the server trims the data per role, so a viewer never even receives per-endpoint detail.</li>
     <li id="t-see"><b>What the team gets.</b> The Overview with the risk trend of every repo (and <b>Refresh</b>), the PR
-    feed, and the Impact report of any PR by number. Everything under Explore drills into the same repos as
+    feed, and the review of any PR by number. Everything under Explore drills into the same repos as
     <code>owner/name</code>.
     <figure class="shot"><img src="images/readme/dashboard-overview.png?v=20261230g" alt="lenscheck dashboard serve: the Overview of every repo, with Refresh" width="2880" height="1734" loading="lazy"><figcaption>the Overview: every repo, worst first, with the trend</figcaption></figure></li>
     <li id="t-rules"><b>Settings and rules.</b> Settings shows how each repo is reviewed (its workflow, or the server bot),
