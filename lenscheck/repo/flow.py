@@ -131,11 +131,17 @@ def entry_endpoint(repo, cand, index=None):
 
 
 def build_flow(repo, query=None, pick=None, keep_all=False, crossrepo_paths=None, follow=None,
-               cand=None, method=None, index=None, indexes=None, max_readers=None):
+               cand=None, method=None, index=None, indexes=None, max_readers=None, local_only=False):
     """One entrypoint's flow. `cand` skips query resolution, `method` keeps one HTTP method of a class view,
     `index`/`indexes` share parsed repos across calls (a journey traces many entries of the same repos)."""
     if cand is None:
-        cand = resolve(candidates(repo), query, pick=pick)
+        if local_only:  # Resolve in memory without reading or populating the CLI's disk cache.
+            from lenscheck.repo import provenance
+            index = index or RepoIndex(repo)
+            entries = provenance.build(repo, with_calls=True, index=index)["endpoints"]
+        else:
+            entries = candidates(repo)
+        cand = resolve(entries, query, pick=pick)
     ep, index = entry_endpoint(repo, cand, index=index)
     if ep is None:
         raise LookupError(f"entry not re-derivable: {cand.get('route')} -> {cand.get('handler')}")
@@ -158,7 +164,6 @@ def build_flow(repo, query=None, pick=None, keep_all=False, crossrepo_paths=None
         "schema": 1,
         "generated_by": "lenscheck flow",
         "repo": os.path.abspath(repo),
-        "repo_meta": crossrepo._repo_meta(repo),
         "entry": {"route": ep.route, "handler": ep.handler, "kind": ep.kind,
                   "loc": f"{ep.file}:{ep.line}", "methods": list(ep.methods or [])},
         "steps": tr["steps"],
@@ -170,6 +175,9 @@ def build_flow(repo, query=None, pick=None, keep_all=False, crossrepo_paths=None
     doc = first_doc_line(nodes[0]) if nodes else ""
     if doc:
         flow["entry"]["doc"] = doc
+    if local_only:  # MCP: skip Git status (can run configured helpers) and path@ref worktrees.
+        return flow
+    flow["repo_meta"] = crossrepo._repo_meta(repo)
     origin, origin_path, origin_cleanup = crossrepo._resolve(repo)
     flow["origin"] = origin
     flow["repo_paths"] = {origin: os.path.abspath(repo)}

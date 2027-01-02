@@ -138,6 +138,27 @@ When you're ready, there are three more steps:
 
 All of it is in the **[usage guide](guides/SETUP.md#set-it-up-for-your-team-4-steps)**.
 
+### Use Lenscheck in Claude Code
+
+With `lenscheck` on your PATH, run `lenscheck init --agent` from the project root.
+It creates both the PR workflow and [Claude Code's project config](https://code.claude.com/docs/en/mcp).
+If either file exists, setup stops before writing. **`--force` replaces both files**, including
+other MCP servers. To keep an existing setup, add the Lenscheck entry to `.mcp.json` by hand:
+
+```json
+{
+  "mcpServers": {
+    "lenscheck": { "command": "lenscheck", "args": ["mcp"] }
+  }
+}
+```
+
+Start Claude Code in the project root, approve the server and check `/mcp`. Try asking
+“Use Lenscheck to find every writer of `shop_order`, then trace `place_order`.”
+`lenscheck mcp [repo]` reads a local directory (default `.`) over stdio. It exposes
+`map` (optional `risky` and `app`), `provenance` (optional exact `table`) and `flow`
+(required route or handler `query`). Results include file and line evidence.
+
 ## What it catches
 
 | Finding | Example from the demo |
