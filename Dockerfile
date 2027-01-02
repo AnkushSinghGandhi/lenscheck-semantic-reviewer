@@ -7,7 +7,7 @@ FROM debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e
 
 # the .deb brings python3, git and tar · gh: `lenscheck post` and the PR bot post through `gh api`
 COPY dist/lenscheck_*_all.deb /tmp/
-RUN apt-get update && apt-get install -y --no-install-recommends /tmp/lenscheck_*_all.deb gh ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends /tmp/lenscheck_*_all.deb gh ca-certificates openssl \
  && rm -rf /var/lib/apt/lists/* /tmp/*.deb \
  && git config --system --add safe.directory '*'      # a mounted repo is owned by another uid: read it anyway
 

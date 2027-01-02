@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -30,13 +31,24 @@ def _running(directory):
     return None
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already in use, and requests then reach
+    # either one. Exclusive use makes a taken port fail there as it does elsewhere.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def _bind(port, handler):
     try:
-        return ThreadingHTTPServer(("127.0.0.1", port), handler)
+        return Server(("127.0.0.1", port), handler)
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
+        if exc.errno not in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
             raise
-        return ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        return Server(("127.0.0.1", 0), handler)
 
 
 def _browser() -> "str | None":
@@ -95,7 +107,7 @@ def prepare_env() -> None:
         gh = shutil.which("gh")
         if gh:
             try:
-                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=10)
+                result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, encoding="utf-8", timeout=10)
                 token = result.stdout.strip()
                 if result.returncode == 0 and token:
                     os.environ["GITHUB_TOKEN"] = token
