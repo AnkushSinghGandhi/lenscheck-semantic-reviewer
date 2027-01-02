@@ -520,6 +520,30 @@ def test_an_overridden_check_permissions_that_rejects_anonymous_is_a_login(tmp_p
     assert post_only.note == "open — no permission classes", post_only
 
 
+def test_inherited_check_permissions_uses_the_nearest_override(tmp_path):
+    eps = _repo(tmp_path, {
+        "app/base.py": "from rest_framework.views import APIView\n"
+                       "from rest_framework.exceptions import PermissionDenied\n"
+                       "class SecureAPIView(APIView):\n"
+                       "    permission_classes = []\n"
+                       "    def check_permissions(self, request):\n"
+                       "        if not request.user.is_authenticated:\n            raise PermissionDenied()\n"
+                       "        super().check_permissions(request)\n",
+        "app/views.py": "from .base import SecureAPIView as Base\n"
+                        "class OrderView(Base):\n    permission_classes = []\n"
+                        "class PostOnly(Base):\n"
+                        "    def check_permissions(self, request):\n"
+                        "        if request.method == 'POST':\n            super().check_permissions(request)\n"
+                        "class PartialView(PostOnly):\n    permission_classes = []\n",
+        "app/urls.py": "from django.urls import path\nfrom .views import OrderView, PostOnly, PartialView\n"
+                       "urlpatterns = [path('orders', OrderView.as_view()), path('post', PostOnly.as_view()),"
+                       " path('partial', PartialView.as_view())]\n"})
+    auth = eps[("orders", "OrderView")].e2_auth
+    assert auth.status == "✓" and auth.note == "" and auth.items == ["check_permissions() rejects anonymous (custom)"]
+    for key in (("post", "PostOnly"), ("partial", "PartialView")):
+        assert eps[key].e2_auth.note == "open — no permission classes"
+
+
 def test_an_app_key_permission_is_not_a_login(tmp_path):
     # D23: a permission that only compares a header with the app's key lets in anyone who has the client; DRF ANDs a
     # list, so the key plus IsAuthenticated is still a login, and a permission that reads the user stays one

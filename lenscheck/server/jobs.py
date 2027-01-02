@@ -40,6 +40,15 @@ TREND_KEEP = 90         # per-commit points kept in an audit's history, for its 
 KEEP_JOBS = 300         # finished jobs remembered for status polling
 ERR_LIMIT = 300
 _SAVE_LOCK = threading.Lock()  # also serialize threads on platforms without fcntl
+_BEGAN = {"last": 0.0, "lock": threading.Lock()}
+
+
+def _began():
+    """time.time(), strictly increasing in this process. Windows' clock can repeat a value for ~15 ms, and a tie
+    would let an older run replace a newer one. shortcut: two processes can still tie there; the later save wins."""
+    with _BEGAN["lock"]:
+        _BEGAN["last"] = max(time.time(), _BEGAN["last"] + 1e-6)
+        return _BEGAN["last"]
 
 
 def _now():
@@ -91,11 +100,14 @@ def target(spec):
     if kind == "dashboard":
         return kind, "_dashboard", "overview"
     if kind == "crossrepo":
-        return kind, "_cross", _hash(*sorted(spec["repos"]), str(bool(spec.get("writes_only"))))
+        keys = [json.dumps(r, sort_keys=True) if isinstance(r, dict) else r for r in spec["repos"]]
+        return kind, "_cross", _hash(*sorted(keys), str(bool(spec.get("writes_only"))))
     if kind == "review":
         parts = [str(spec.get(k) or "") for k in ("base", "head", "merge", "commit")]
         if spec.get("pr"):
             parts.append(f"pr{spec['pr']}")
+        if spec.get("worktree"):
+            parts.append("worktree")
         return kind, spec["repo"], _hash(*parts, *sorted(spec.get("others") or []))
     if kind == "sync":
         return kind, spec["repo"], "clone"
@@ -115,7 +127,7 @@ def target(spec):
 # ---- what is on disk right now (no network) --------------------------------------------------------------
 
 def _git(path, *args):
-    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -161,7 +173,11 @@ def local_repo(rid):
     if gitutil.is_url(rid):
         return gitutil.cached_clone(rid)
     path = os.path.realpath(os.path.expanduser(rid))
-    return path if os.path.isdir(os.path.join(path, ".git")) else None
+    marker = os.path.join(path, ".git")
+    if os.path.isdir(marker):
+        return path
+    # Linked worktrees and submodules have a .git file pointing to the real Git directory.
+    return path if os.path.isfile(marker) and gitutil.git_toplevel(path) == path else None
 
 
 def canon(rid):
@@ -170,19 +186,10 @@ def canon(rid):
 
 
 def worktree_sha(path):
-    """A working tree's state as a "sha": HEAD plus what is changed and untracked on top of it, so an edit makes
-    the saved result stale."""
-    head = _git(path, "rev-parse", "HEAD")
-    d = subprocess.run(["git", "-C", path, "diff", "HEAD", "--no-color", "--no-ext-diff"], capture_output=True,
-                       timeout=60).stdout
-    untracked = []
-    for rel in _git(path, "ls-files", "--others", "--exclude-standard").splitlines():
-        try:
-            st = os.stat(os.path.join(path, rel))
-            untracked.append(f"{rel}:{st.st_size}:{int(st.st_mtime)}")
-        except OSError:
-            pass
-    return "wt-" + _hash(head, hashlib.sha1(d).hexdigest(), *untracked)
+    try:
+        return gitutil.worktree_snapshot(path).sha
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        raise ValueError("Could not read the working tree. Check the checkout and retry.") from exc
 
 
 def _clone(ctx, slug):
@@ -221,9 +228,13 @@ def _review_shas(path, spec, local=False):
 
 def _repo_branch(item):
     """`owner/name@branch` or `/path/to/repo@branch` → (repo, branch or None); a git URL takes no branch."""
+    if isinstance(item, dict):
+        return item.get("repo"), item.get("branch")
     if gitutil.is_url(item):
         return item, None
-    if item.startswith(("/", "~", ".")):       # a path may hold an "@" of its own: the last one, if a ref follows
+    if item.startswith(("/", "~", ".")) or os.path.isabs(item):   # a path may hold an "@" of its own: the last one, if a ref follows
+        if "@" in item and os.path.isdir(os.path.expanduser(item)):
+            return item, None   # older links can name a literal folder containing @
         head, sep, tail = item.rpartition("@")
         return (head, tail or None) if sep and head and ":" not in tail else (item, None)
     slug, _, branch = item.partition("@")
@@ -263,7 +274,10 @@ def local_sha(ctx, spec):
         shas = _review_shas(path, spec, local)
         if shas is None:
             return None
-        return _plus_others(ctx, spec, "..".join(s[:12] for s in shas.values()))
+        sha = "..".join(s[:12] for s in shas.values())
+        if spec.get("worktree"):
+            sha += ".." + worktree_sha(path)
+        return _plus_others(ctx, spec, sha)
     branch = spec.get("branch") or default_branch(path, local)
     sha = rev(path, branch, local)
     if not sha:
@@ -295,7 +309,7 @@ def _analyze(ctx, work):
             json.dump(work, f)
         try:
             r = subprocess.run([sys.executable, "-m", "lenscheck.server.jobrun", spec_file, out_file],
-                               capture_output=True, text=True, env=env, cwd=pkg_parent, timeout=ctx["timeout"])
+                               capture_output=True, text=True, encoding="utf-8", env=env, cwd=pkg_parent, timeout=ctx["timeout"])
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"analysis timed out after {ctx['timeout']}s")
         if r.returncode != 0:
@@ -310,7 +324,7 @@ def fetch_pr(ctx, path, slug, n):
     with dash.repo_lock(path):
         r = subprocess.run(["git", "-C", path, "fetch", "-q", "--no-tags", "origin",
                             f"+pull/{n}/head:{PR_REF.format(n)}"], env=dash.git_env(ctx.get("token")),
-                           capture_output=True, text=True, timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
+                           capture_output=True, text=True, encoding="utf-8", timeout=int(os.environ.get("LENSCHECK_GIT_TIMEOUT", "900")))
     if r.returncode != 0:
         raise RuntimeError(f"could not fetch PR #{n}: " + dash._err_tail(r))
     head = rev(path, PR_REF.format(n))
@@ -330,16 +344,22 @@ def fetch_pr(ctx, path, slug, n):
 
 
 def _mode(ctx, slug):
-    """This repo's review mode from the settings (strict | balanced | quiet), or None: the review's default.
+    """This repo's review mode from the settings (strict | balanced | quiet), else the desktop's own choice
+    (Preferences), or None: the review's default. The team's settings win wherever they name a mode.
     shortcut: a saved result does not go stale when the mode changes (as with accepted findings): it applies from the
     next Refresh or commit, since reading the settings on every page view would fetch them each time."""
     if not ctx.get("policy"):
-        return None
+        return _preferred(ctx)
     try:
         pol, _ = policy_mod.load(ctx["policy"])
     except Exception:
-        return None
-    return policy_mod.resolve(pol, slug, None)["mode"]
+        return _preferred(ctx)
+    return policy_mod.resolve(pol, slug, None)["mode"] or _preferred(ctx)
+
+
+def _preferred(ctx):
+    choose = ctx.get("default_mode")
+    return choose() if choose else None
 
 
 def _accepted(ctx, slug):
@@ -382,18 +402,35 @@ def run_job(ctx, spec):
         for item in spec["repos"]:
             slug, branch = _repo_branch(item)
             repos.append(_at(_clone(ctx, slug), local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})))
-        return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only"))})
+        return sha, _analyze(ctx, {"kind": kind, "repos": repos, "writes_only": bool(spec.get("writes_only")),
+                                   "desktop": bool(ctx.get("desktop"))})
     work = {"kind": kind, "path": path, "repo": spec["repo"], "branch": spec.get("branch"), "sha": sha,
             **{k: spec.get(k) for k in ("id", "route", "q", "journey", "pick")}}
-    if kind in ("audit", "map"):
+    if kind == "map" and "reuse" in spec:
+        work["reuse"] = spec["reuse"]
+    if kind == "audit" and ctx.get("desktop"):
+        work["with_map"] = True             # the audit's analysis is saved as the repo map too
+    remote_policy = kind == "audit" and ctx.get("desktop") and (ctx.get("policy") or "").startswith("github:")
+    if remote_policy:
+        try:
+            pol, _ = policy_mod.load(ctx["policy"])
+            work["mode"] = policy_mod.resolve(pol, spec["repo"], None)["mode"] or _preferred(ctx)
+            exceptions = list(policy_mod.accepted_for(pol, spec["repo"]).values())
+        except Exception:
+            work["mode"] = _preferred(ctx)
+            exceptions = None
+    elif kind in ("audit", "map"):
         work["mode"] = _mode(ctx, spec["repo"])
     if kind == "flow":
         work.update(sha=local_sha(ctx, dict(spec, others=None)) if spec.get("others") else sha,   # its own commit
                     others=[_at(_clone(ctx, s), local_sha(ctx, {"kind": "audit", "repo": s, "branch": b}))
                             for s, b in map(_repo_branch, spec.get("others") or [])],
-                    explain=bool(spec.get("explain")) and bool(ctx.get("local")),   # Claude never runs on a shared server
+                    explain=bool(spec.get("explain")) and bool(ctx.get("local")) and not ctx.get("desktop"),
                     refresh=bool(spec.get("refresh")))
-    return sha, _analyze(ctx, work)
+    data = _analyze(ctx, work)
+    if remote_policy:
+        data.update(policy_source=ctx["policy"], exceptions=exceptions or [], policy_error=exceptions is None)
+    return sha, data
 
 
 def _at(path, sha):
@@ -405,6 +442,8 @@ def _run_review(ctx, spec, path):
     """The Impact report: the review plus team rules (the repo's own file at head), accepted findings and the
     reach into the other repos, all from one job so every section is about the same commits."""
     local = bool(ctx.get("local"))
+    if spec.get("worktree") and (not local or gitutil.is_url(spec["repo"])):
+        raise RuntimeError("The working tree needs a local checkout.")
     for item in spec.get("others") or []:
         _prepare(ctx, _repo_branch(item)[0])
     work = {"kind": "review", "path": path, "repo": spec["repo"], "accepted": _accepted(ctx, spec["repo"]),
@@ -417,22 +456,38 @@ def _run_review(ctx, spec, path):
         work["pr"] = {"number": spec["pr"], "base_from": base_from}
     else:
         work["refs"] = _review_shas(path, spec, local)
+        if spec.get("worktree"):
+            work["worktree"] = worktree_sha(path)
     work["others"] = []
     for item in spec.get("others") or []:
         slug, branch = _repo_branch(item)
         work["others"].append(_at(_clone(ctx, slug), local_sha(ctx, {"kind": "audit", "repo": slug, "branch": branch})))
-    return local_sha(ctx, spec), _analyze(ctx, work)
+    # The cache key must describe the resolved commits we passed to the child even
+    # when a branch moves between resolution and analysis.
+    refs = work["refs"]
+    key = refs["head"][:12] if spec.get("pr") else "..".join(v[:12] for v in refs.values())
+    if work.get("worktree"):
+        key += ".." + work["worktree"]
+    key = _plus_others(ctx, spec, key)
+    return key, _analyze(ctx, work)
 
 
-def _save(store, spec, sha, data, began):
+def _save(store, spec, sha, data, began, job_id=None, unless_same=False):
+    """`unless_same`: keep a saved result of this same revision and mode (an audit's copy of the map must not
+    replace the map's own record: a saved API is pinned to that record's time)."""
     kind, repo, name = target(spec)
-    rec = {"sha": sha, "branch": spec.get("branch"), "computed_at": _now(), "took_s": round(time.time() - began, 1),
-           "began": began, "data": data}
+    rec = {"sha": sha, "job_id": job_id, "branch": spec.get("branch"), "computed_at": _now(),
+           "took_s": round(time.time() - began, 1), "began": began, "data": data, "engine": diff._lenscheck_version()}
+    if kind == "map":
+        # Two different map jobs may finish in the same second, even at the same revision.
+        rec["computed_at"] = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     # The worker and server share the result directory. Hold the existing file lock convention across
     # the comparison, history update and atomic write; the lock lives beside the prunable results tree.
     with _SAVE_LOCK, dash.repo_lock(store.root):
         prev = store.get(kind, repo, name) or {}
         if prev.get("began", 0) > began:       # an older run finishing late must not replace a newer one
+            return
+        if unless_same and prev.get("sha") == sha and (prev.get("data") or {}).get("mode") == (data or {}).get("mode"):
             return
         if kind == "audit":                     # one point per commit, so a branch's risk has a trend line
             counts = {}
@@ -459,7 +514,7 @@ def prewarm(store, ctx, slugs, runner=run_job, resolver=local_sha):
             rec = store.get(*target(spec))
             if sha is None or (rec and rec["sha"] == sha):
                 continue
-            began = time.time()
+            began = _began()
             sha, data = runner(ctx, spec)
             _save(store, spec, sha, data, began)
             done.append(slug)
@@ -543,6 +598,7 @@ class Jobs:
         self.resolver = resolver or local_sha
         self.slots = threading.Semaphore(workers)
         self.lock = threading.Lock()
+        self.on_finished = None
         self.by_key = {}        # result key -> its latest job
         self.by_id = {}
         self.forced = {}        # (who, key) -> when they last forced a refresh
@@ -580,21 +636,44 @@ class Jobs:
         with self.slots:
             with self.lock:
                 job.update(state="running", started_at=_now())
-            began = time.time()
+            began = _began()
             try:
                 sha, data = self.runner(self.ctx, spec)
-                _save(self.store, spec, sha, data, began)
-                with self.lock:
-                    job.update(state="done", sha=sha, finished_at=_now())
+                same = data.pop("_map", None) if spec["kind"] == "audit" and isinstance(data, dict) else None
+                if self.on_finished and spec["kind"] == "map":
+                    with self.lock:
+                        job["_publishing"] = threading.Event()
+                _save(self.store, spec, sha, data, began, job["id"])
+                if same is not None:
+                    _save(self.store, dict(spec, kind="map"), sha, same, began, job["id"], unless_same=True)
+                final = dict(state="done", sha=sha, finished_at=_now())
             except Exception as e:                      # a failed analysis must not kill the server
-                with self.lock:
-                    job.update(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now())
-                    job["_at"] = time.time()
+                final = dict(state="failed", error=str(e)[-ERR_LIMIT:] or type(e).__name__, finished_at=_now(),
+                             _at=time.time())
+                data = None
+            if self.on_finished:
+                try:
+                    # Publish the terminal state only after the corresponding history entry is visible.
+                    self.on_finished(spec, self._view(dict(job, **final)), began, data)
+                except Exception:
+                    # Optional desktop history cannot change the outcome of an analysis.
+                    print("Could not record scan history.", file=sys.stderr)
+            with self.lock:
+                job.update(final)
+                if "_publishing" in job:
+                    job.pop("_publishing").set()
 
     def submit(self, spec, who="", force=False):
         """Queue a job for this result. Returns (job view, why): why is "" when queued, else "running" (one is
         already on it), "throttled" (this person forced it a moment ago) or "fresh" (nothing new to compute)."""
         key = self._key(spec)
+        # A map can already be visible in Saved APIs while its completion hook is still
+        # publishing history. A new edit must not be coalesced with that finished scan.
+        if self.on_finished and spec["kind"] == "map":
+            with self.lock:
+                publishing = (self.by_key.get(key) or {}).get("_publishing")
+            if publishing and not publishing.wait(timeout=10):
+                raise ValueError("Still saving the previous map. Retry in a moment.")
         with self.lock:
             cur = self.by_key.get(key)
             if self._active(cur):
@@ -604,8 +683,11 @@ class Jobs:
         sha = None if spec["kind"] in ("sync", "dashboard") else self.resolver(self.ctx, spec)
         if sha and not force:
             rec = self.store.get(*target(spec))
-            if rec and rec["sha"] == sha:
-                return self._view(cur), "fresh"
+            if rec and rec["sha"] == sha and not rec["data"].get("outdated"):
+                # Switching modes must allow a full verification at the exact same revision,
+                # even when a previous manual refresh was less than a minute ago.
+                if "reuse" not in spec or spec["reuse"] == ("run" in rec["data"]):
+                    return self._view(cur), "fresh"
         with self.lock:
             cur = self.by_key.get(key)
             if self._active(cur):
@@ -627,10 +709,10 @@ class Jobs:
         with self.lock:
             return self._view(self.by_key.get(self._key(spec)))
 
-    def view(self, spec, who=""):
+    def view(self, spec, who="", *, start=True):
         """What a page shows now: the saved result (maybe old) and the state of its refresh.
 
-        A missing result starts its first job; an old one waits for someone to press Refresh."""
+        A missing result starts its first job unless start=False. Old results wait for Refresh."""
         kind, repo, name = target(spec)
         sha = self.resolver(self.ctx, spec)             # may raise ValueError (unknown branch / ref)
         rec = self.store.get(kind, repo, name)
@@ -638,9 +720,9 @@ class Jobs:
         with self.lock:
             job = self.by_key.get(key)
         failed_lately = bool(job) and job["state"] == "failed" and time.time() - job["_at"] < RETRY_AFTER
-        if rec is None and not self._active(job) and not failed_lately:
+        if start and rec is None and not self._active(job) and not failed_lately:
             job = self._start_locked(spec, key, who)
-        fresh = bool(rec) and rec["sha"] == sha
+        fresh = bool(rec) and rec["sha"] == sha and not rec["data"].get("outdated")
         if self._active(job):
             state = "running"
         elif rec is None:
@@ -745,13 +827,22 @@ def job_specs(kind, params, slug_ok, canon=None):
         return [spec]
 
     if kind == "crossrepo":
-        items = _items(params.get("repos"))
+        raw = params.get("repos")
+        if isinstance(raw, str) and raw.startswith("["):
+            raw = json.loads(raw)
+        structured = isinstance(raw, list) and any(isinstance(v, dict) for v in raw)
+        if structured and not all(isinstance(v, dict) for v in raw):
+            raise ValueError("Invalid repository selection.")
+        items = raw if structured else _items(raw)
         if len(items) < 2 or len(items) > MAX_TARGETS:
             raise ValueError(f"cross-repo needs 2 to {MAX_TARGETS} repos")
         out = []
         for item in items:
             slug, branch = _repo_branch(item)
-            out.append(f"{repo_of(slug)}@{_ref(branch, 'branch')}" if branch else repo_of(slug))
+            if structured:
+                out.append({"repo": repo_of(slug), "branch": _ref(branch, "branch")})
+            else:
+                out.append(f"{repo_of(slug)}@{_ref(branch, 'branch')}" if branch else repo_of(slug))
         return [{"kind": kind, "repos": out, "writes_only": bool(params.get("writes_only"))}]
     if kind == "review":
         spec = {"kind": kind, "repo": repo_of(params.get("repo"))}
@@ -762,7 +853,13 @@ def job_specs(kind, params, slug_ok, canon=None):
             if not re.fullmatch(r"[1-9][0-9]{0,8}", str(pr)):
                 raise ValueError("invalid pr")
             spec["pr"] = int(pr)
-        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])):
+        if params.get("worktree") in (True, "1", "true"):
+            if spec.get("head") or spec.get("merge") or spec.get("commit") or spec.get("pr"):
+                raise ValueError("A working-tree review compares one base with the files on disk.")
+            spec["base"] = spec["base"] or "HEAD"
+            spec["worktree"] = True
+        if not (spec.get("pr") or spec["merge"] or spec["commit"] or (spec["base"] and spec["head"])
+                or spec.get("worktree")):
             raise ValueError("review needs a PR number, base and head, a merge, or a commit")
         others = others_of(spec["repo"])
         if others:

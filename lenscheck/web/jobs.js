@@ -1,4 +1,4 @@
-/* Shared by the dashboard's Audit tab and the map, review and cross-repo pages (hosted dashboard only).
+/* Shared by the dashboard's Findings tab and the map, review and cross-repo pages (hosted dashboard only).
 
    The server answers at once with the last saved result and starts a background job only when there is nothing
    saved. These helpers show that result, keep polling while a job runs, and let a person press Refresh to
@@ -81,7 +81,7 @@
     if (view.state === "failed" && !view.data) return "failed: " + (view.error || "unknown error");
     var short = (view.sha || "").replace(/[0-9a-f]{8,}/g, function (h) { return h.slice(0, 7); });   // a review has base..head
     var parts = ["as of " + when(view.computed_at), short];
-    if (view.state === "stale") parts.push("a newer commit exists, press Refresh");
+    if (view.state === "stale") parts.push(/(^|\.\.)wt-/.test(view.sha || "") ? "the files changed since this report, press Refresh" : "a newer commit exists, press Refresh");
     if (view.error) parts.push("last refresh failed: " + view.error);
     if (view.throttled) parts.push("refreshed a moment ago: press Refresh again in a minute");
     return parts.filter(Boolean).join(" · ");

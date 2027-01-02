@@ -27,7 +27,7 @@ def _resolve(spec):
     For a branch, check it out into a throwaway git worktree so the caller's
     working tree is never touched (non-destructive, parallel-safe)."""
     repo, sep, branch = spec.rpartition("@")
-    if not sep or not os.path.isdir(repo):      # no '@', or left side isn't a dir -> plain path
+    if not sep or os.path.isdir(spec) or not os.path.isdir(repo):      # no '@', or left side isn't a dir -> plain path
         repo, branch = spec, None
     base = os.path.basename(os.path.abspath(repo)) or repo
     if not branch:
@@ -36,7 +36,7 @@ def _resolve(spec):
         raise RuntimeError(f"refusing an option-like git ref: {branch!r}")
     wt = tempfile.mkdtemp(prefix="lc_crossrepo_")
     r = subprocess.run(["git", "-C", repo, "worktree", "add", "--detach", "--force", wt, branch],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         shutil.rmtree(wt, ignore_errors=True)
         raise RuntimeError(f"git worktree for {repo}@{branch} failed: {r.stderr.strip()[-200:]}")
@@ -242,7 +242,7 @@ def _task_links(per):
 def _repo_meta(path):
     """Commit + dirty flag of an analyzed repo, so a report says exactly which code it describes."""
     def git(*a):
-        r = subprocess.run(["git", "--no-optional-locks", "-C", path, *a], capture_output=True, text=True)
+        r = subprocess.run(["git", "--no-optional-locks", "-C", path, *a], capture_output=True, text=True, encoding="utf-8")
         return r.stdout.strip() if r.returncode == 0 else None
     return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
 
@@ -272,9 +272,9 @@ def _changed_files(repo_path, since):
     try:
         if since:
             r = subprocess.run(["git", "-C", repo_path, "diff", "--name-only", since],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8")
             return set(r.stdout.split())
-        r = subprocess.run(["git", "-C", repo_path, "status", "--porcelain"], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", repo_path, "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8")
         return {ln[3:] for ln in r.stdout.splitlines() if ln.strip()}
     except Exception:
         return set()
@@ -366,8 +366,8 @@ def _clean_head(path):
     returns None → that repo always re-extracts, so a cached result is never stale.
     shortcut: only clean checkouts are cached; upgrade to a content fingerprint if dirty re-runs matter."""
     try:
-        h = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True)
-        st = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True)
+        h = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8")
+        st = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8")
         if h.returncode or st.returncode or st.stdout.strip():
             return None
         return h.stdout.strip()
@@ -404,13 +404,37 @@ def _provenance(path, with_calls, use_cache, worktree=True):
     return data
 
 
-def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None):
+def _unresolved(per, api_links, task_links):
+    """Outbound evidence with no matching destination among the selected services."""
+    http = {(l["from_repo"], l["from"]["loc"], l["call"]) for l in api_links}
+    tasks = {(l["from_repo"], l["from"]["dispatch_loc"]) for l in task_links}
+    missing = []
+    for repo, data in per.items():
+        endpoints = data.get("endpoints", [])
+        local = {e["handler"] for e in endpoints if e.get("kind") == "task"}
+        local.update(n for e in endpoints for n in e.get("task_names", []))
+        for e in endpoints:
+            for call in e.get("calls", []):
+                if (repo, e["loc"], call) not in http:
+                    missing.append({"kind": "HTTP", "from_repo": repo, "loc": e["loc"], "via": call})
+            for d in e.get("dispatches", []):
+                if (repo, d["loc"]) not in tasks and d["target"] not in local and d["target"].split(".")[-1] not in local:
+                    missing.append({"kind": "Task", "from_repo": repo, "loc": d["loc"], "via": d["target"]})
+    return missing
+
+
+def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None, desktop=False):
     per, meta = {}, {}
     cleanups = []
     try:
         for spec in repos:                       # each is 'path' or 'path@branch'
             name, path, cleanup = _resolve(spec)
             cleanups.append(cleanup)
+            if desktop and name in per:
+                suffix = 2
+                while f"{name} ({suffix})" in per:
+                    suffix += 1
+                name = f"{name} ({suffix})"
             per[name] = _provenance(path, True, use_cache, worktree=("@" in name))
             meta[name] = _repo_meta(path)
     finally:
@@ -483,6 +507,9 @@ def build(repos, writes_only=False, schema=None, use_cache=True, db_map=None):
         "api_links": api_links,
         "task_links": task_links,
     }
+    if desktop:
+        out["unresolved"] = _unresolved(per, api_links, task_links)
+        out["checkouts"] = dict(zip(per, repos))
     if db_map:
         out["databases"] = {name: _db_of(name, db_map) for name in sorted(per)}
     return out

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lenscheck-semantic-reviewer"
-version = "5.7.0"
+version = "5.10.0"
 description = "Semantic PR review for web backends: Python (Django, Flask, FastAPI) today"
 readme = "packaging/PYPI_README.md"
 requires-python = ">=3.9"
@@ -19,6 +19,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# the desktop app's own window on macOS and Windows: pipx install 'lenscheck-semantic-reviewer[app]'
+app = ["pywebview>=6.2; sys_platform == 'darwin' or sys_platform == 'win32'"]
+
 [project.urls]
 Homepage = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
 Repository = "https://github.com/AnkushSinghGandhi/lenscheck-semantic-reviewer"
@@ -29,8 +33,11 @@ lenscheck = "lenscheck.cli:main"
 
 [tool.setuptools]
 packages = ["lenscheck", "lenscheck.engine", "lenscheck.review", "lenscheck.rules", "lenscheck.repo",
-            "lenscheck.server", "lenscheck.web"]
-package-data = { "lenscheck.web" = ["*.html", "*.js", "views/*.js"] }
+            "lenscheck.server", "lenscheck.web", "lenscheck.contracts"]
+
+[tool.setuptools.package-data]
+"lenscheck.web" = ["*.html", "*.js", "views/*.js"]
+"lenscheck.contracts" = ["*.json", "fixtures/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

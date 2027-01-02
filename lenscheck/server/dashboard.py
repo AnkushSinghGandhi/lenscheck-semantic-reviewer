@@ -28,12 +28,17 @@ try:
     import fcntl
 except ImportError:          # Windows: no cross-process lock, one refresher at a time is on you
     fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 from lenscheck.repo import crossrepo
 from lenscheck.server import digest
 from lenscheck.rules import enforce
 from lenscheck.repo import flow
 from lenscheck import gitutil
+from lenscheck import ghauth
 from lenscheck.rules import invariants
 from lenscheck.repo import map as map_repo
 from lenscheck.rules import policy as policy_mod
@@ -284,7 +289,7 @@ def _err_tail(res):
 def git_env(token=None):
     """The environment for a git call that may reach GitHub: no prompts, and the token in env config only."""
     if token is None:
-        token = os.environ.get("GITHUB_TOKEN")
+        token = ghauth.github_token()
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if token:
         # auth through env config: never in argv, a URL, or .git/config. Basic with x-access-token is what
@@ -348,23 +353,23 @@ def sync(monitor, clone_dir, out, base_url=None, allowed_orgs=None, token=None, 
 def _sync_one(dest, url, entry, env, run):
     """Clone `url` to `dest`, or fetch it and move the working tree to the remote's default branch."""
     if not os.path.isdir(os.path.join(dest, ".git")):
-        r = run(["git", "clone", "-q", "--filter=blob:none", url, dest], env=env, capture_output=True, text=True)
+        r = run(["git", "clone", "-q", "--filter=blob:none", url, dest], env=env, capture_output=True, text=True, encoding="utf-8")
         if r.returncode != 0:
             entry["error"] = "clone failed: " + _err_tail(r)
     else:
-        f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True)
+        f = run(["git", "-C", dest, "fetch", "-q", "origin"], env=env, capture_output=True, text=True, encoding="utf-8")
         if f.returncode != 0:
             entry["error"] = "update failed: " + _err_tail(f)
         else:
             rs = run(["git", "-C", dest, "reset", "-q", "--hard", "origin/HEAD"],
-                     env=env, capture_output=True, text=True)
+                     env=env, capture_output=True, text=True, encoding="utf-8")
             if rs.returncode != 0:
                 rs = run(["git", "-C", dest, "reset", "-q", "--hard", "@{u}"],
-                         env=env, capture_output=True, text=True)
+                         env=env, capture_output=True, text=True, encoding="utf-8")
             if rs.returncode != 0:
                 entry["error"] = "update failed: " + _err_tail(rs)
     if os.path.isdir(os.path.join(dest, ".git")):
-        h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True)
+        h = run(["git", "-C", dest, "rev-parse", "HEAD"], env=env, capture_output=True, text=True, encoding="utf-8")
         entry["commit"] = (h.stdout or "").strip() or None
 
 
@@ -414,11 +419,13 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
     """Sync + poll + refresh on a schedule; a failing step is warned about, never fatal."""
     tick = 0
     while True:
+        failed = False                                   # a --once run exits 1 if any step failed
         try:
             specs, sync_res = monitored_specs(policy, clone_dir, out)
         except Exception as e:
             print(f"warning: sync failed: {type(e).__name__}: {e}", file=sys.stderr)
             specs, sync_res = [], {}
+            failed = True
         if not specs:
             print("no repos in the settings' monitor list — add some in Settings")
         else:
@@ -426,6 +433,7 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                 poll(specs, out, fail_on=fail_on, policy=policy)
             except Exception as e:
                 print(f"warning: poll failed: {type(e).__name__}: {e}", file=sys.stderr)
+                failed = True
             if once or tick % max(1, refresh_every // poll_every) == 0:
                 first = not os.path.exists(os.path.join(out, "dashboard.json"))
                 try:
@@ -433,6 +441,7 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                             alert_webhook=alert_webhook, url=url, policy=policy, sync=sync_res)
                 except Exception as e:
                     print(f"warning: refresh failed: {type(e).__name__}: {e}", file=sys.stderr)
+                    failed = True
                 try:
                     from lenscheck.server import jobs
                     ctx = {"clone_dir": clone_dir, "timeout": int(os.environ.get("LENSCHECK_JOB_TIMEOUT", "900")),
@@ -456,7 +465,7 @@ def worker(policy, clone_dir, out, once=False, poll_every=300, refresh_every=900
                     main(["digest", "--out", out] + (["--slack", alert_webhook] if alert_webhook else [])
                          + (["--url", url] if url else []))
         if once:
-            return 0
+            return 1 if failed else 0
         tick += 1
         sleep(poll_every)
 
@@ -478,8 +487,10 @@ def _gate(slug, sha, fetch):
         if "lenscheck" in (run.get("name") or "").lower():
             if run.get("status") != "completed":
                 return "running", "actions"
-            if run.get("conclusion") in ("success", "neutral", "skipped"):
+            if run.get("conclusion") == "success":
                 return "pass", "actions"
+            if run.get("conclusion") in ("neutral", "skipped"):
+                return "skipped", "actions"
             return "blocked", "actions"
     return None, None
 
@@ -518,7 +529,7 @@ def _ci(path, slug, bot):
         except OSError:
             continue
         if re.search(r"uses:\s*\S*lenscheck", text, re.I):
-            workflow = os.path.relpath(fp, path)
+            workflow = os.path.relpath(fp, path).replace(os.sep, "/")
             m = re.search(r"^\s*fail_on:\s*['\"]?([\w-]+)", text, re.M)
             fail_on = m.group(1) if m else None      # a reusable workflow sets it remotely
             break
@@ -833,6 +844,19 @@ def poll(specs, out, fail_on="violation", dry=False, review=None, post=None, fet
     return results
 
 
+def _lock(f):
+    """An exclusive lock on an open file, released when it closes."""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX)
+    elif msvcrt:
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)   # gives up after ~10 s, so keep waiting
+                return
+            except OSError:
+                time.sleep(0.1)
+
+
 @contextlib.contextmanager
 def repo_lock(dest):
     """One process at a time changes a managed clone (clone, fetch, reset) or analyzes its working tree: the
@@ -841,8 +865,7 @@ def repo_lock(dest):
     parent, name = os.path.split(os.path.abspath(dest))
     os.makedirs(parent, exist_ok=True)
     with open(os.path.join(parent, f".{name}.lock"), "w") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        _lock(f)
         yield
 
 
@@ -851,8 +874,7 @@ def refresh_lock(out):
     """One refresh at a time per dashboard folder, across processes (worker, the server's Refresh, the CLI)."""
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "refresh.lock"), "w") as f:
-        if fcntl:
-            fcntl.flock(f, fcntl.LOCK_EX)      # released when the file closes
+        _lock(f)
         yield
 
 
@@ -1054,8 +1076,8 @@ def _refresh(specs, out, name=None, backfill_weeks=0, today=None, prs=0, fetch=N
             prs_data.extend({"repo": rec["name"], **p} for p in feed)
         prs_data.sort(key=lambda p: p.get("updated_at") or "", reverse=True)
     data["prs"] = prs_data
-    data["settings"] = {"prs": prs, "github_token": bool(os.environ.get("GITHUB_TOKEN")),
-                        "alert_webhook": bool(alert_webhook)}
+    data["settings"] = {"prs": prs, "github_token": bool(ghauth.github_token()),
+                        "github_auth": ghauth.status()["mode"], "alert_webhook": bool(alert_webhook)}
     if policy:
         data["settings"]["policy_error"] = policy_error
 

@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints, parse_source
+from lenscheck.engine.analyzer import RepoIndex, parse_endpoints, analyze_handler, job_entrypoints, parse_source, _abs
 from lenscheck.engine.trace import trace, first_doc_line
 
 
@@ -111,14 +111,13 @@ def entry_endpoint(repo, cand, index=None):
         # decorator routes (Flask/FastAPI): the candidate's loc names its file, so parse just that one
         # instead of frameworks.discover() re-parsing and re-analyzing the whole repo
         from lenscheck.engine import frameworks
-        path = os.path.join(index.root, cand.get("loc", "").rsplit(":", 1)[0])
+        path = _abs(index, cand.get("loc", "").rsplit(":", 1)[0])
         try:
-            with open(path, encoding="utf-8") as f:
-                tree = parse_source(f.read())
+            src, tree = index.source(path), index.tree(path)
         except (OSError, SyntaxError, ValueError):
             tree = None
         if tree is not None:
-            prefixes, consts = frameworks._prefix_map(tree), index.consts_for(path)
+            prefixes, consts = frameworks._prefix_map(tree, src), index.consts_for(path)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == handler:
                     for methods, r, recv in frameworks._routes_of(node, prefixes, consts):
@@ -1160,9 +1159,9 @@ def write_catalog_html(cat, path):
 
 def _html_target(arg, flow):
     """`--html DIR/` (an existing dir or a trailing slash) → DIR/<slug>.html; else the file as given."""
-    if arg.endswith(os.sep) or os.path.isdir(arg):
+    if arg.endswith(("/", os.sep)) or os.path.isdir(arg):
         os.makedirs(arg, exist_ok=True)
-        return os.path.join(arg, flow_slug(flow) + ".html")
+        return os.path.join(arg.rstrip("/" + os.sep) or arg, flow_slug(flow) + ".html")   # one separator style on Windows
     return arg
 
 
@@ -1207,7 +1206,7 @@ def main():
             with open(args.json, "w", encoding="utf-8") as f:
                 json.dump(cat, f, indent=2, ensure_ascii=False)
         if args.html:
-            path = os.path.join(args.html, "index.html") if (args.html.endswith(os.sep) or os.path.isdir(args.html)) \
+            path = os.path.join(args.html, "index.html") if (args.html.endswith(("/", os.sep)) or os.path.isdir(args.html)) \
                 else args.html
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
             write_catalog_html(cat, path)

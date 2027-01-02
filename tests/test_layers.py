@@ -4,7 +4,8 @@ import os
 import re
 
 PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lenscheck")
-FORBIDDEN = {"engine": ("review", "rules", "repo", "server"), "rules": ("review", "repo", "server")}
+FORBIDDEN = {"engine": ("review", "rules", "repo", "server"), "rules": ("review", "repo", "server"),
+             "contracts": ("engine", "review", "rules", "repo", "server")}
 
 
 def test_lower_layers_never_import_a_feature():

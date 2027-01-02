@@ -1,0 +1,4 @@
+# CI only: builds the unsigned macOS and Windows desktop apps (publish.yml, desktop-apps job). Hash-pinned; regenerate with
+#   uv pip compile .github/requirements-app.in --universal --python-version 3.12 --generate-hashes -o .github/requirements-app.txt
+pyinstaller
+pywebview

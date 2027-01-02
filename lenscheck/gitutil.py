@@ -1,6 +1,9 @@
 """Tiny git helpers shared by the differ and the invariant tools (avoids import cycles)."""
 import hashlib
 import os
+import stat
+from functools import lru_cache
+from typing import NamedTuple
 import subprocess
 import tempfile
 
@@ -13,7 +16,7 @@ os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
 
 def sh(*args, check=False, timeout=GIT_TIMEOUT):
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"git command timed out after {timeout}s: {' '.join(args)}")
     if check and r.returncode != 0:
@@ -28,7 +31,9 @@ def is_url(s):
 def git_toplevel(path="."):
     """Return the root of the git repo containing `path`, or '' if not inside a repo."""
     try:
-        return sh("git", "-C", path, "rev-parse", "--show-toplevel")
+        out = sh("git", "-C", path, "rev-parse", "--show-toplevel")
+        # git prints C:/x on Windows; callers compare with os.path.realpath
+        return os.path.normpath(out) if out else ""
     except Exception:
         return ""
 
@@ -86,7 +91,7 @@ def ensure_local(repo, update=True):
         try:
             # "--": a repo string like `--upload-pack=…x.git` passes is_url() — never let it parse as an option
             r = subprocess.run(["git", "clone", "--quiet", "--depth=1", "--",
-                                repo, dest], capture_output=True, text=True, timeout=GIT_TIMEOUT)
+                                repo, dest], capture_output=True, text=True, encoding="utf-8", timeout=GIT_TIMEOUT)
         except subprocess.TimeoutExpired:
             last_err = RuntimeError(f"git clone timed out after {GIT_TIMEOUT}s for {repo}")
             continue
@@ -113,3 +118,94 @@ def export(repo, ref, dest):
             p.stdout.close()
     if p.wait() != 0:
         raise RuntimeError(f"git archive failed for {ref}")
+
+
+CAPTURE_MAX = 1024 * 1024          # an untracked file bigger than this is not copied (it is reported as skipped)
+
+
+class Worktree(NamedTuple):
+    sha: str
+    head: str
+    branch: str
+    untracked: list
+    skipped: list
+
+
+def _file_hash(path, dest=None):
+    digest = hashlib.sha256()
+    with open(path, "rb") as src:
+        if dest is None:
+            for chunk in iter(lambda: src.read(128 * 1024), b""):
+                digest.update(chunk)
+        else:
+            with open(dest, "wb") as dst:
+                for chunk in iter(lambda: src.read(128 * 1024), b""):
+                    digest.update(chunk)
+                    dst.write(chunk)
+    return digest.digest()
+
+
+@lru_cache(maxsize=32768)
+def _cached_hash(path, dev, inode, size, mtime, ctime):
+    # Reuse unchanged content on workspace polls. Capture always hashes the actual bytes copied.
+    return _file_hash(path)
+
+
+def worktree_snapshot(repo, dest=None):
+    """Identify exactly the Git-visible inputs. Optionally copy that same stream for analysis."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+
+    def paths(*flags):
+        raw = subprocess.run(["git", "-C", repo, "ls-files", "-z", *flags], capture_output=True,
+                             env=env, timeout=GIT_TIMEOUT, check=True).stdout
+        return [os.fsdecode(p) for p in raw.split(b"\0") if p]
+
+    head = sh("git", "-C", repo, "rev-parse", "--verify", "--quiet", "HEAD")
+    branch = sh("git", "-C", repo, "symbolic-ref", "--short", "-q", "HEAD")
+    digest = hashlib.sha256()
+    digest.update(os.fsencode(head + "\0" + branch + "\0"))
+    untracked = paths("--others", "--exclude-standard")
+    cached = paths("--cached")
+    from lenscheck.engine.analyzer import CONFIG_PATH      # lazy: the analyzer is heavy and only its path is needed
+    config = CONFIG_PATH.replace(os.sep, "/")
+    # the repo's Lenscheck config counts even when git ignores it (a work repo keeps it in .git/info/exclude),
+    # or its ignore_paths would silently stop applying
+    if config not in cached and config not in untracked and os.path.isfile(os.path.join(repo, config)):
+        untracked.append(config)
+    extra = set(untracked)
+    skipped = []
+    for rel in dict.fromkeys(cached + untracked):
+        src = os.path.join(repo, rel)
+        try:
+            st = os.lstat(src)
+        except FileNotFoundError:
+            if rel in extra:
+                raise ValueError("Working tree changed during capture. Scan again.") from None
+            continue  # tracked deletion
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            continue
+        digest.update((b"u" if rel in extra else b"t") + os.fsencode(rel) + b"\0")
+        if rel in extra and st.st_size > CAPTURE_MAX:
+            digest.update(b"skipped\0")
+            skipped.append(rel)
+            continue
+        dst = os.path.join(dest, rel) if dest else None
+        if dst:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if stat.S_ISLNK(st.st_mode):
+            link = os.readlink(src)
+            digest.update(b"link\0" + os.fsencode(link) + b"\0")
+            if dst:
+                os.symlink(link, dst)
+        else:
+            # Windows' st_ctime is the creation time, so a rewrite that keeps size and mtime would look unchanged
+            # shortcut: Windows hashes every file on each poll; read NTFS change time if polls get slow there
+            content = _file_hash(src, dst) if dst or os.name == "nt" else _cached_hash(
+                src, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            digest.update(b"file\0" + content)
+    return Worktree("wt-" + digest.hexdigest()[:32], head, branch, untracked, skipped)
+
+
+def capture(repo, dest):
+    """Copy the working tree without modifying the checkout or index."""
+    return worktree_snapshot(repo, dest).untracked

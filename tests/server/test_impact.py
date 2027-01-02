@@ -1,4 +1,4 @@
-"""The Impact report and the Overview refresh of the hosted dashboard (dashboard v2, phases 1–2)."""
+"""Review changes (the impact view) and the Overview refresh of the hosted dashboard (dashboard v2, phases 1–2)."""
 import json
 import os
 import shutil
@@ -250,3 +250,15 @@ def test_the_overview_refresh_fetches_the_monitored_repos_and_keeps_the_pr_feed_
     assert got["repos"] == 2 and data["name"] == "acme" and data["generated_at"] == got["generated_at"]
     assert not (out / "sync.json").exists()                     # the worker's sync record is its own
     assert {r["name"]: r["slug"] for r in data["repos"]} == {"shop": "acme/shop", "billing": "acme/billing"}
+
+
+def test_a_working_tree_review_compares_a_base_with_the_files_on_disk_under_its_own_key():
+    spec = job_specs("review", {"repo": "acme/shop", "worktree": "1"}, OK)[0]
+    assert spec["worktree"] is True and spec["base"] == "HEAD" and not spec.get("head")
+    assert job_specs("review", {"repo": "acme/shop", "base": "main", "worktree": True}, OK)[0]["base"] == "main"
+    for extra in ({"head": "dev"}, {"merge": "abc123"}, {"commit": "abc123"}, {"pr": "3"}):
+        with pytest.raises(ValueError):
+            job_specs("review", {"repo": "acme/shop", "base": "main", "worktree": "1", **extra}, OK)
+    assert "worktree" not in job_specs("review", {"repo": "acme/shop", "base": "main", "head": "dev"}, OK)[0]
+    plain = {"kind": "review", "repo": "acme/shop", "base": "HEAD", "head": None, "merge": None, "commit": None}
+    assert target({**plain, "worktree": True})[2] != target(plain)[2]
