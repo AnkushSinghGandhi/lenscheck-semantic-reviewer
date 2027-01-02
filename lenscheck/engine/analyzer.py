@@ -3458,12 +3458,11 @@ def _deco_auth(decos, index=None):
     return out
 
 
-def _check_permissions_gate(cls):
+def _check_permissions_gate(fn):
     """DRF `check_permissions()` overridden to reject anonymous callers before any branch on the method:
     `if not request.user.is_authenticated: raise PermissionDenied()` (awx). One that denies only on POST is not a
     login (D9: which method runs can't be read).
-    shortcut: the class's own override only, not a base's; upgrade when a repo puts it on a base view."""
-    fn = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "check_permissions"), None)
+    shortcut: only the effective repo override is read, not a check delegated to super()."""
     for st in fn.body if fn is not None else ():
         if not isinstance(st, ast.If) or st.orelse or any(
                 isinstance(n, ast.Attribute) and n.attr == "method" for n in ast.walk(st.test)):
@@ -3479,7 +3478,7 @@ def _check_permissions_gate(cls):
     return False
 
 
-def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
+def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None, check_permissions=None):
     """Permission/authentication class names on the class or an inherited base; None if none."""
     found = None
     authn_gate = False
@@ -3505,7 +3504,8 @@ def _auth_of(cls: ast.ClassDef, index=None, _seen=None, file=None):
                         found = (found or []) + [f"{t.id}=<{ref}> unresolved"]
     if hits:
         found = (found or []) + hits
-    if _check_permissions_gate(cls):        # it replaces the permission list's check, so an open list no longer opens it
+    # Pass the resolved override only on the view: a base must not restore a check the view replaced.
+    if _check_permissions_gate(check_permissions):
         found = [f for f in found or [] if not allows_anyone(f)] + ["check_permissions() rejects anonymous (custom)"]
     # `authentication_classes` only says WHO the caller is, it does not require one: a class that sets nothing but that
     # is not shown as protected. A base's permission_classes (or the DRF default) decides.
@@ -4028,7 +4028,7 @@ def _analyze_handler(name: str, index: RepoIndex, near: str = "", viewset_action
                         implicit_db += [(vmodel, k, vrel, vline) for k in kinds]
                         if verb not in ep.methods:
                             ep.methods.append(verb)
-        auth = _auth_of(cls, index, file=cfile)
+        auth = _auth_of(cls, index, file=cfile, check_permissions=class_methods.get("check_permissions"))
         if url_auth:
             auth = (auth or []) + url_auth
         drf = _is_drf_class(index, cls, cfile)
