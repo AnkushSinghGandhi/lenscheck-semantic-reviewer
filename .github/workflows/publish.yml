@@ -130,9 +130,11 @@ jobs:
         include:
           - os: macos-latest
             suffix: macos-arm64.dmg
+            icon: packaging/lenscheck.icns   # from lenscheck-mac.svg
             release: true
           - os: windows-latest
             suffix: windows-x64-setup.exe
+            icon: packaging/lenscheck.ico    # from lenscheck.svg
             release: true
     runs-on: ${{ matrix.os }}
     permissions:
@@ -154,11 +156,14 @@ jobs:
           python -m pip wheel --no-deps -w wheelhouse .   # a local wheel, so the install below counts as pinned
           python -m pip install --no-deps wheelhouse/*.whl
       - name: Build the app
-        run: pyinstaller --noconfirm --clean --windowed --name Lenscheck --collect-data lenscheck --collect-submodules lenscheck packaging/app_entry.py
+        run: pyinstaller --noconfirm --clean --windowed --name Lenscheck --icon ${{ matrix.icon }} --collect-data lenscheck --collect-submodules lenscheck packaging/app_entry.py
       - name: Smoke test the frozen app
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
             APP="dist/Lenscheck.app/Contents/MacOS/Lenscheck"
+            ICON="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' dist/Lenscheck.app/Contents/Info.plist)"
+            # PyInstaller puts its own icon there when --icon is missing, so compare with ours
+            cmp "${{ matrix.icon }}" "dist/Lenscheck.app/Contents/Resources/${ICON%.icns}.icns" || { echo "::error::the app does not carry packaging/lenscheck.icns ($ICON)"; exit 1; }
           else
             APP="dist/Lenscheck/Lenscheck.exe"
           fi
