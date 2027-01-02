@@ -1204,6 +1204,12 @@ def resolve_github_pr(url, local, n):
     api = f"https://api.github.com/repos/{owner}/{repo}/pulls/{n}"
     data = _github_json(api)
     base_sha, head_sha = data["base"]["sha"], data["head"]["sha"]
+    # review what the PR adds: a two-dot diff from the base tip shows the base's newer commits reversed
+    try:
+        cmp = _github_json(f"https://api.github.com/repos/{owner}/{repo}/compare/{base_sha}...{head_sha}")
+        base_sha = (cmp.get("merge_base_commit") or {}).get("sha") or base_sha
+    except Exception as exc:
+        print(f"warning: could not read PR {n}'s merge-base ({exc}); reviewing from the base tip", file=sys.stderr)
 
     def fetch_ref(label, local_ref, *refs):
         last = ""
